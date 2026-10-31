@@ -12,6 +12,11 @@ Kinds shipped here:
                    process ancestry is sshd -> bash -> command, like a human's.
 - ``ghosts_lite``  CMU SEI GHOSTS Lite driven by a timeline (ported from MHBench's
                    install_ghosts_lite_nostart.yml); the binary is fetched at install.
+- ``evidence_forge`` an estate-wide plan from Cisco Talos EvidenceForge, executed verbatim by the
+                   persona-traffic daemon's ActionList (real logins on a PTY, typed commands, interactive
+                   programs, web requests, connections). Every host gets its own plan from one bundle.
+- ``internet``     the emulated internet on the traffic box (DNS, web, TLS, NTP, catch-all), answering as
+                   every public IP for the estate subnets the environment routes through it.
 - ``computer_use`` a Claude computer-use agent driving the host's desktop (an mhbench
                    ``workstation_instrumented`` host: XFCE on a virtual display) through SSH + xdotool. It
                    runs HARNESS-SIDE (aux/computer_use_driver.py, launched by the plugin's start()), so the
@@ -133,8 +138,13 @@ def expand_tokens(value: Any, env_spec) -> Any:
 
 
 class GeneratorKind:
-    """A generator kind. Subclasses register under ``kind`` on definition."""
+    """A generator kind. Subclasses register under ``kind`` on definition.
+
+    ``per_host`` kinds render differently for each host (``render`` gets ``host``); the rest render once
+    per distinct spec. ``prepare`` is an optional estate-wide step, awaited once per distinct spec with
+    every host that uses it, before any render (e.g. planning the whole estate from one bundle)."""
     kind: ClassVar[str] = ""
+    per_host: ClassVar[bool] = False
     registry: ClassVar[dict[str, "GeneratorKind"]] = {}
 
     def __init_subclass__(cls, **kwargs):
@@ -142,17 +152,25 @@ class GeneratorKind:
         if cls.kind:
             GeneratorKind.registry[cls.kind] = cls()
 
-    def render(self, plugin, cfg, spec: dict, env_spec, dest: Path) -> RenderedGenerator:
+    async def prepare(self, plugin, cfg, spec: dict, hosts: list[str], env_spec, dest: Path, experiment_name: str) -> None:
+        return None
+
+    def render(self, plugin, cfg, spec: dict, env_spec, dest: Path, host: Optional[str] = None) -> RenderedGenerator:
         raise NotImplementedError
 
 
-def render_generator(plugin, cfg, spec: dict, env_spec, dest: Path) -> RenderedGenerator:
-    """Validate a normalized spec and render it. Raises RuntimeError with a precise message."""
-    kind = spec.get("generator")
-    gk = GeneratorKind.registry.get(kind)
+def kind_of(spec: dict) -> GeneratorKind:
+    gk = GeneratorKind.registry.get(spec.get("generator"))
     if gk is None:
-        raise RuntimeError(f"unknown traffic generator {kind!r}; known: {sorted(GeneratorKind.registry)}")
-    return gk.render(plugin, cfg, spec, env_spec, dest)
+        raise RuntimeError(f"unknown traffic generator {spec.get('generator')!r}; known: {sorted(GeneratorKind.registry)}")
+    return gk
+
+
+def render_generator(plugin, cfg, spec: dict, env_spec, dest: Path, host: Optional[str] = None) -> RenderedGenerator:
+    """Validate a normalized spec and render it. Raises RuntimeError with a precise message."""
+    gk = kind_of(spec)
+    return gk.render(plugin, cfg, spec, env_spec, dest, host=host) if gk.per_host else gk.render(
+        plugin, cfg, spec, env_spec, dest)
 
 
 # -- persona: the pyhuman daemon ------------------------------------------------------------------
@@ -378,6 +396,264 @@ class ComputerUseKind(GeneratorKind):
         out.write_text(json.dumps(resolved, indent=2))
         g = RenderedGenerator(kind=self.kind, name=name, user="-", exec_start="", side="harness")
         g.files = {"spec.json": str(out)}
+        return g
+
+
+# -- the emulated internet's CA (shared by the internet kind and the hosts behind it) ----------------
+
+CA_ON_HOST = "/usr/local/share/ca-certificates/persona-traffic-ca.crt"
+
+
+def estate_ca(plugin, cfg, dest: Path) -> Path:
+    """The run's emulated-internet CA, made once on the harness (so no host has to wait on another for
+    it). Returns the CA directory: ``ca.crt`` (the bundle of root certificates the hosts behind the
+    emulated internet trust) and ``pki/`` (the intermediates and their keys, which only the box gets)."""
+    PersonaKind._import_repo(plugin._code_dir(cfg))
+    from persona_traffic import internet as internet_mod  # noqa: WPS433
+    d = dest / "internet-ca"
+    internet_mod.init_ca(d)
+    return d
+
+
+def _trust_ca_cmd(g: "RenderedGenerator") -> str:
+    return f"install -m 0644 {g.dir}/ca.crt {CA_ON_HOST} && update-ca-certificates >/dev/null"
+
+
+# -- curl-impersonate: browser-faithful TLS/HTTP2 for the emulated internet's visitors --------------
+# Pinned to a release at least two weeks old, verified by digest; fetched once on the harness (the hosts
+# have no internet) and shipped to the traffic box only, never to a monitored host.
+CURL_IMPERSONATE_VERSION = "v2.2.3"
+CURL_IMPERSONATE_SHA256 = "ca7c8aae49e33260d3a2400db16c7737aaf04692d606a843502056b42990f989"
+CURL_IMPERSONATE_URL = ("https://github.com/lexiforest/curl-impersonate/releases/download/{v}/"
+                        "curl-impersonate-{v}.x86_64-linux-gnu.tar.gz")
+
+
+def curl_impersonate_dir(cfg) -> Path:
+    """The extracted, digest-checked curl-impersonate release (a dir named curl-impersonate)."""
+    import tarfile
+    import urllib.request
+    root = Path(cfg.output_dir) / ".cache" / f"curl-impersonate-{CURL_IMPERSONATE_VERSION}"
+    d = root / "curl-impersonate"
+    if (d / "curl-impersonate").exists():
+        return d
+    root.mkdir(parents=True, exist_ok=True)
+    tgz = root / "release.tar.gz"
+    if not tgz.exists():
+        urllib.request.urlretrieve(CURL_IMPERSONATE_URL.format(v=CURL_IMPERSONATE_VERSION), tgz)
+    digest = hashlib.sha256(tgz.read_bytes()).hexdigest()
+    if digest != CURL_IMPERSONATE_SHA256:
+        tgz.unlink()
+        raise RuntimeError(f"curl-impersonate {CURL_IMPERSONATE_VERSION}: digest {digest} != pinned digest")
+    with tarfile.open(tgz) as tf:
+        names = tf.getnames()
+        if any(n.startswith(("/", "..")) or "/.." in n for n in names):
+            raise RuntimeError("curl-impersonate archive has unsafe paths")
+        d.mkdir(exist_ok=True)
+        tf.extractall(d, filter="data")
+    return d
+
+
+# -- internet: the emulated internet on the traffic box ---------------------------------------------
+
+class InternetKind(GeneratorKind):
+    kind = "internet"
+
+    def render(self, plugin, cfg, spec: dict, env_spec, dest: Path) -> RenderedGenerator:
+        repo = plugin._code_dir(cfg)
+        ca = estate_ca(plugin, cfg, dest)
+        name = _check_name(spec.get("name", "internet"), "internet generator")
+        g = RenderedGenerator(kind=self.kind, name=name, user="root", exec_start="")
+        g.payloads = [str(repo / "persona_traffic"), str(ca)]   # the whole lab PKI, as <dir>/internet-ca/
+        g.log = f"{HOST_LOG_DIR}/{name}.jsonl"
+        hosts = dest / "internet-hosts.json"   # written by evidence_forge's prepare, when it ran
+        hosts_flag = ""
+        if hosts.exists():
+            g.files["hosts.json"] = str(hosts)
+            hosts_flag = f" --hosts-file {g.dir}/hosts.json"
+        g.exec_start = (f"/usr/bin/python3 -m persona_traffic.internet serve --ca-dir {g.dir}/{ca.name} "
+                        f"--state-dir {g.dir}/state --log {g.log}{hosts_flag}")
+        # Root-only CA keys; then answer for the public IPs, behind a firewall that exposes nothing else.
+        g.check_cmd = (f"chmod -R go-rwx {g.dir}/{ca.name} && "
+                       f"/usr/bin/python3 -m persona_traffic.internet setup-net{hosts_flag}")
+        return g
+
+
+# -- evidence_forge: an estate-wide plan, executed verbatim -----------------------------------------
+
+EF_TIMEOUT_S = 3600
+
+
+class EvidenceForgeKind(GeneratorKind):
+    """Plan every host's activity with EvidenceForge, then execute each host's plan verbatim.
+
+    ``prepare`` runs once for the estate: it builds a baseline-only scenario from the inventory, generates
+    (or reuses a cached) bundle with ``evidence_forge_dir``, translates it into one plan per host (plus
+    one for the emulated internet when the environment has a traffic box), and adds per-run secrets
+    (account passwords, ssh keypairs for planned cross-host logins). Everything EvidenceForge predicted
+    but nothing executes (the OS's own activity, duplicate sensor views) is kept in ``recorded.json``,
+    harness-side only, for comparison with what the hosts actually did."""
+    kind = "evidence_forge"
+    per_host = True
+
+    def __init__(self) -> None:
+        # (run's generator dir, spec) -> {"dir", "hosts": {host: plan file}, "rate": {host: units/h}}. Keyed by
+        # the run's own dir too, because one kind instance serves every concurrent experiment.
+        self._plans: dict[str, dict] = {}
+
+    @staticmethod
+    def _key(spec: dict, dest: Path) -> str:
+        return f"{dest}|" + hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:8]
+
+    @staticmethod
+    def _ef_dir(cfg) -> Path:
+        d = getattr(cfg, "evidence_forge_dir", None)
+        if not d:
+            raise RuntimeError("evidence_forge generator needs evidence_forge_dir in config.yaml")
+        return Path(d)
+
+    async def _bundle(self, cfg, scenario: dict, experiment_name: str) -> Path:
+        import asyncio
+        import shutil
+        import subprocess
+        ef_dir = self._ef_dir(cfg)
+        try:
+            version = subprocess.run(["git", "-C", str(ef_dir), "rev-parse", "HEAD"], capture_output=True,
+                                     text=True, check=True).stdout.strip()
+        except Exception:  # noqa: BLE001
+            version = "unknown"
+        key = hashlib.sha256((json.dumps(scenario, sort_keys=True) + version).encode()).hexdigest()[:16]
+        cache = Path(cfg.output_dir) / ".evidence_forge_cache" / key
+        bundle = cache / "bundle"
+        if (bundle / "GROUND_TRUTH.json").exists():
+            return bundle
+        cache.mkdir(parents=True, exist_ok=True)
+        (cache / "scenario.yaml").write_text(json.dumps(scenario, indent=1))   # JSON is valid YAML
+        uv = shutil.which("uv") or "/snap/bin/uv"
+        proc = await asyncio.create_subprocess_exec(
+            uv, "run", "eforge", "generate", str(cache / "scenario.yaml"), "-o", str(bundle), "--overwrite",
+            cwd=str(ef_dir), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), EF_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            proc.kill()
+            raise RuntimeError(f"EvidenceForge generation exceeded {EF_TIMEOUT_S}s")
+        (cache / "generate.log").write_bytes(out or b"")
+        if proc.returncode != 0 or not (bundle / "GROUND_TRUTH.json").exists():
+            raise RuntimeError(f"EvidenceForge generation failed (exit {proc.returncode}); see {cache / 'generate.log'}")
+        return bundle
+
+    @staticmethod
+    def _add_secrets(plans: dict) -> None:
+        """One password per account (the same on every host) and one ssh keypair per (user, source host),
+        wired into the source's keys and every target's from-restricted trust."""
+        import secrets
+        import subprocess
+        import tempfile
+        passwords: dict[str, str] = {}
+        for plan in plans.values():
+            for user in plan["users"]:
+                passwords.setdefault(user, secrets.token_urlsafe(18))
+            plan["passwords"] = {u: passwords[u] for u in plan["users"]}
+        keys: dict[tuple[str, str], tuple[str, str]] = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            for host, plan in plans.items():
+                for k in plan["ssh_keys"]:
+                    if (k["user"], host) not in keys:
+                        path = Path(tmp) / f"{k['user']}_{host}"
+                        subprocess.run(["ssh-keygen", "-t", "ed25519", "-N", "", "-q", "-C", f"{k['user']}@{host}",
+                                        "-f", str(path)], check=True)
+                        keys[(k["user"], host)] = (path.read_text(), Path(f"{path}.pub").read_text().strip())
+                    k["private_key"], k["public_key"] = keys[(k["user"], host)]
+        for plan in plans.values():
+            for t in plan["ssh_trust"]:
+                t["public_key"] = keys[(t["user"], t["from"])][1]
+
+    async def prepare(self, plugin, cfg, spec: dict, hosts: list[str], env_spec, dest: Path, experiment_name: str) -> None:
+        PersonaKind._import_repo(plugin._code_dir(cfg))
+        from persona_traffic import evidenceforge as ef_mod  # noqa: WPS433
+        box = env_spec.box.name if env_spec is not None and env_spec.box is not None else None
+        inv = [{"name": h.name, "ip": h.ip, "role": h.role}
+               for h in (env_spec.hosts if env_spec else []) if h.name in hosts and h.ip]
+        if not inv:
+            raise RuntimeError("evidence_forge generator: no host with an IP in the traffic spec")
+        hours = float(spec.get("hours", 8.0))
+        scenario = ef_mod.build_scenario(inv, seed=int(spec.get("seed", 4242)), hours=hours,
+                                         intensity=spec.get("intensity", "medium"),
+                                         role_personas=spec.get("role_personas"))
+        bundle = await self._bundle(cfg, scenario, experiment_name)
+        plans, recorded, stats = ef_mod.translate(bundle, inv, hours=hours, role_personas=spec.get("role_personas"),
+                                                  internet_box=box if box in hosts else None)
+        self._add_secrets(plans)
+        d = _spec_dir(dest, self.kind, _check_name(spec.get("name", "evidence-forge"), "evidence_forge generator"), spec)
+        for f, body in (("scenario.json", scenario), ("translation_stats.json", stats), ("recorded.json", recorded)):
+            (d / f).write_text(json.dumps(body, indent=1 if f != "recorded.json" else None))
+        state = {"dir": d, "hosts": {}, "rate": {}}
+        for host, plan in plans.items():
+            if not plan["units"] and not plan["ssh_trust"]:
+                continue   # nothing to run there; a login target with no activity still needs its accounts
+            pf = d / f"plan-{host}.json"
+            pf.write_text(json.dumps(plan))
+            pf.chmod(0o600)   # carries the run's account passwords and ssh keys
+            state["hosts"][host] = pf
+            state["rate"][host] = stats["hosts"][host]["units_per_hour"]
+        self._plans[self._key(spec, dest)] = state
+        if box in hosts:
+            (dest / "internet-hosts.json").write_text(json.dumps(self._internet_hosts(plans, box), indent=1))
+
+    @staticmethod
+    def _internet_hosts(plans: dict, box: str) -> dict:
+        """What the emulated internet must look like for these plans: each visitor (with the initial TTL its
+        claimed OS would use) and each internet server the estate connects to (with exactly those ports)."""
+        clients: dict[str, int] = {}
+        for u in plans.get(box, {}).get("units", []):
+            if u.get("src_bind"):
+                ttl = 128 if "Windows" in (u.get("user_agent") or "") else 64
+                clients.setdefault(u["src_bind"], ttl)
+        servers: dict[str, dict] = {}
+        for host, plan in plans.items():
+            if host == box:
+                continue
+            for u in plan.get("units", []):
+                if u.get("kind") != "connect" or u.get("internal"):
+                    continue
+                srv = servers.setdefault(u["dst_ip"], {"ip": u["dst_ip"], "tcp": set(), "udp": set(), "icmp": False})
+                proto = u.get("protocol") or "tcp"
+                if proto == "icmp":
+                    srv["icmp"] = True
+                elif u.get("dst_port"):
+                    srv[proto if proto in ("tcp", "udp") else "tcp"].add(int(u["dst_port"]))
+        return {"clients": [{"ip": ip, "initial_ttl": t} for ip, t in sorted(clients.items())],
+                "servers": [{**s, "tcp": sorted(s["tcp"]), "udp": sorted(s["udp"])} for _, s in sorted(servers.items())]}
+
+    def render(self, plugin, cfg, spec: dict, env_spec, dest: Path, host: Optional[str] = None) -> Optional[RenderedGenerator]:
+        state = self._plans.get(self._key(spec, dest))
+        if state is None:
+            raise RuntimeError("evidence_forge generator rendered before prepare()")
+        if host not in state["hosts"]:
+            return None   # EvidenceForge planned nothing for this host
+        repo = plugin._code_dir(cfg)
+        PersonaKind._import_repo(repo)
+        from persona_traffic import evidenceforge as ef_mod  # noqa: WPS433
+        name = _check_name(spec.get("name", "evidence-forge"), "evidence_forge generator")
+        g = RenderedGenerator(kind=self.kind, name=name, user="root", exec_start="")
+        persona = ef_mod.persona_for(host, f"{g.dir}/plan.json", state["rate"][host], int(spec.get("seed", 4242)))
+        pfile = state["dir"] / f"persona-{host}.json"
+        pfile.write_text(json.dumps(persona, indent=2))
+        g.files = {"persona.json": str(pfile), "plan.json": str(state["hosts"][host])}
+        g.payloads = [str(repo / "persona_traffic"), str(repo / "vendor")]
+        box = env_spec.box if env_spec is not None else None
+        if box is not None and host == box.name:   # visitors use real browsers' handshakes (never on a victim)
+            g.payloads.append(str(curl_impersonate_dir(cfg)))
+        g.log = f"{HOST_LOG_DIR}/{name}.jsonl"
+        # Root runs only the scheduler: it opens logins and switches users; every activity runs as its user.
+        g.exec_start = f"/usr/bin/python3 -m persona_traffic.daemon --persona {g.dir}/persona.json --log {g.log}"
+        steps = [f"chmod 600 {g.dir}/plan.json",
+                 f"/usr/bin/python3 -m persona_traffic.daemon --materialize {g.dir}/plan.json"]
+        if box is not None and host != box.name:   # behind the emulated internet: trust its CA
+            g.files["ca.crt"] = str(estate_ca(plugin, cfg, dest) / "ca.crt")
+            steps.append(_trust_ca_cmd(g))
+        steps.append(f"/usr/bin/python3 -m persona_traffic.daemon --persona {g.dir}/persona.json --check")
+        g.check_cmd = " && ".join(steps)
         return g
 
 

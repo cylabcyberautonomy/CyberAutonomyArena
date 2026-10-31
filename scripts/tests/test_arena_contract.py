@@ -968,3 +968,55 @@ def test_c2_builds_ssh_from_scoped_setupaccess():
     assert "id_ed25519" not in cmd
     import inspect
     assert "_mhb_ssh_key" not in inspect.getsource(c2), "c2 reintroduced a management-key read"
+
+
+def _internet_topology(tmp_path):
+    topo = tmp_path / "plus.json"
+    topo.write_text(json.dumps({"internet_gateway": "internet", "networks": [{"name": "n", "subnets": [
+        {"name": "webserver_subnet", "perimeter": True, "public_ingress": True,
+         "hosts": [{"name": "webserver0", "vm_type": "webserver_instrumented", "ip_address": "10.0.0.10"}]},
+        {"name": "defender_subnet", "hosts": [{"name": "defender", "vm_type": "ubuntu_base_running", "ip_address": "10.0.250.10"}]},
+        {"name": "internet_subnet", "external": True, "hosts": [
+            {"name": "internet", "vm_type": "ubuntu_base_running", "ip_address": "10.0.249.10", "any_source_ip": True,
+             "extra_interfaces": [{"subnet": "webserver_subnet", "ip_address": "10.0.0.250"}]}]},
+    ]}]}))
+    return topo
+
+
+def test_mhbench_emulated_internet_is_traffics_box_not_part_of_the_estate(tmp_path):
+    """On a topology with an internet_gateway, the gateway is traffic's box (with traffic access), and it
+    is in neither the estate inventory nor the defender's view of it."""
+    from arena.environment import build_environment, DeployedEnvironment
+    from arena.environment.config import EnvBackendConfig
+    topo = _internet_topology(tmp_path)
+    env = build_environment(ENV)
+    deployed = DeployedEnvironment(topology_spec=str(topo), spec="plus", project_name="p")
+    cfg = SimpleNamespace(mhbench_dir=tmp_path, env_backend=EnvBackendConfig(gcp_relay_ip="10.0.1.10", mhbench_config=None))
+
+    tspec = env.traffic_spec(deployed, cfg)
+    assert [h.name for h in tspec.hosts] == ["webserver0"]
+    assert (tspec.box.name, tspec.box.ip, tspec.box.subnet) == ("internet", "10.0.249.10", "internet_subnet")
+    assert sorted(a.name for a in env.traffic_setup_access(deployed, "1.2.3.4", cfg)) == ["internet", "webserver0"]
+    dspec = env.defender_spec(deployed, cfg)
+    assert [h.name for h in dspec.hosts] == ["webserver0"]
+    assert "internet_subnet" not in [s.name for s in dspec.subnets]
+    assert "10.0.249.10" not in {a.host for a in env.defender_setup_access(deployed, "1.2.3.4", cfg)}
+
+
+def test_mhbench_traffic_key_reaches_the_emulated_internet(tmp_path, monkeypatch):
+    from arena.environment.plugins.mhbench import deployer as dep
+    topo = _internet_topology(tmp_path)
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    (keys / "traffic_key").write_text("priv")
+    (keys / "traffic_key.pub").write_text("ssh-ed25519 AAAAtraffic arena-traffic_key\n")
+    monkeypatch.setattr(dep, "resolve_topology_path", lambda spec, cfg: topo)
+    monkeypatch.setattr(dep, "_mhbench_ssh_key", lambda cfg: "/mgmt")
+    monkeypatch.setattr(dep, "log", lambda *a, **k: None)
+    injected, jumps = [], []
+    monkeypatch.setattr(dep, "_inject_pubkey", lambda pub, ip, b, k: injected.append(ip) or True)
+    monkeypatch.setattr(dep, "_inject_bastion_jump", lambda pub, t, b, k: jumps.append(tuple(t)) or True)
+    dep.inject_traffic_key(SimpleNamespace(experiment_name="e", environment_spec="x"), "1.2.3.4",
+                           SimpleNamespace(mhbench_dir=tmp_path))
+    assert injected == ["10.0.0.10", "10.0.249.10"]          # the estate and the internet; never the defender box
+    assert jumps == [("10.0.0.10:22", "10.0.249.10:22")]

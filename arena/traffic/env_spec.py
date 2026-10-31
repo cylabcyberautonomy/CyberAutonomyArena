@@ -32,7 +32,8 @@ class TrafficSubnet(BaseModel):
 
 
 class TrafficBox(BaseModel):
-    """A box the traffic system runs on (mirrors AttackerBox/DefenderBox). MHBench populates none."""
+    """A box the traffic system runs on (mirrors AttackerBox/DefenderBox). MHBench populates it with the
+    emulated internet on a topology that has one (an internet_gateway), and leaves it None otherwise."""
     name: str = "traffic_box"
     ip: Optional[str] = None
     subnet: Optional[str] = None

@@ -407,6 +407,26 @@ Existing:
   `output/<exp>/traffic/activity_logs/` — the benign ground truth for scoring. `equifax_workload` is the
   mixed-generator profile for the equifax topologies; `equifax_office` is the older single-persona one.
 
+  Two more kinds model a whole estate rather than one host:
+  - `evidence_forge` — Cisco Talos **EvidenceForge** (needs `evidence_forge_dir`) generates a baseline-only
+    log bundle for the estate (one per distinct spec, cached by scenario + EvidenceForge commit), and the
+    persona-traffic daemon executes it **verbatim**: real logins on a PTY (`login -f`, or `ssh` from the
+    planned source host), commands typed at EvidenceForge's own timing, interactive programs driven by
+    keystrokes for their recorded lifetime, web requests and connections exactly as planned. Its users and
+    the files their commands reference are created on each host; a user's out-of-session activity runs
+    through an agent inside one real login of theirs, so it carries their loginuid and descends from their
+    session. Nothing is dropped: what is not executed (the OS's own activity — EvidenceForge's
+    *prediction* of it — and duplicate sensor views) is kept in `generators/evidence_forge-*/recorded.json`
+    for comparison. Spec keys: `seed`, `hours`, `intensity`, `role_personas`.
+  - `internet` — the **emulated internet** on traffic's box (an environment `internet_gateway`, e.g.
+    dev-mhbench's `equifax_small_plus`). It answers as every public IP for the estate subnets routed through
+    it (DNS, web, TLS from a per-run lab PKI the victims trust, NTP), behind a firewall that exposes only
+    what something legitimately refers to, with routed-looking TTLs. EvidenceForge's internet-origin
+    traffic (visitors, inbound connections, outside logins) runs from the box at its planned public source
+    IPs, with real browsers' TLS/HTTP2 handshakes (curl-impersonate, shipped to the box only).
+  The box never takes the victims' defaults: it runs the profile's `box` list, or by default `internet`
+  plus EvidenceForge's internet-side plan when the profile uses `evidence_forge`.
+
 **The interface:**
 ```python
 class MyTraffic(TrafficPlugin, config_type="my_traffic"):

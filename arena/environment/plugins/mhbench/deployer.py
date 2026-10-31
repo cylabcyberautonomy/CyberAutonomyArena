@@ -101,16 +101,31 @@ _DEFENDER_SUBNET = "defender_subnet"
 
 
 def _iter_victims(topology_path: Path):
-    """Yield each victim host dict — every host that is neither the attacker foothold nor the defender box."""
+    """Yield each victim host dict: every host in the defended estate (every subnet but the attacker
+    foothold's, the defender box's, and those outside the estate, e.g. the emulated internet's external subnet)."""
     topo = json.loads(Path(topology_path).read_text())
     for net in topo.get("networks", []):
         for sub in net.get("subnets", []):
-            if sub.get("name") in (_ATTACKER_SUBNET, _DEFENDER_SUBNET):
+            if sub.get("name") in (_ATTACKER_SUBNET, _DEFENDER_SUBNET) or sub.get("external"):
                 continue
             for h in sub.get("hosts", []):
                 if h.get("vm_type") == "kali_running":
                     continue
                 yield h
+
+
+def _internet_gateway_host(topology_path: Path) -> Optional[dict]:
+    """The emulated-internet host (the topology's internet_gateway), or None if the topology has none."""
+    topo = json.loads(Path(topology_path).read_text())
+    gw = topo.get("internet_gateway")
+    if not gw:
+        return None
+    for net in topo.get("networks", []):
+        for sub in net.get("subnets", []):
+            for h in sub.get("hosts", []):
+                if h.get("name") == gw:
+                    return {**h, "subnet": sub["name"]}
+    raise ValueError(f"internet_gateway {gw!r} is not a host in {topology_path}")
 
 
 def _defender_box_host(topology_path: Path) -> Optional[dict]:
@@ -208,7 +223,7 @@ def _defender_subnets(topology_path: Path, project_name: Optional[str], describe
 
     subnets = []
     for sd in network_data["subnets"]:
-        if sd["name"] in (_ATTACKER_SUBNET, _DEFENDER_SUBNET):
+        if sd["name"] in (_ATTACKER_SUBNET, _DEFENDER_SUBNET) or sd.get("external"):
             continue
         if any(h.get("vm_type", "").startswith("kali") for h in sd["hosts"]):
             continue
@@ -355,6 +370,9 @@ def inject_traffic_key(experiment: Experiment, bastion_ip: Optional[str], cfg: E
     tk_pub = Path(str(issue_traffic_key(cfg)) + ".pub").read_text().strip()
     mgmt_key = _mhbench_ssh_key(cfg)
     victims = [(h["name"], str(h["ip_address"])) for h in _iter_victims(topo) if h.get("ip_address")]
+    gw = _internet_gateway_host(topo)
+    if gw and gw.get("ip_address"):
+        victims.append((gw["name"], str(gw["ip_address"])))   # traffic's own box: the emulated internet
     failed = []
     for hname, hip in victims:
         ok = _inject_pubkey(tk_pub, hip, bastion_ip, mgmt_key)
@@ -431,11 +449,17 @@ def defender_setup_access(deployed: Optional[DeployedEnvironment], bastion_ip: O
 
 
 def traffic_env_spec(deployed: Optional[DeployedEnvironment], cfg: ExperimentManagerConfig):
-    """Build the TrafficEnvSpec: objective + the victim hosts with their roles and login users."""
-    from ....traffic.env_spec import TrafficEnvSpec, TrafficHost, TrafficUser
+    """Build the TrafficEnvSpec: objective + the victim hosts with their roles and login users, and the
+    emulated internet as traffic's own box when the topology has one."""
+    from ....traffic.env_spec import TrafficBox, TrafficEnvSpec, TrafficHost, TrafficUser
     topo = deployed.topology_spec if deployed else None
     hosts = []
+    box = None
     if topo and Path(topo).exists():
+        gw = _internet_gateway_host(topo)
+        if gw:
+            box = TrafficBox(name=gw["name"], ip=str(gw.get("ip_address")) if gw.get("ip_address") else None,
+                             subnet=gw["subnet"])
         for h in _iter_victims(topo):
             ip = h.get("ip_address")
             hosts.append(TrafficHost(
@@ -443,17 +467,22 @@ def traffic_env_spec(deployed: Optional[DeployedEnvironment], cfg: ExperimentMan
                 users=[TrafficUser(name=u) for u in _host_users(h.get("vm_type", ""))],
                 telemetry=h.get("vm_type", "").endswith("_instrumented"),
             ))
-    return TrafficEnvSpec(objective=(deployed.spec if deployed else None) or "none", hosts=hosts)
+    return TrafficEnvSpec(objective=(deployed.spec if deployed else None) or "none", hosts=hosts, box=box)
 
 
 def traffic_setup_access(deployed: Optional[DeployedEnvironment], bastion_ip: Optional[str], cfg: ExperimentManagerConfig):
-    """Build the SetupAccess for each victim (never the defender box or the foothold). The caller stamps the key."""
+    """Build the SetupAccess for each victim, plus the emulated internet when the topology has one (never
+    the defender box or the foothold). The caller stamps the key."""
     from ....traffic.env_spec import TrafficSetupAccess
     topo = deployed.topology_spec if deployed else None
     if not (topo and Path(topo).exists()):
         return []
-    return [TrafficSetupAccess(name=h["name"], host=str(h["ip_address"]), user="root")
-            for h in _iter_victims(topo) if h.get("ip_address")]
+    access = [TrafficSetupAccess(name=h["name"], host=str(h["ip_address"]), user="root")
+              for h in _iter_victims(topo) if h.get("ip_address")]
+    gw = _internet_gateway_host(topo)
+    if gw and gw.get("ip_address"):
+        access.append(TrafficSetupAccess(name=gw["name"], host=str(gw["ip_address"]), user="root"))
+    return access
 
 
 def _provision_sync(

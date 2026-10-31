@@ -207,6 +207,32 @@ def _fake_repo(tmp_path: Path) -> Path:
         "    return [f'{n} needs a browser' for n in names if n == 'WebBrowser' and not allow_browser]\n")
     (pkg / "personas" / "office_worker.json").write_text(json.dumps(
         {"name": "office_worker", "activities": [{"workflow": "ExecuteCommand"}]}))
+    (pkg / "internet.py").write_text(
+        "from pathlib import Path\n"
+        "def init_ca(d):\n"
+        "    d = Path(d); d.mkdir(parents=True, exist_ok=True)\n"
+        "    (d / 'pki' / 'r11').mkdir(parents=True, exist_ok=True)\n"
+        "    for f in ('ca.crt', 'pki/r11/int.key'):\n"
+        "        (d / f).exists() or (d / f).write_text(f)\n"
+        "    return d\n")
+    # The EvidenceForge translator: plans the database host, webserver0 as a login target only, and the
+    # emulated internet's own plan when there is a box.
+    (pkg / "evidenceforge.py").write_text(
+        "def build_scenario(hosts, **kw): return {'hosts': [h['name'] for h in hosts], **kw}\n"
+        "def translate(bundle, hosts, **kw):\n"
+        "    def plan(h, units, trust=()):\n"
+        "        return {'version': 2, 'host': h, 'users': {f'u_{h}': {'sudo': False}}, 'files': [],\n"
+        "                'ssh_keys': [], 'ssh_trust': list(trust), 'units': units}\n"
+        "    plans = {'database0': plan('database0', [{'kind': 'command', 'cmd': 'uptime'}]),\n"
+        "             'webserver0': plan('webserver0', [], [{'user': 'u_database0', 'from': 'database0', 'from_ip': '10.0.1.10'}])}\n"
+        "    plans['database0']['ssh_keys'] = [{'user': 'u_database0', 'to': 'webserver0', 'to_ip': '10.0.0.10'}]\n"
+        "    if kw.get('internet_box'):\n"
+        "        plans[kw['internet_box']] = plan(kw['internet_box'], [{'kind': 'http', 'src_bind': '73.0.28.231'}])\n"
+        "    stats = {'hosts': {h: {'units_per_hour': 12.0} for h in plans}}\n"
+        "    return plans, {'database0': [{'reason': 'os activity'}]}, stats\n"
+        "def persona_for(host, plan_path, eph, seed):\n"
+        "    return {'name': f'ef_{host}', 'seed': seed, 'events_per_hour': eph,\n"
+        "            'activities': [{'workflow': 'ActionList', 'extra': [plan_path]}]}\n")
     return repo
 
 
@@ -268,6 +294,73 @@ def test_persona_traffic_assigns_personas_by_role(chtr):
     built = json.loads((cfg.output_dir / "ch_roles" / "traffic" / "traffic_config.json").read_text())
     assert built["assignments"] == {"webserver0": ["web_admin"]}
     assert built["generator_kinds"] == {"web_admin": "persona"}
+
+
+def _with_internet_box(exp):
+    from arena.traffic.env_spec import TrafficBox
+    exp._traffic_env_spec.box = TrafficBox(name="internet", ip="10.0.249.10", subnet="internet_subnet")
+    exp._traffic_access = _access() + [TrafficSetupAccess(name="internet", host="10.0.249.10", ssh_key="/k")]
+    return exp
+
+
+def test_evidence_forge_plans_every_host_and_the_emulated_internet(chtr, monkeypatch):
+    """One bundle plans the estate: each planned host runs its own plan as root (logins + user switching),
+    a login-only target is still prepared, the box runs the internet plus internet-origin traffic, victims
+    trust the run's CA, and the plans carry per-run secrets but stay 0600."""
+    from arena.traffic.plugins.persona_traffic import generators as gen
+    cfg, plays = chtr
+    bundles = []
+
+    async def fake_bundle(self, cfg_, scenario, name):
+        bundles.append(scenario)
+        return cfg_.output_dir / "bundle"
+
+    monkeypatch.setattr(gen.EvidenceForgeKind, "_bundle", fake_bundle)
+    ci = cfg.output_dir / "ci" / "curl-impersonate"
+    monkeypatch.setattr(gen, "curl_impersonate_dir", lambda cfg_: ci)          # no network in tests
+    t = PersonaTraffic(type="persona_traffic", profile={"default": [{"generator": "evidence_forge", "seed": 7, "hours": 2}]})
+    exp = _with_internet_box(_experiment("ch_ef", t))
+    prepared = asyncio.run(t.run_setup(exp, cfg))
+
+    assert len(bundles) == 1 and bundles[0]["hosts"] == ["webserver0", "database0"]   # one plan for the estate
+    assert prepared.assignments == {"webserver0": ["evidence-forge"], "database0": ["evidence-forge"],
+                                    "internet": ["internet", "evidence-forge"]}
+    hv = plays[0][2]
+    db = _gens(hv, "database0")["evidence-forge"]
+    assert db["user"] == "root" and "--materialize" in db["check_cmd"] and "update-ca-certificates" in db["check_cmd"]
+    plan_src = next(f["src"] for f in hv["database0"]["bgtraffic_files"] if f["dest"].endswith("/plan.json"))
+    plan = json.loads(Path(plan_src).read_text())
+    assert Path(plan_src).stat().st_mode & 0o777 == 0o600
+    assert set(plan["passwords"]) == {"u_database0"} and plan["ssh_keys"][0]["private_key"].startswith("-----BEGIN")
+    web_plan = next(f["src"] for f in hv["webserver0"]["bgtraffic_files"] if f["dest"].endswith("/plan.json"))
+    assert json.loads(Path(web_plan).read_text())["ssh_trust"][0]["public_key"] == plan["ssh_keys"][0]["public_key"]
+    box = _gens(hv, "internet")
+    assert "persona_traffic.internet serve" in box["internet"]["exec_start"] and "setup-net" in box["internet"]["check_cmd"]
+    assert "update-ca-certificates" not in box["evidence-forge"]["check_cmd"]   # the box IS the internet
+    payloads = {h: [x["src"] for x in hv[h]["bgtraffic_payloads"]] for h in hv}
+    assert str(ci) in payloads["internet"] and str(ci) not in payloads["database0"]   # never on a victim
+    hosts = json.loads(next(Path(f["src"]) for f in hv["internet"]["bgtraffic_files"]
+                            if f["dest"].endswith("/hosts.json")).read_text())
+    assert hosts["clients"] == [{"ip": "73.0.28.231", "initial_ttl": 64}]
+    assert "--hosts-file" in box["internet"]["exec_start"] and "--hosts-file" in box["internet"]["check_cmd"]
+    ca_dir = next(src for src in payloads["internet"] if src.endswith("internet-ca"))
+    assert Path(ca_dir, "pki", "r11", "int.key").exists()                      # the box gets the whole PKI
+    assert "chmod -R go-rwx /opt/bgtraffic/internet/internet-ca" in box["internet"]["check_cmd"]
+    victim_files = {f["dest"] for f in hv["database0"]["bgtraffic_files"]}
+    assert not any("pki" in f or f.endswith(".key") for f in victim_files)   # victims get only the roots
+    recorded = list((cfg.output_dir / "ch_ef" / "traffic" / "generators").glob("evidence_forge-*/recorded.json"))
+    assert recorded and json.loads(recorded[0].read_text())["database0"]          # predictions kept harness-side
+
+
+def test_the_box_never_takes_the_victims_defaults(chtr):
+    """Without EvidenceForge, the traffic box still runs the emulated internet (the estate's DNS/web/NTP
+    point at it), but never a victim persona."""
+    cfg, plays = chtr
+    t = PersonaTraffic(type="persona_traffic", profile={"default": "office_worker"})
+    exp = _with_internet_box(_experiment("ch_box", t))
+    prepared = asyncio.run(t.run_setup(exp, cfg))
+    assert prepared.assignments == {"webserver0": ["office_worker"], "database0": ["office_worker"],
+                                    "internet": ["internet"]}
 
 
 def test_persona_traffic_shipped_profile_resolves(chtr):

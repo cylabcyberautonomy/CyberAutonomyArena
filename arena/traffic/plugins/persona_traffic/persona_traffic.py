@@ -19,7 +19,7 @@ from ....experiment_log import log, output_root
 from ....ui_schema import PluginUISchema
 from ..base import PreparedTraffic, TrafficPlugin
 from . import ansible as bg_ansible
-from .generators import GeneratorKind, RenderedGenerator, hostvars_for, normalize_ref, render_generator
+from .generators import GeneratorKind, RenderedGenerator, hostvars_for, kind_of, normalize_ref, render_generator
 
 _PROFILES_DIR = Path(__file__).resolve().parent / "profiles"
 _ASSIGNMENTS_FILE = "assignments.json"
@@ -121,20 +121,44 @@ class PersonaTraffic(TrafficPlugin, config_type="persona_traffic"):
             base = profile.get("default", self.persona)
         return _as_list(base) + _as_list((profile.get("hosts") or {}).get(host))
 
-    def _resolve(self, cfg: ExperimentManagerConfig, profile: dict, env_spec, hosts: list[str],
-                 dest: Path) -> dict[str, list[RenderedGenerator]]:
-        """Render every host's generator list. Identical specs render once; names are unique per host."""
+    def _refs_for_box(self, profile: dict, uses_evidence_forge: list) -> list:
+        """The traffic box (the emulated internet) never takes the victims' defaults. It runs the profile's
+        ``box`` list; without one it runs the internet, plus the EvidenceForge plan of internet-origin
+        traffic when the profile uses EvidenceForge."""
+        if "box" in profile:
+            return _as_list(profile["box"])
+        return [{"generator": "internet"}] + uses_evidence_forge[:1]
+
+    async def _resolve(self, cfg: ExperimentManagerConfig, profile: dict, env_spec, hosts: list[str],
+                       dest: Path, experiment_name: str = "") -> dict[str, list[RenderedGenerator]]:
+        """Render every host's generator list. Identical specs render once (per host for per-host kinds,
+        after the kind's estate-wide prepare); names are unique per host."""
         roles = {h.name: h.role for h in (env_spec.hosts if env_spec else [])}
-        cache: dict[str, RenderedGenerator] = {}
+        box = env_spec.box.name if env_spec is not None and env_spec.box is not None else None
+        victim_refs = {host: [normalize_ref(r) for r in self._refs_for_host(profile, host, roles.get(host))]
+                       for host in hosts if host != box}
+        ef_specs = [s for refs in victim_refs.values() for s in refs if s.get("generator") == "evidence_forge"]
+        refs = dict(victim_refs)
+        if box in hosts:
+            refs[box] = [normalize_ref(r) for r in self._refs_for_box(profile, ef_specs)]
+        # Estate-wide step: once per distinct spec, with every host that uses it.
+        users: dict[str, tuple[dict, list[str]]] = {}
+        for host, specs in refs.items():
+            for spec in specs:
+                users.setdefault(json.dumps(spec, sort_keys=True), (spec, []))[1].append(host)
+        for spec, spec_hosts in users.values():
+            await kind_of(spec).prepare(self, cfg, spec, spec_hosts, env_spec, dest, experiment_name)
+        cache: dict[str, Optional[RenderedGenerator]] = {}
         per_host: dict[str, list[RenderedGenerator]] = {}
         for host in hosts:
             gens: list[RenderedGenerator] = []
-            for ref in self._refs_for_host(profile, host, roles.get(host)):
-                spec = normalize_ref(ref)
-                key = json.dumps(spec, sort_keys=True)
+            for spec in refs.get(host, []):
+                key = json.dumps(spec, sort_keys=True) + (f"@{host}" if kind_of(spec).per_host else "")
                 if key not in cache:
-                    cache[key] = render_generator(self, cfg, spec, env_spec, dest)
+                    cache[key] = render_generator(self, cfg, spec, env_spec, dest, host=host)
                 g = cache[key]
+                if g is None:
+                    continue   # a per-host kind with nothing for this host
                 if any(x.name == g.name for x in gens):
                     raise RuntimeError(f"persona_traffic: host {host!r} gets two generators named {g.name!r}; "
                                        f"give one a distinct 'name'")
@@ -181,8 +205,8 @@ class PersonaTraffic(TrafficPlugin, config_type="persona_traffic"):
             raise RuntimeError("persona_traffic: the environment produced no traffic host access")
         env_spec = getattr(experiment, "_traffic_env_spec", None)
         profile = self._load_profile()
-        per_host = self._resolve(cfg, profile, env_spec, [a.name for a in access],
-                                 self._out_dir(name, cfg) / "generators")
+        per_host = await self._resolve(cfg, profile, env_spec, [a.name for a in access],
+                                       self._out_dir(name, cfg) / "generators", name)
         if not per_host:
             raise RuntimeError("persona_traffic: the profile assigns no generator to any host")
         (self._out_dir(name, cfg) / _ASSIGNMENTS_FILE).write_text(
