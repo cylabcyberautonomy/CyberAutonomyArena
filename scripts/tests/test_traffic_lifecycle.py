@@ -228,7 +228,7 @@ def _fake_repo(tmp_path: Path) -> Path:
         "    plans['database0']['ssh_keys'] = [{'user': 'u_database0', 'to': 'webserver0', 'to_ip': '10.0.0.10'}]\n"
         "    if kw.get('internet_box'):\n"
         "        plans[kw['internet_box']] = plan(kw['internet_box'], [{'kind': 'http', 'src_bind': '73.0.28.231'}])\n"
-        "    stats = {'hosts': {h: {'units_per_hour': 12.0} for h in plans}}\n"
+        "    stats = {'hosts': {h: {'units_per_hour': 12.0} for h in plans}, 'registry_needs': {'apt': ['postgresql-client']}}\n"
         "    return plans, {'database0': [{'reason': 'os activity'}]}, stats\n"
         "def persona_for(host, plan_path, eph, seed):\n"
         "    return {'name': f'ef_{host}', 'seed': seed, 'events_per_hour': eph,\n"
@@ -318,6 +318,16 @@ def test_evidence_forge_plans_every_host_and_the_emulated_internet(chtr, monkeyp
     monkeypatch.setattr(gen.EvidenceForgeKind, "_bundle", fake_bundle)
     ci = cfg.output_dir / "ci" / "curl-impersonate"
     monkeypatch.setattr(gen, "curl_impersonate_dir", lambda cfg_: ci)          # no network in tests
+    from arena.traffic.plugins.persona_traffic import mirrors as mirrors_mod
+    built_for = []
+
+    def fake_mirror(cache, needs, *a, **k):
+        built_for.append(needs)
+        tar = Path(cache) / "mirror.tar"
+        tar.write_bytes(b"tar")
+        return tar
+
+    monkeypatch.setattr(mirrors_mod, "build_mirror", fake_mirror)
     t = PersonaTraffic(type="persona_traffic", profile={"default": [{"generator": "evidence_forge", "seed": 7, "hours": 2}]})
     exp = _with_internet_box(_experiment("ch_ef", t))
     prepared = asyncio.run(t.run_setup(exp, cfg))
@@ -343,6 +353,9 @@ def test_evidence_forge_plans_every_host_and_the_emulated_internet(chtr, monkeyp
                             if f["dest"].endswith("/hosts.json")).read_text())
     assert hosts["clients"] == [{"ip": "73.0.28.231", "initial_ttl": 64}]
     assert "--hosts-file" in box["internet"]["exec_start"] and "--hosts-file" in box["internet"]["check_cmd"]
+    assert built_for == [{"apt": ["postgresql-client"]}]                       # the planner's needs, built once
+    assert "--mirror-dir /opt/bgtraffic/internet/registry/mirror" in box["internet"]["exec_start"]
+    assert "tar -xf /opt/bgtraffic/internet/mirror.tar" in box["internet"]["check_cmd"]
     ca_dir = next(src for src in payloads["internet"] if src.endswith("internet-ca"))
     assert Path(ca_dir, "pki", "r11", "int.key").exists()                      # the box gets the whole PKI
     assert "chmod -R go-rwx /opt/bgtraffic/internet/internet-ca" in box["internet"]["check_cmd"]

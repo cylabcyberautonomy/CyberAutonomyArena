@@ -456,7 +456,23 @@ def curl_impersonate_dir(cfg) -> Path:
 # -- internet: the emulated internet on the traffic box ---------------------------------------------
 
 class InternetKind(GeneratorKind):
+    """The emulated internet. Its prepare() builds the package-registry mirrors the planned commands need
+    (from evidence_forge's internet-needs.json, when a planner wrote one), on the harness, off the event loop."""
     kind = "internet"
+
+    def __init__(self) -> None:
+        self._mirrors: dict[str, Path] = {}   # run's generator dir -> mirror tarball
+
+    async def prepare(self, plugin, cfg, spec: dict, hosts: list[str], env_spec, dest: Path, experiment_name: str) -> None:
+        import asyncio
+        from . import mirrors
+        needs_file = dest / "internet-needs.json"
+        if not needs_file.exists():
+            return
+        needs = json.loads(needs_file.read_text())
+        cache = Path(cfg.output_dir) / ".cache" / "mirrors"
+        cache.mkdir(parents=True, exist_ok=True)
+        self._mirrors[str(dest)] = await asyncio.to_thread(mirrors.build_mirror, cache, needs)
 
     def render(self, plugin, cfg, spec: dict, env_spec, dest: Path) -> RenderedGenerator:
         repo = plugin._code_dir(cfg)
@@ -470,10 +486,16 @@ class InternetKind(GeneratorKind):
         if hosts.exists():
             g.files["hosts.json"] = str(hosts)
             hosts_flag = f" --hosts-file {g.dir}/hosts.json"
+        mirror_flag, unpack = "", ""
+        tar = self._mirrors.get(str(dest))
+        if tar is not None:   # one file to ship; unpacked on the box (symlinked aliases, by-hash links intact)
+            g.files["mirror.tar"] = str(tar)
+            mirror_flag = f" --mirror-dir {g.dir}/registry/mirror"
+            unpack = f"rm -rf {g.dir}/registry && mkdir -p {g.dir}/registry && tar -xf {g.dir}/mirror.tar -C {g.dir}/registry && "
         g.exec_start = (f"/usr/bin/python3 -m persona_traffic.internet serve --ca-dir {g.dir}/{ca.name} "
-                        f"--state-dir {g.dir}/state --log {g.log}{hosts_flag}")
+                        f"--state-dir {g.dir}/state --log {g.log}{hosts_flag}{mirror_flag}")
         # Root-only CA keys; then answer for the public IPs, behind a firewall that exposes nothing else.
-        g.check_cmd = (f"chmod -R go-rwx {g.dir}/{ca.name} && "
+        g.check_cmd = (f"{unpack}chmod -R go-rwx {g.dir}/{ca.name} && "
                        f"/usr/bin/python3 -m persona_traffic.internet setup-net{hosts_flag}")
         return g
 
@@ -599,6 +621,8 @@ class EvidenceForgeKind(GeneratorKind):
         self._plans[self._key(spec, dest)] = state
         if box in hosts:
             (dest / "internet-hosts.json").write_text(json.dumps(self._internet_hosts(plans, box), indent=1))
+            # What the estate's planned commands will ask the internet's package registries for.
+            (dest / "internet-needs.json").write_text(json.dumps(stats.get("registry_needs") or {}, indent=1))
 
     @staticmethod
     def _internet_hosts(plans: dict, box: str) -> dict:

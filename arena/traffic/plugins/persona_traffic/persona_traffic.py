@@ -146,7 +146,8 @@ class PersonaTraffic(TrafficPlugin, config_type="persona_traffic"):
         for host, specs in refs.items():
             for spec in specs:
                 users.setdefault(json.dumps(spec, sort_keys=True), (spec, []))[1].append(host)
-        for spec, spec_hosts in users.values():
+        # Planners (per-host kinds) first: services on the box consume what they plan.
+        for spec, spec_hosts in sorted(users.values(), key=lambda u: not kind_of(u[0]).per_host):
             await kind_of(spec).prepare(self, cfg, spec, spec_hosts, env_spec, dest, experiment_name)
         cache: dict[str, Optional[RenderedGenerator]] = {}
         per_host: dict[str, list[RenderedGenerator]] = {}
