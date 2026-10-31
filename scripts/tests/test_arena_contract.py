@@ -731,7 +731,8 @@ def test_defender_subnets_excludes_attacker_and_maps_perimeter(tmp_path):
     assert net_name == "net0" and mgmt_sg == "proj-management_sg"
     ws = next(s for s in subnets if s.name == "webserver_subnet")
     assert ws.perimeter is True and ws.network == "proj-webserver_subnet" and ws.sec_group == "proj-webserver_subnet_sg"
-    assert [u.name for u in ws.hosts[0].users] == ["ubuntu", "tomcat"] and ws.hosts[0].telemetry is True
+    assert [u.name for u in ws.hosts[0].users] == ["ubuntu", "tomcat"]
+    assert ws.hosts[0].access == "shell" and [t.sensor for t in ws.hosts[0].telemetry] == ["sysflow"]
     corp = next(s for s in subnets if s.name == "corporate_subnet")
     assert corp.perimeter is False  # only the marked tier is the bait target
     # the attacker's position never leaks: no subnet carries an attacker flag

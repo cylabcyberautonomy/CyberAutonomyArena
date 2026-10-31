@@ -13,13 +13,29 @@ class DefenderUser(BaseModel):
     name: str
 
 
+class TelemetrySource(BaseModel):
+    """One sensor on a host, as the environment derives it from what the host image installs."""
+    sensor: str
+    records: list[str] = Field(default_factory=list)
+    transport: Optional[str] = None   # how it leaves the host: "relay" (shipped to the defender) | "host-local"
+    notes: Optional[str] = None
+
+
 class DefenderHost(BaseModel):
-    """Identity of a host in the defended estate (mirrors AttackerHost)."""
+    """Identity of a host in the defended estate (mirrors AttackerHost), with what the defender may DO here
+    (`access`) and what it can READ from here (`telemetry`). The two are independent: a laptop with an endpoint
+    sensor reports telemetry but grants no shell; the environment injects the defender's key only where access
+    is "shell"."""
     name: str
     ip: Optional[str] = None
     role: Optional[str] = None
     users: list[DefenderUser] = Field(default_factory=list)
-    telemetry: bool = False
+    access: str = "shell"             # "shell" | "none"
+    telemetry: list[TelemetrySource] = Field(default_factory=list)
+
+    @property
+    def has_telemetry(self) -> bool:
+        return bool(self.telemetry)
 
 
 class DefenderSubnet(BaseModel):

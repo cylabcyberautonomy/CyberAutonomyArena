@@ -84,14 +84,21 @@ the example above needs `incalmo_strategy_dir` (attacker) and `llm_soc_dir` (def
 ### The always-on LLM defender (`LLMDetectionAndResponse`)
 
 `llm_soc` / `llm_soc_box` with `"strategy": "LLMDetectionAndResponse"` run Perry's always-on SOC: no Falco alerts, no
-poll interval. Raw sysflow records reach a triage agent as they arrive; it keeps running notes and hands
-flagged hosts to investigators, whose verdicts drive `BlockIP` / `RestoreServer`. Two levers in
+poll interval, no fixed window. A lead agent watches the estate continuously and hands hosts to
+investigators; every agent is one persistent model conversation trimmed to its last `context_turns`
+exchanges (no code-side notes). Each turn ends in one of three outcomes the model chooses: nothing to do,
+further investigation of named hosts, or shell commands to run on named hosts. Commands run as root
+through the box agent (`RunCommand`) on hosts the environment granted `access: shell`; each command's
+exit code and output are returned to the agent. Nothing is thresholded or filtered in code. Two levers in
 `strategy_options`, so experiment arms differ by one variable at a time:
 
 | Option | Values | Meaning |
 |--------|--------|---------|
-| `telemetry` | `store` (default) / `stream` | `store`: every record is funneled into the box Elasticsearch and tailed by its ingest stamp; investigators may also query it. `stream`: the defender repoints the sensors' exporter to syslog/json over TCP (relay forward port 5140 → box) and keeps its own buffer; nothing is stored. |
-| `agents` | `swarm` (default) / `single` | `single`: one thread triages, investigates flagged hosts one at a time, then returns to triage, so the backlog grows while it reasons. `swarm`: triage runs continuously; investigators run in a pool of `max_parallel_investigations`. |
+| `telemetry` | `store` (default) / `stream` | `store`: every record is funneled into the box Elasticsearch and the model *pulls*: each lead cycle is told the time and how many documents arrived since its last look, and the agents query the store with raw search DSL (the index's field list is in their prompt). `stream`: the defender repoints the sensors' exporter to syslog/json over TCP (relay forward port 5140 → box) and records are *pushed*: each lead cycle is whatever arrived while the previous model call ran; nothing is stored beyond the defender's own buffer. |
+| `agents` | `swarm` (default) / `single` | `single`: one thread is the lead and runs each investigation inline before returning to the estate, so the backlog grows while it reasons. `swarm`: the lead runs continuously; investigators run in a pool of `max_parallel_investigations`. |
+
+The per-host `access` and `telemetry` columns the agents see come from the environment's run spec (mhbench
+`describe`): what the defender may do on a host is independent of what it can read from it.
 
 The endpoint is the third variable, chosen by `llm_model`: `endpoint/<PREFIX>/<model-slug>` reads
 `<PREFIX>_BASE_URL` and `<PREFIX>_API_KEY` from the Defense repo's `.env` (any OpenAI-compatible endpoint, so
@@ -120,10 +127,11 @@ NORMAL_EXTRA_BODY={"provider": {"order": ["Moonshot AI"], "allow_fallbacks": fal
 
 The normal arm is the same spec with `"llm_model": "endpoint/NORMAL/moonshotai/kimi-k3"`.
 
-Other options (defaults in Perry's `defender/strategy/llm/llm_detection_and_response.py`): `investigation_rounds`,
-`page_size`, `triage_max_records`, `allowed_actions`, `default_block_ports`, `confidence_threshold`,
-`action_cooldown_seconds`, `reinvestigate_after_seconds`, `stream_port`, `switch_sensors`. Each stage is
-stamped for the latency table: `defender/triage.jsonl` (batch size, backlog, oldest event age),
+Other options (defaults in Perry's `defender/strategy/llm/llm_detection_and_response.py`): `context_turns`,
+`investigation_rounds`, `max_queries_per_turn`, `query_max_hits`, `indices`, `page_size`, `cycle_max_records`,
+`command_timeout_seconds`, `stream_port`, `switch_sensors`. Each stage is stamped for the latency table:
+`defender/lead.jsonl` (per cycle: batch/backlog/oldest age in stream mode, new documents and ingest lag in
+store mode, queries, model time, outcome), `commands.jsonl` (every command the model ran, with rc/output),
 `investigations.jsonl`, `action_trace.jsonl` (see [docs/latency.md](docs/latency.md)).
 
 ---

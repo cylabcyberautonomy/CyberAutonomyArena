@@ -24,7 +24,7 @@ and a `ts` field for the moment the hop happened.
 | 7 | action issued / acked | `action_trace.jsonl` (`action_issued`: `ts`, `acked_ts`, route `env`/`box`, target, ok) | defender process | `defender/action_trace.jsonl` | action, target, time |
 | 8a | box executes host action | `box_actions.jsonl` (`box_received`: `ts`, `finished_ts`, action, target) | defender box | `defender/box_actions.jsonl` | action, target; also copied into hop 7's row as `box_received_ts` / `box_finished_ts` |
 | 8b | arena executes env action | `env_actions.jsonl` (`env_received`: `ts`, `finished_ts`, kind, target) | harness | `experiment/env_actions.jsonl` | kind, target, time |
-| 9 | action lands on host | *derived*: the actuation shows up in the host's own telemetry (an `iptables` exec by root under sshd for BlockIP; the host going silent for a rebuild) | host | box ES / `environment/<host>/` | host, time just after hop 8 |
+| 9 | action lands on host | *derived*: the actuation shows up in the host's own telemetry (the command's own exec by root under sshd for a `RunCommand`; `commands.jsonl` has what was run) | host | box ES / `environment/<host>/` | host, time just after hop 8 |
 
 Hop 1 is deliberately not stamped: the sensors are third-party binaries. Its size is hop 2 minus hop 0
 for the newest document in a batch, and it is the first thing to engineer down (the exporter's flush

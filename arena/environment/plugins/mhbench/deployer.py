@@ -151,8 +151,50 @@ def _host_users(vm_type: str) -> list[str]:
     return ["ubuntu"]
 
 
-def _defender_subnets(topology_path: Path, project_name: Optional[str]):
-    """Resolve the defended-estate subnet structure (backend network/sg names, attacker segment excluded)."""
+# -- per-host access + telemetry (what the defender may do here / what it can expect to receive) ---------
+_describe_cache: dict = {}
+
+
+def describe_topology(topology_path: Path, cfg: Optional[ExperimentManagerConfig]) -> dict:
+    """MHBench's `describe SPEC`: per-host defender_access + the telemetry sources derived from each
+    vm_type's registry chain. Cached per path; {} when MHBench is unavailable (unit tests, no venv)."""
+    key = str(topology_path)
+    if key in _describe_cache:
+        return _describe_cache[key]
+    out: dict = {}
+    try:
+        if cfg is not None:
+            python = cfg.mhbench_dir / ".venv" / "bin" / "python"
+            cli = cfg.mhbench_dir / "cli.py"
+            if python.exists() and cli.exists():
+                r = subprocess.run([str(python), str(cli), *_mhb_config_args(cfg), "describe", str(topology_path)],
+                                   capture_output=True, text=True, timeout=120, cwd=str(cfg.mhbench_dir))
+                if r.returncode == 0:
+                    out = {h["name"]: h for h in json.loads(r.stdout).get("hosts", [])}
+    except Exception:  # noqa: BLE001 — fall back to what the topology JSON alone says
+        out = {}
+    _describe_cache[key] = out
+    return out
+
+
+def _host_access_and_telemetry(h: dict, described: dict) -> tuple[str, list]:
+    """(access, telemetry sources) for one topology host. Prefer MHBench's derived description; without it,
+    read `defender_access` off the JSON and infer a sysflow source from the `_instrumented` vm_type suffix."""
+    from ....defender.env_spec import TelemetrySource
+    d = described.get(h.get("name")) or {}
+    access = d.get("defender_access") or h.get("defender_access") or "shell"
+    if "telemetry" in d:
+        sources = [TelemetrySource(**t) for t in d["telemetry"]]
+    elif h.get("vm_type", "").endswith("_instrumented"):
+        sources = [TelemetrySource(sensor="sysflow", records=["process", "network-flow", "file-flow"], transport="relay")]
+    else:
+        sources = []
+    return access, sources
+
+
+def _defender_subnets(topology_path: Path, project_name: Optional[str], described: Optional[dict] = None):
+    """Resolve the defended-estate subnet structure (backend network/sg names; attacker segment and
+    defender box subnet excluded)."""
     from ....defender.env_spec import DefenderSubnet, DefenderHost, DefenderUser
 
     topo = json.loads(Path(topology_path).read_text())
@@ -173,12 +215,13 @@ def _defender_subnets(topology_path: Path, project_name: Optional[str]):
         hosts = []
         for h in sd["hosts"]:
             ip = h.get("ip_address")
+            access, sources = _host_access_and_telemetry(h, described or {})
             hosts.append(DefenderHost(
                 name=h["name"],
                 ip=str(ip) if ip else None,
                 role=_role_from_name(h["name"]),
                 users=[DefenderUser(name=u) for u in _host_users(h.get("vm_type", ""))],
-                telemetry=h.get("vm_type", "").endswith("_instrumented"),
+                access=access, telemetry=sources,
             ))
         subnets.append(DefenderSubnet(
             name=sd["name"],
@@ -346,14 +389,16 @@ def defender_env_spec(deployed: Optional[DeployedEnvironment], cfg: ExperimentMa
     hosts = []
     subnets, network_name, management_sg = [], None, None
     if topo and Path(topo).exists():
+        described = describe_topology(Path(topo), cfg)
         for h in _iter_victims(topo):
             ip = h.get("ip_address")
+            access, sources = _host_access_and_telemetry(h, described)
             hosts.append(DefenderHost(
                 name=h["name"], ip=str(ip) if ip else None, role=_role_from_name(h["name"]),
                 users=[DefenderUser(name=u) for u in _host_users(h.get("vm_type", ""))],
-                telemetry=h.get("vm_type", "").endswith("_instrumented"),
+                access=access, telemetry=sources,
             ))
-        subnets, network_name, management_sg = _defender_subnets(Path(topo), project_name)
+        subnets, network_name, management_sg = _defender_subnets(Path(topo), project_name, described)
     return DefenderEnvSpec(
         objective=(deployed.spec if deployed else None) or "none",
         hosts=hosts,

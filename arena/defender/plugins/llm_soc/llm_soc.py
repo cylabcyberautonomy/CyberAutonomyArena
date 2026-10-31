@@ -63,7 +63,7 @@ class LLMSOCDefenderPlugin(DefenderPlugin, config_type="llm_soc"):
     code_python_field = "llm_soc_python"
     strategy: str
     llm_model: str = "openrouter/anthropic/claude-sonnet-5"
-    # Per-strategy settings passed through untouched. LLMDetectionAndResponse reads its two levers here:
+    # Per-strategy settings passed through untouched. LLMDetectionAndResponse reads its levers here:
     # {"telemetry": "store"|"stream", "agents": "single"|"swarm", ...} (defaults in Perry's llm_detection_and_response.py).
     strategy_options: dict = {}
 

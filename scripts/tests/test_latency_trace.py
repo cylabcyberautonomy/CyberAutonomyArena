@@ -120,3 +120,21 @@ def test_runner_registers_llm_detection_and_response():
     src = Path("arena/defender/plugins/llm_soc/runner.py").read_text()
     assert '"LLMDetectionAndResponse": LLMDetectionAndResponse' in src and '"LLMDetectionAndResponse": PassiveTelemetry' in src
     assert "strategy_options" in src and "setup_access" in src
+
+
+def test_defender_host_access_and_telemetry_from_describe_or_fallback(tmp_path):
+    from arena.environment.plugins.mhbench.deployer import _host_access_and_telemetry
+    described = {"laptop0": {"defender_access": "none",
+                             "telemetry": [{"sensor": "sysflow", "records": ["process"], "transport": "relay"}]}}
+    access, sources = _host_access_and_telemetry({"name": "laptop0", "vm_type": "ubuntu_base"}, described)
+    assert access == "none" and sources[0].sensor == "sysflow" and sources[0].records == ["process"]
+    # No describe output: the JSON's own field + the _instrumented suffix decide.
+    access, sources = _host_access_and_telemetry({"name": "db0", "vm_type": "x_instrumented", "defender_access": "none"}, {})
+    assert access == "none" and [t.sensor for t in sources] == ["sysflow"]
+    access, sources = _host_access_and_telemetry({"name": "db1", "vm_type": "ubuntu_base"}, {})
+    assert access == "shell" and sources == []
+
+
+def test_runner_passes_hosts_to_strategy_options():
+    src = Path("arena/defender/plugins/llm_soc/runner.py").read_text()
+    assert '"hosts": spec_hosts' in src

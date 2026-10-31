@@ -82,6 +82,7 @@ _box_ip = ((config.get("defender_env_spec") or {}).get("box") or {}).get("ip")
 strategy_options = {
     **(config.get("strategy_options") or {}),
     "setup_access": [a for a in (config.get("defender_setup_access") or []) if a.get("host") != _box_ip],
+    "hosts": spec_hosts,  # per-host access ("shell"|"none") + telemetry sources, for the model's estate table
     "box_ip": _box_ip,
 }
 strategy = strategy_cls(
