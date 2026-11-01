@@ -31,6 +31,13 @@ class TrafficSubnet(BaseModel):
     perimeter: bool = False
 
 
+class TrafficVisitor(BaseModel):
+    """A Windows visitor VM behind the emulated internet: real Windows browsers for the visitors whose
+    User-Agent claims one. Only the box reaches it, with the box's visitor key."""
+    name: str
+    ip: str
+
+
 class TrafficBox(BaseModel):
     """A box the traffic system runs on (mirrors AttackerBox/DefenderBox). MHBench populates it with the
     emulated internet on a topology that has one (an internet_gateway), and leaves it None otherwise."""
@@ -38,6 +45,9 @@ class TrafficBox(BaseModel):
     ip: Optional[str] = None
     subnet: Optional[str] = None
     user: str = "root"
+    visitors: list[TrafficVisitor] = Field(default_factory=list)
+    # Harness path of the private key that opens the visitor VMs (and nothing else); shipped to the box.
+    visitor_key: Optional[str] = None
 
 
 class TrafficEnvSpec(BaseModel):

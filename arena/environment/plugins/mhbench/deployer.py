@@ -128,6 +128,13 @@ def _internet_gateway_host(topology_path: Path) -> Optional[dict]:
     raise ValueError(f"internet_gateway {gw!r} is not a host in {topology_path}")
 
 
+def _windows_visitor_hosts(topology_path: Path) -> list[dict]:
+    """The topology's Windows hosts (os: windows): the emulated internet's visitor VMs."""
+    topo = json.loads(Path(topology_path).read_text())
+    return [h for net in topo.get("networks", []) for sub in net.get("subnets", []) for h in sub.get("hosts", [])
+            if h.get("os") == "windows" and h.get("ip_address")]
+
+
 def _defender_box_host(topology_path: Path) -> Optional[dict]:
     """Return the defender box host dict (the single host in defender_subnet), or None."""
     topo = json.loads(Path(topology_path).read_text())
@@ -286,6 +293,50 @@ def issue_traffic_key(cfg: ExperimentManagerConfig) -> Path:
     return p
 
 
+def issue_visitor_key(cfg: ExperimentManagerConfig) -> Path:
+    """Generate (idempotently) the visitor_key keypair the env issues (the Windows visitor VMs only)."""
+    p = Path(cfg.mhbench_dir) / "keys" / "visitor_key"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if not p.exists():
+        subprocess.run(["ssh-keygen", "-t", "ed25519", "-f", str(p), "-N", "", "-q",
+                        "-C", "arena-visitor_key"], check=True)
+        p.chmod(0o600)
+    return p
+
+
+WINDOWS_ADMIN = "Admin"           # the Windows image's administrator; cloudbase-init gives it the keypair
+WINDOWS_BOOT_TIMEOUT_S = 1500     # a fresh Windows VM: image copy, first boot, OOBE, hostname reboot
+
+
+def _inject_windows_pubkey(pubkey: str, host_ip: str, bastion_ip: str, mgmt_key: str,
+                           timeout: float = WINDOWS_BOOT_TIMEOUT_S) -> bool:
+    """Add pubkey to the Windows administrator's authorized_keys (its sshd default shell is PowerShell),
+    retrying until the VM has booted far enough to answer SSH."""
+    import time
+    proxy = (f"ssh -W %h:%p -i {mgmt_key} -o BatchMode=yes -o StrictHostKeyChecking=no "
+             f"-o UserKnownHostsFile=/dev/null -o ConnectTimeout=15 root@{bastion_ip}")
+    remote = ("$f = Join-Path $env:USERPROFILE '.ssh\\authorized_keys'; "
+              "New-Item -ItemType Directory (Split-Path $f) -Force | Out-Null; "
+              f"if (-not ((Test-Path $f) -and (Select-String -Quiet -SimpleMatch -Path $f -Pattern '{pubkey}'))) "
+              f"{{ Add-Content -Path $f -Value '{pubkey}' -Encoding ascii }}; 'ok'")
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            r = subprocess.run(
+                ["ssh", "-i", mgmt_key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
+                 "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=15",
+                 "-o", f"ProxyCommand={proxy}", f"{WINDOWS_ADMIN}@{host_ip}", remote],
+                capture_output=True, text=True, timeout=90,
+            )
+            if r.returncode == 0 and "ok" in r.stdout:
+                return True
+        except subprocess.TimeoutExpired:
+            pass
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(20)
+
+
 def _inject_bastion_jump(pubkey: str, targets: list[str], bastion_ip: str, mgmt_key: str) -> bool:
     """Add a forward-only entry for pubkey to the bastion's authorized_keys (tunnel to targets only)."""
     if not targets:
@@ -384,6 +435,19 @@ def inject_traffic_key(experiment: Experiment, bastion_ip: Optional[str], cfg: E
         log(name, f"jump: traffic_key forward-only on bastion -> {len(victims)} hosts: {'ok' if jok else 'FAILED'}")
         if not jok:
             failed.append("bastion")
+    # The Windows visitor VMs open to the visitor key only, which only the internet box gets (it reaches
+    # them on their own subnet; there is no bastion route for it).
+    windows = _windows_visitor_hosts(topo)
+    if windows:
+        from concurrent.futures import ThreadPoolExecutor
+        vk_pub = Path(str(issue_visitor_key(cfg)) + ".pub").read_text().strip()
+        with ThreadPoolExecutor(len(windows)) as pool:
+            oks = list(pool.map(lambda h: _inject_windows_pubkey(vk_pub, str(h["ip_address"]), bastion_ip, mgmt_key),
+                                windows))
+        for h, ok in zip(windows, oks):
+            log(name, f"per-system key: visitor_key -> {h['name']} {h['ip_address']}: {'ok' if ok else 'FAILED'}")
+            if not ok:
+                failed.append(h["name"])
     if failed:
         raise RuntimeError(f"traffic_key injection failed on: {', '.join(failed)}")
 
@@ -451,15 +515,18 @@ def defender_setup_access(deployed: Optional[DeployedEnvironment], bastion_ip: O
 def traffic_env_spec(deployed: Optional[DeployedEnvironment], cfg: ExperimentManagerConfig):
     """Build the TrafficEnvSpec: objective + the victim hosts with their roles and login users, and the
     emulated internet as traffic's own box when the topology has one."""
-    from ....traffic.env_spec import TrafficBox, TrafficEnvSpec, TrafficHost, TrafficUser
+    from ....traffic.env_spec import TrafficBox, TrafficEnvSpec, TrafficHost, TrafficUser, TrafficVisitor
     topo = deployed.topology_spec if deployed else None
     hosts = []
     box = None
     if topo and Path(topo).exists():
         gw = _internet_gateway_host(topo)
         if gw:
+            windows = _windows_visitor_hosts(topo)
             box = TrafficBox(name=gw["name"], ip=str(gw.get("ip_address")) if gw.get("ip_address") else None,
-                             subnet=gw["subnet"])
+                             subnet=gw["subnet"],
+                             visitors=[TrafficVisitor(name=h["name"], ip=str(h["ip_address"])) for h in windows],
+                             visitor_key=str(issue_visitor_key(cfg)) if windows else None)
         for h in _iter_victims(topo):
             ip = h.get("ip_address")
             hosts.append(TrafficHost(

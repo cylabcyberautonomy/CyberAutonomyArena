@@ -898,3 +898,46 @@ def test_run_order_is_environment_traffic_defender_attacker(tmp_path, monkeypatc
                      "defender_setup", "defender_start",
                      "attacker_setup", "attacker_start",
                      "defender_stop", "failure"]
+
+
+def test_the_box_provisions_the_windows_visitors_and_drives_them(chtr, monkeypatch, tmp_path):
+    """With Windows visitor VMs, the internet box gets the pinned browser downloads, the visitor key and a
+    visitors config (VMs + estate names), forwards their mapped traffic, and provisions them before start."""
+    from arena.traffic.env_spec import TrafficVisitor
+    from arena.traffic.plugins.persona_traffic import generators as gen
+    cfg, plays = chtr
+    payload = tmp_path / "windows-visitor"
+    payload.mkdir()
+    monkeypatch.setattr(gen, "windows_visitor_payload", lambda cfg_: payload)    # no network in tests
+    key = tmp_path / "visitor_key"
+    key.write_text("priv")
+    t = PersonaTraffic(type="persona_traffic", profile={"default": "office_worker"})
+    exp = _with_internet_box(_experiment("ch_win", t))
+    exp._traffic_env_spec.box.visitors = [TrafficVisitor(name="winvisitor0", ip="10.0.248.20")]
+    exp._traffic_env_spec.box.visitor_key = str(key)
+    asyncio.run(t.run_setup(exp, cfg))
+    hv = plays[0][2]
+    net = _gens(hv, "internet")["internet"]
+    d = "/opt/bgtraffic/internet"
+    assert f"--visitors-file {d}/visitors.json" in net["check_cmd"]
+    assert net["check_cmd"].index("setup-net") < net["check_cmd"].index("persona_traffic.visitors provision")
+    assert f"chmod 600 {d}/visitor_key" in net["check_cmd"]
+    files = {f["dest"]: f["src"] for f in hv["internet"]["bgtraffic_files"]}
+    assert files[f"{d}/visitor_key"] == str(key)
+    vcfg = json.loads(Path(files[f"{d}/visitors.json"]).read_text())
+    assert vcfg["vms"] == [{"name": "winvisitor0", "ip": "10.0.248.20"}] and vcfg["key"] == f"{d}/visitor_key"
+    assert vcfg["payload"] == f"{d}/windows-visitor" and vcfg["estate"]["webserver0"]
+    payloads = {h: [x["src"] for x in hv[h]["bgtraffic_payloads"]] for h in hv}
+    assert str(payload) in payloads["internet"] and all(str(payload) not in v for h, v in payloads.items() if h != "internet")
+    assert all(not f["dest"].endswith("visitor_key") for h in hv if h != "internet" for f in hv[h]["bgtraffic_files"])
+
+
+def test_windows_visitor_downloads_are_pinned_by_digest(tmp_path, monkeypatch):
+    """A download whose digest differs from the pin is refused (and not kept)."""
+    import urllib.request
+    from arena.traffic.plugins.persona_traffic import generators as gen
+    monkeypatch.setattr(gen, "WINDOWS_VISITOR_DOWNLOADS", {"x.zip": ("https://example.invalid/x.zip", "0" * 64)})
+    monkeypatch.setattr(urllib.request, "urlretrieve", lambda url, dest: Path(dest).write_bytes(b"tampered"))
+    with pytest.raises(RuntimeError, match="digest"):
+        gen.windows_visitor_payload(SimpleNamespace(output_dir=tmp_path))
+    assert not list((tmp_path / ".cache" / "windows-visitor").iterdir())

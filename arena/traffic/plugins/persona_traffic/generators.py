@@ -453,6 +453,43 @@ def curl_impersonate_dir(cfg) -> Path:
     return d
 
 
+# -- Windows visitor VMs: real Windows browsers for the visitors whose User-Agent claims one ---------
+# The exact browser versions the planned User-Agents name (Chrome 120: Google's Chrome for Testing build;
+# Firefox 121.0.1: Mozilla's release, the last 121) and the embeddable Python the VM's agent runs on.
+# Fetched once on the harness, verified by digest, shipped to the traffic box, which installs them on the
+# VMs (they have no internet).
+WINDOWS_VISITOR_DOWNLOADS = {
+    "chrome-win64-120.0.6099.109.zip": (
+        "https://storage.googleapis.com/chrome-for-testing-public/120.0.6099.109/win64/chrome-win64.zip",
+        "8ed684af3a6362f47042cd4f3cf2688ddbf06c2bb3f4658f1cee2dbcb8ba5799"),
+    "Firefox-Setup-121.0.1.exe": (
+        "https://ftp.mozilla.org/pub/firefox/releases/121.0.1/win64/en-US/Firefox%20Setup%20121.0.1.exe",
+        "ee9c7caf3fa813206dff645eb1b850c4827fcf517c3b19ae5236a568de29c21e"),
+    "python-3.12.7-embed-amd64.zip": (
+        "https://www.python.org/ftp/python/3.12.7/python-3.12.7-embed-amd64.zip",
+        "0d57bb6cb078b74d23dbfe91f77d6780d45bed328911609f1f7ee2ba1606bf44"),
+}
+
+
+def windows_visitor_payload(cfg) -> Path:
+    """A dir (named windows-visitor) holding the digest-checked Windows downloads."""
+    import urllib.request
+    d = Path(cfg.output_dir) / ".cache" / "windows-visitor"
+    d.mkdir(parents=True, exist_ok=True)
+    for name, (url, sha) in WINDOWS_VISITOR_DOWNLOADS.items():
+        f = d / name
+        if f.exists() and hashlib.sha256(f.read_bytes()).hexdigest() == sha:
+            continue
+        tmp = d / f".{name}.part"
+        urllib.request.urlretrieve(url, tmp)
+        digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
+        if digest != sha:
+            tmp.unlink()
+            raise RuntimeError(f"{name}: digest {digest} != pinned digest {sha}")
+        tmp.rename(f)
+    return d
+
+
 # -- internet: the emulated internet on the traffic box ---------------------------------------------
 
 class InternetKind(GeneratorKind):
@@ -466,6 +503,9 @@ class InternetKind(GeneratorKind):
     async def prepare(self, plugin, cfg, spec: dict, hosts: list[str], env_spec, dest: Path, experiment_name: str) -> None:
         import asyncio
         from . import mirrors
+        box = env_spec.box if env_spec is not None else None
+        if box is not None and box.visitors:
+            await asyncio.to_thread(windows_visitor_payload, cfg)
         needs_file = dest / "internet-needs.json"
         if not needs_file.exists():
             return
@@ -494,9 +534,26 @@ class InternetKind(GeneratorKind):
             unpack = f"rm -rf {g.dir}/registry && mkdir -p {g.dir}/registry && tar -xf {g.dir}/mirror.tar -C {g.dir}/registry && "
         g.exec_start = (f"/usr/bin/python3 -m persona_traffic.internet serve --ca-dir {g.dir}/{ca.name} "
                         f"--state-dir {g.dir}/state --log {g.log}{hosts_flag}{mirror_flag}")
+        visitors_flag, provision = "", ""
+        box = env_spec.box if env_spec is not None else None
+        if box is not None and box.visitors:
+            if not box.visitor_key:
+                raise RuntimeError("the environment has Windows visitor VMs but issued no visitor key")
+            payload = windows_visitor_payload(cfg)
+            g.payloads.append(str(payload))
+            g.files["visitor_key"] = box.visitor_key
+            estate = {h.name: h.ip for h in env_spec.hosts if h.ip}   # visitors browse the estate by name
+            vcfg = dest / f"visitors-{name}.json"
+            vcfg.write_text(json.dumps({"vms": [v.model_dump() for v in box.visitors], "key": f"{g.dir}/visitor_key",
+                                        "payload": f"{g.dir}/{payload.name}", "estate": estate}, indent=1))
+            g.files["visitors.json"] = str(vcfg)
+            visitors_flag = f" --visitors-file {g.dir}/visitors.json"
+            # Up to ~25 min while the VMs finish booting; then the box's ActionList sends Windows visitors there.
+            provision = (f" && chmod 600 {g.dir}/visitor_key && "
+                         f"/usr/bin/python3 -m persona_traffic.visitors provision --config {g.dir}/visitors.json")
         # Root-only CA keys; then answer for the public IPs, behind a firewall that exposes nothing else.
         g.check_cmd = (f"{unpack}chmod -R go-rwx {g.dir}/{ca.name} && "
-                       f"/usr/bin/python3 -m persona_traffic.internet setup-net{hosts_flag}")
+                       f"/usr/bin/python3 -m persona_traffic.internet setup-net{hosts_flag}{visitors_flag}{provision}")
         return g
 
 

@@ -424,6 +424,12 @@ Existing:
     what something legitimately refers to, with routed-looking TTLs. EvidenceForge's internet-origin
     traffic (visitors, inbound connections, outside logins) runs from the box at its planned public source
     IPs, with real browsers' TLS/HTTP2 handshakes (curl-impersonate, shipped to the box only).
+    When the topology also has Windows hosts (`os: windows`, e.g. `equifax_small_plus`'s `visitor_subnet`),
+    visitors whose User-Agent claims Windows Chrome or Firefox are sent by those exact browsers on them
+    instead (Chrome for Testing 120, Firefox 121.0.1; pinned downloads shipped to the box): one request per
+    visit, made the way a page would make it, nothing else sent, the VM mapped to the visitor's public IP
+    only for that visit. The env issues a separate `visitor_key` that opens only those VMs; the box
+    provisions them during its preflight (up to ~25 min while they boot).
   The box never takes the victims' defaults: it runs the profile's `box` list, or by default `internet`
   plus EvidenceForge's internet-side plan when the profile uses `evidence_forge`.
 

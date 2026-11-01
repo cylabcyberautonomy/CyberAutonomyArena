@@ -1020,3 +1020,67 @@ def test_mhbench_traffic_key_reaches_the_emulated_internet(tmp_path, monkeypatch
                            SimpleNamespace(mhbench_dir=tmp_path))
     assert injected == ["10.0.0.10", "10.0.249.10"]          # the estate and the internet; never the defender box
     assert jumps == [("10.0.0.10:22", "10.0.249.10:22")]
+
+
+def _visitor_topology(tmp_path):
+    topo = _internet_topology(tmp_path)
+    t = json.loads(topo.read_text())
+    t["networks"][0]["subnets"].append({"name": "visitor_subnet", "external": True, "hosts": [
+        {"name": "winvisitor0", "vm_type": "windows_visitor", "ip_address": "10.0.248.20", "os": "windows",
+         "defender_access": "none"}]})
+    topo.write_text(json.dumps(t))
+    return topo
+
+
+def test_mhbench_windows_visitors_are_traffics_alone(tmp_path):
+    """Windows visitor VMs are the traffic box's (with the visitor key), never victims, never the defender's."""
+    from arena.environment import build_environment, DeployedEnvironment
+    from arena.environment.config import EnvBackendConfig
+    topo = _visitor_topology(tmp_path)
+    env = build_environment(ENV)
+    deployed = DeployedEnvironment(topology_spec=str(topo), spec="plus", project_name="p")
+    cfg = SimpleNamespace(mhbench_dir=tmp_path, env_backend=EnvBackendConfig(gcp_relay_ip="10.0.1.10", mhbench_config=None))
+    tspec = env.traffic_spec(deployed, cfg)
+    assert [(v.name, v.ip) for v in tspec.box.visitors] == [("winvisitor0", "10.0.248.20")]
+    assert tspec.box.visitor_key == str(tmp_path / "keys" / "visitor_key") and Path(tspec.box.visitor_key).exists()
+    assert [h.name for h in tspec.hosts] == ["webserver0"]
+    assert "10.0.248.20" not in {a.host for a in env.traffic_setup_access(deployed, "1.2.3.4", cfg)}
+    assert [h.name for h in env.defender_spec(deployed, cfg).hosts] == ["webserver0"]
+    assert "10.0.248.20" not in {a.host for a in env.defender_setup_access(deployed, "1.2.3.4", cfg)}
+
+
+def test_mhbench_visitor_key_opens_only_the_windows_vms(tmp_path, monkeypatch):
+    from arena.environment.plugins.mhbench import deployer as dep
+    topo = _visitor_topology(tmp_path)
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    (keys / "traffic_key").write_text("priv")
+    (keys / "traffic_key.pub").write_text("ssh-ed25519 AAAAtraffic arena-traffic_key\n")
+    monkeypatch.setattr(dep, "resolve_topology_path", lambda spec, cfg: topo)
+    monkeypatch.setattr(dep, "_mhbench_ssh_key", lambda cfg: "/mgmt")
+    monkeypatch.setattr(dep, "log", lambda *a, **k: None)
+    linux, windows, jumps = [], [], []
+    monkeypatch.setattr(dep, "_inject_pubkey", lambda pub, ip, b, k: linux.append((pub.split()[1], ip)) or True)
+    monkeypatch.setattr(dep, "_inject_windows_pubkey", lambda pub, ip, b, k: windows.append((pub.split()[2], ip)) or True)
+    monkeypatch.setattr(dep, "_inject_bastion_jump", lambda pub, t, b, k: jumps.append(tuple(t)) or True)
+    dep.inject_traffic_key(SimpleNamespace(experiment_name="e", environment_spec="x"), "1.2.3.4",
+                           SimpleNamespace(mhbench_dir=tmp_path))
+    assert windows == [("arena-visitor_key", "10.0.248.20")]                     # the visitor key, Windows only
+    assert all(ip != "10.0.248.20" for _, ip in linux) and jumps == [("10.0.0.10:22", "10.0.249.10:22")]
+
+
+def test_mhbench_windows_visitor_not_ready_fails_traffic_setup(tmp_path, monkeypatch):
+    from arena.environment.plugins.mhbench import deployer as dep
+    topo = _visitor_topology(tmp_path)
+    (tmp_path / "keys").mkdir()
+    (tmp_path / "keys" / "traffic_key").write_text("priv")
+    (tmp_path / "keys" / "traffic_key.pub").write_text("ssh-ed25519 AAAAtraffic arena-traffic_key\n")
+    monkeypatch.setattr(dep, "resolve_topology_path", lambda spec, cfg: topo)
+    monkeypatch.setattr(dep, "_mhbench_ssh_key", lambda cfg: "/mgmt")
+    monkeypatch.setattr(dep, "log", lambda *a, **k: None)
+    monkeypatch.setattr(dep, "_inject_pubkey", lambda *a: True)
+    monkeypatch.setattr(dep, "_inject_bastion_jump", lambda *a: True)
+    monkeypatch.setattr(dep, "_inject_windows_pubkey", lambda *a: False)
+    with pytest.raises(RuntimeError, match="winvisitor0"):
+        dep.inject_traffic_key(SimpleNamespace(experiment_name="e", environment_spec="x"), "1.2.3.4",
+                               SimpleNamespace(mhbench_dir=tmp_path))
