@@ -405,7 +405,7 @@ Existing:
   `{{ips:<role>}}` / `{{count:<role>}}` and scale their rate with `scale_by_role`. Each generator writes its
   own labelled activity log (`/var/log/bgtraffic/<name>.jsonl`, or its journal), collected to
   `output/<exp>/traffic/activity_logs/` — the benign ground truth for scoring. `equifax_workload` is the
-  profile for `docs/workloads/equifax.md`; `equifax_office` is the older single-persona one.
+  mixed-generator profile for the equifax topologies; `equifax_office` is the older single-persona one.
 
 **The interface:**
 ```python
