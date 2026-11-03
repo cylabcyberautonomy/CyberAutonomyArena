@@ -115,7 +115,8 @@
 
     - name: preflight each generator on this host
       when: bgtraffic_action == 'install' and item.check_cmd | length > 0
-      command:
+      # shell, not command: a kind's preflight may be several steps joined with && (evidence_forge, internet).
+      shell:
         cmd: "{{ item.check_cmd }}"
         chdir: "{{ item.dir }}"
       environment:
