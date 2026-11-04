@@ -562,6 +562,12 @@ class InternetKind(GeneratorKind):
 EF_TIMEOUT_S = 3600
 
 
+def _needs_install(plan: dict) -> bool:
+    """Whether a host's plan must be installed: it runs units, or it is only the target of planned logins
+    (its accounts, ssh trust, or sshd password attempts for a planned failed login must still exist)."""
+    return bool(plan["units"] or plan["ssh_trust"] or plan.get("password_logins"))
+
+
 class EvidenceForgeKind(GeneratorKind):
     """Plan every host's activity with EvidenceForge, then execute each host's plan verbatim.
 
@@ -668,8 +674,8 @@ class EvidenceForgeKind(GeneratorKind):
             (d / f).write_text(json.dumps(body, indent=1 if f != "recorded.json" else None))
         state = {"dir": d, "hosts": {}, "rate": {}}
         for host, plan in plans.items():
-            if not plan["units"] and not plan["ssh_trust"]:
-                continue   # nothing to run there; a login target with no activity still needs its accounts
+            if not _needs_install(plan):
+                continue
             pf = d / f"plan-{host}.json"
             pf.write_text(json.dumps(plan))
             pf.chmod(0o600)   # carries the run's account passwords and ssh keys

@@ -949,3 +949,11 @@ def test_preflights_run_through_a_shell():
     play = yaml.safe_load((Path(__file__).resolve().parent.parent / "arena/traffic/plugins/persona_traffic/aux/bgtraffic.yml").read_text())
     task = next(t for p in play for t in p["tasks"] if t["name"] == "preflight each generator on this host")
     assert "shell" in task and "command" not in task
+
+
+def test_a_host_that_only_receives_failed_logins_still_gets_its_plan():
+    from arena.traffic.plugins.persona_traffic.generators import _needs_install
+    bare = {"units": [], "ssh_trust": []}
+    assert not _needs_install(bare)
+    assert _needs_install({**bare, "password_logins": ["svc_mgmt"]})   # its locked account + sshd setting
+    assert _needs_install({**bare, "ssh_trust": [{"user": "u_db0"}]})
