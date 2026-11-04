@@ -93,22 +93,16 @@ def test_llm_soc_passes_strategy_options_through():
     from arena.defender.plugins.llm_soc import LLMSOCDefenderPlugin
     from arena.defender.plugins.llm_soc.llm_soc import PreparedLLMSOC
     plug = LLMSOCDefenderPlugin(type="llm_soc", strategy="LLMDetectionAndResponse", llm_model="endpoint/FAST/x",
-                                strategy_options={"telemetry": "store", "agents": "single"})
+                                strategy_options={"agents": "single", "store_max_size": "2gb"})
     built = plug.build_config("e", None, PreparedLLMSOC())
-    assert built["strategy"] == "LLMDetectionAndResponse" and built["strategy_options"] == {"telemetry": "store", "agents": "single"}
+    assert built["strategy"] == "LLMDetectionAndResponse" and built["strategy_options"] == {"agents": "single", "store_max_size": "2gb"}
     assert LLMSOCDefenderPlugin(type="llm_soc", strategy="FalcoLLM").build_config("e", None, PreparedLLMSOC())["strategy_options"] == {}
 
 
-def test_llm_soc_opens_the_stream_forward_only_in_stream_mode():
+def test_llm_soc_opens_only_the_telemetry_port():
     from arena.defender.plugins.llm_soc import LLMSOCDefenderPlugin
-    store = LLMSOCDefenderPlugin(type="llm_soc", strategy="LLMDetectionAndResponse", strategy_options={"telemetry": "store"})
-    assert store.box_ingress() == {"telemetry": [9200]}
-    stream = LLMSOCDefenderPlugin(type="llm_soc", strategy="LLMDetectionAndResponse", strategy_options={"telemetry": "stream"})
-    assert stream.box_ingress() == {"telemetry": [9200], "forward": [5140]}
-    custom = LLMSOCDefenderPlugin(type="llm_soc", strategy="LLMDetectionAndResponse",
-                                  strategy_options={"telemetry": "stream", "stream_port": 6000})
-    assert custom.box_ingress()["forward"] == [6000]
-    assert LLMSOCDefenderPlugin(type="llm_soc", strategy="FalcoLLM").box_ingress() == {"telemetry": [9200]}
+    for strategy in ("LLMDetectionAndResponse", "FalcoLLM"):
+        assert LLMSOCDefenderPlugin(type="llm_soc", strategy=strategy).box_ingress() == {"telemetry": [9200]}
 
 
 def test_llm_soc_box_installs_the_ingest_stamp_too():
@@ -119,7 +113,7 @@ def test_llm_soc_box_installs_the_ingest_stamp_too():
 def test_runner_registers_llm_detection_and_response():
     src = Path("arena/defender/plugins/llm_soc/runner.py").read_text()
     assert '"LLMDetectionAndResponse": LLMDetectionAndResponse' in src and '"LLMDetectionAndResponse": PassiveTelemetry' in src
-    assert "strategy_options" in src and "setup_access" in src
+    assert "strategy_options" in src and "\"hosts\": spec_hosts" in src and "setup_access" not in src
 
 
 def test_defender_host_access_and_telemetry_from_describe_or_fallback(tmp_path):

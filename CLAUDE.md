@@ -288,8 +288,8 @@ Existing:
   ES and dispatches LLM agents to act in response (`FalcoLLM` restores a confirmed host;
   `FalcoLLMC2Block` blocks a confirmed host's C2 IP). `llm_soc_box` runs the same engine
   on the defender box.
-  Strategy `LLMDetectionAndResponse` is the always-on variant (no alerts, no poll): levers `strategy_options.telemetry`
-  (`store`|`stream`) and `strategy_options.agents` (`single`|`swarm`); endpoint via `llm_model`
+  Strategy `LLMDetectionAndResponse` is the always-on variant (no alerts, no poll): lever `strategy_options.agents`
+  (`single`|`swarm`), store size cap `strategy_options.store_max_size`; endpoint via `llm_model`
   `endpoint/<PREFIX>/<slug>`. See README "The always-on LLM defender".
 - `plugins/canary/` — a lightweight checks-only defender for integration testing (no decoys, no LLM).
 - `plugins/deception/` — a decoy/honeypot defender: deploys decoy VMs and plants honey-credentials

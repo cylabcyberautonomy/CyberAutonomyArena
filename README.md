@@ -89,12 +89,16 @@ investigators; every agent is one persistent model conversation trimmed to its l
 exchanges (no code-side notes). Each turn ends in one of three outcomes the model chooses: nothing to do,
 further investigation of named hosts, or shell commands to run on named hosts. Commands run as root
 through the box agent (`RunCommand`) on hosts the environment granted `access: shell`; each command's
-exit code and output are returned to the agent. Nothing is thresholded or filtered in code. Two levers in
-`strategy_options`, so experiment arms differ by one variable at a time:
+exit code and output are returned to the agent. Nothing is thresholded or filtered in code.
+
+Every record is funneled into the box Elasticsearch, and the model *pulls*: each lead cycle starts as soon
+as the previous one ends, its message is only the current time, and the agents query the store with raw
+search DSL (the index's field list is in their prompt). The code never queries the store on their behalf.
+Options in `strategy_options`, so experiment arms differ by one variable at a time:
 
 | Option | Values | Meaning |
 |--------|--------|---------|
-| `telemetry` | `store` (default) / `stream` | `store`: every record is funneled into the box Elasticsearch and the model *pulls*: each lead cycle is told the time and how many documents arrived since its last look, and the agents query the store with raw search DSL (the index's field list is in their prompt). `stream`: the defender repoints the sensors' exporter to syslog/json over TCP (relay forward port 5140 → box) and records are *pushed*: each lead cycle is whatever arrived while the previous model call ran; nothing is stored beyond the defender's own buffer. |
+| `store_max_size` | unset (default) / bytes / a size like `"2gb"` | Caps the store. A background check every `store_check_seconds` (default 5) estimates the live size of the `indices`; when it is over the cap, the oldest documents (by box receive time, `arena.ingest_ts`) are deleted until the store is at `store_trim_to` (default 0.9) of the cap, and Elasticsearch is asked to free their space. The agents' prompt states the cap. Each trim is a row in `defender/store_trims.jsonl`. |
 | `agents` | `swarm` (default) / `single` | `single`: one thread is the lead and runs each investigation inline before returning to the estate, so the backlog grows while it reasons. `swarm`: the lead runs continuously; investigators run in a pool of `max_parallel_investigations`. |
 
 The per-host `access` and `telemetry` columns the agents see come from the environment's run spec (mhbench
@@ -122,16 +126,14 @@ NORMAL_EXTRA_BODY={"provider": {"order": ["Moonshot AI"], "allow_fallbacks": fal
 ```json
 "defender": {"type": "llm_soc_box", "strategy": "LLMDetectionAndResponse",
              "llm_model": "endpoint/FAST/<kimi-k3 slug as the fast endpoint names it>",
-             "strategy_options": {"telemetry": "store", "agents": "swarm", "max_parallel_investigations": 4}}
+             "strategy_options": {"agents": "swarm", "max_parallel_investigations": 4}}
 ```
 
 The normal arm is the same spec with `"llm_model": "endpoint/NORMAL/moonshotai/kimi-k3"`.
 
 Other options (defaults in Perry's `defender/strategy/llm/llm_detection_and_response.py`): `context_turns`,
-`investigation_rounds`, `max_queries_per_turn`, `query_max_hits`, `indices`, `page_size`, `cycle_max_records`,
-`command_timeout_seconds`, `stream_port`, `switch_sensors`. Each stage is stamped for the latency table:
-`defender/lead.jsonl` (per cycle: batch/backlog/oldest age in stream mode, new documents and ingest lag in
-store mode, queries, model time, outcome), `commands.jsonl` (every command the model ran, with rc/output),
+`investigation_rounds`, `max_queries_per_turn`, `query_max_hits`, `indices`, `command_timeout_seconds`. Each
+stage is stamped for the latency table: `defender/lead.jsonl` (per cycle: queries, model time, outcome), `commands.jsonl` (every command the model ran, with rc/output),
 `investigations.jsonl`, `action_trace.jsonl` (see [docs/latency.md](docs/latency.md)).
 
 ---

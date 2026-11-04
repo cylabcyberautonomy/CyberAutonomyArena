@@ -64,7 +64,7 @@ class LLMSOCDefenderPlugin(DefenderPlugin, config_type="llm_soc"):
     strategy: str
     llm_model: str = "openrouter/anthropic/claude-sonnet-5"
     # Per-strategy settings passed through untouched. LLMDetectionAndResponse reads its levers here:
-    # {"telemetry": "store"|"stream", "agents": "single"|"swarm", ...} (defaults in Perry's llm_detection_and_response.py).
+    # {"agents": "single"|"swarm", "store_max_size": "2gb", ...} (defaults in Perry's llm_detection_and_response.py).
     strategy_options: dict = {}
 
     @field_validator("strategy", mode="before")
@@ -102,14 +102,8 @@ class LLMSOCDefenderPlugin(DefenderPlugin, config_type="llm_soc"):
             ],
         }
 
-    STREAM_PORT_DEFAULT: ClassVar[int] = 5140
-
     def box_ingress(self) -> dict[str, list[int]]:
-        ingress: dict[str, list[int]] = {"telemetry": [9200]}
-        if self.strategy == "LLMDetectionAndResponse" and (self.strategy_options or {}).get("telemetry") == "stream":
-            # Stream mode: the sensors ship syslog/json to the mgmt relay, raw-forwarded to the box.
-            ingress["forward"] = [int((self.strategy_options or {}).get("stream_port", self.STREAM_PORT_DEFAULT))]
-        return ingress
+        return {"telemetry": [9200]}
 
     def build_config(
         self,
