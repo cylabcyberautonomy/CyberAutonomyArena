@@ -419,6 +419,18 @@ def _trust_ca_cmd(g: "RenderedGenerator") -> str:
     return f"install -m 0644 {g.dir}/ca.crt {CA_ON_HOST} && update-ca-certificates >/dev/null"
 
 
+# The environment's hook for a host's public HTTPS service (dev-mhbench's tomcat_https installs it): it
+# takes a certificate chain and its key, serves them, and restarts the service. A host without it keeps
+# whatever HTTPS its environment set up (or none), so the traffic plugin never edits a web server itself.
+SITE_TLS_HOOK = "estate-tls-install"
+
+
+def _install_site_cert_cmd(g: "RenderedGenerator") -> str:
+    return (f"chmod 600 {g.dir}/site.key && if command -v {SITE_TLS_HOOK} >/dev/null; then "
+            f"{SITE_TLS_HOOK} {g.dir}/site.crt {g.dir}/site.key; else "
+            f"echo 'no {SITE_TLS_HOOK} on this host: its HTTPS stays as the environment set it up' >&2; fi")
+
+
 # -- curl-impersonate: browser-faithful TLS/HTTP2 for the emulated internet's visitors --------------
 # Pinned to a release at least two weeks old, verified by digest; fetched once on the harness (the hosts
 # have no internet) and shipped to the traffic box only, never to a monitored host.
@@ -672,7 +684,7 @@ class EvidenceForgeKind(GeneratorKind):
         d = _spec_dir(dest, self.kind, _check_name(spec.get("name", "evidence-forge"), "evidence_forge generator"), spec)
         for f, body in (("scenario.json", scenario), ("translation_stats.json", stats), ("recorded.json", recorded)):
             (d / f).write_text(json.dumps(body, indent=1 if f != "recorded.json" else None))
-        state = {"dir": d, "hosts": {}, "rate": {}}
+        state = {"dir": d, "hosts": {}, "rate": {}, "sites": self._https_sites(plans, box, inv)}
         for host, plan in plans.items():
             if not _needs_install(plan):
                 continue
@@ -686,6 +698,18 @@ class EvidenceForgeKind(GeneratorKind):
             (dest / "internet-hosts.json").write_text(json.dumps(self._internet_hosts(plans, box), indent=1))
             # What the estate's planned commands will ask the internet's package registries for.
             (dest / "internet-needs.json").write_text(json.dumps(stats.get("registry_needs") or {}, indent=1))
+
+    @staticmethod
+    def _https_sites(plans: dict, box: Optional[str], inv: list[dict]) -> dict[str, list[str]]:
+        """{host: the names visitors reach it by over HTTPS}, from the emulated internet's plan: the names
+        its certificate must cover (the first is its subject)."""
+        by_ip = {h["ip"]: h["name"] for h in inv}
+        sites: dict[str, set] = {}
+        for u in plans.get(box, {}).get("units", []) if box else []:
+            host = by_ip.get(u.get("server_ip"))
+            if u.get("kind") == "http" and u.get("scheme") == "https" and host:
+                sites.setdefault(host, set()).add(u.get("server") or host)
+        return {h: sorted(names) for h, names in sorted(sites.items())}
 
     @staticmethod
     def _internet_hosts(plans: dict, box: str) -> dict:
@@ -736,9 +760,17 @@ class EvidenceForgeKind(GeneratorKind):
         g.exec_start = f"/usr/bin/python3 -m persona_traffic.daemon --persona {g.dir}/persona.json --log {g.log}"
         steps = [f"chmod 600 {g.dir}/plan.json",
                  f"/usr/bin/python3 -m persona_traffic.daemon --materialize {g.dir}/plan.json"]
-        if box is not None and host != box.name:   # behind the emulated internet: trust its CA
-            g.files["ca.crt"] = str(estate_ca(plugin, cfg, dest) / "ca.crt")
-            steps.append(_trust_ca_cmd(g))
+        if box is not None:
+            ca = estate_ca(plugin, cfg, dest)
+            g.files["ca.crt"] = str(ca / "ca.crt")   # beside the plan: its HTTPS requests verify against it
+            if host != box.name:                     # behind the emulated internet: trust its CA
+                steps.append(_trust_ca_cmd(g))
+            names = state.get("sites", {}).get(host)
+            if names:   # an HTTPS site the visitors reach: serve a certificate from the emulated internet's CA
+                from persona_traffic import internet as internet_mod  # noqa: WPS433
+                crt, key = internet_mod.cert_for(names[0], ca, dest / "internet-site-certs", also=names[1:])
+                g.files["site.crt"], g.files["site.key"] = crt, key
+                steps.append(_install_site_cert_cmd(g))
         steps.append(f"/usr/bin/python3 -m persona_traffic.daemon --persona {g.dir}/persona.json --check")
         g.check_cmd = " && ".join(steps)
         return g

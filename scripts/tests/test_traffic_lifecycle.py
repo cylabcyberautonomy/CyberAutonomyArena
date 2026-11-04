@@ -214,7 +214,11 @@ def _fake_repo(tmp_path: Path) -> Path:
         "    (d / 'pki' / 'r11').mkdir(parents=True, exist_ok=True)\n"
         "    for f in ('ca.crt', 'pki/r11/int.key'):\n"
         "        (d / f).exists() or (d / f).write_text(f)\n"
-        "    return d\n")
+        "    return d\n"
+        "def cert_for(name, ca_dir, state_dir, also=()):\n"
+        "    d = Path(state_dir); d.mkdir(parents=True, exist_ok=True)\n"
+        "    (d / f'{name}.pem').write_text(','.join([name, *also])); (d / f'{name}.key').write_text('key')\n"
+        "    return str(d / f'{name}.pem'), str(d / f'{name}.key')\n")
     # The EvidenceForge translator: plans the database host, webserver0 as a login target only, and the
     # emulated internet's own plan when there is a box.
     (pkg / "evidenceforge.py").write_text(
@@ -227,7 +231,8 @@ def _fake_repo(tmp_path: Path) -> Path:
         "             'webserver0': plan('webserver0', [], [{'user': 'u_database0', 'from': 'database0', 'from_ip': '10.0.1.10'}])}\n"
         "    plans['database0']['ssh_keys'] = [{'user': 'u_database0', 'to': 'webserver0', 'to_ip': '10.0.0.10'}]\n"
         "    if kw.get('internet_box'):\n"
-        "        plans[kw['internet_box']] = plan(kw['internet_box'], [{'kind': 'http', 'src_bind': '73.0.28.231'}])\n"
+        "        plans[kw['internet_box']] = plan(kw['internet_box'], [{'kind': 'http', 'src_bind': '73.0.28.231'},\n"
+        "            {'kind': 'http', 'src_bind': '73.0.28.231', 'scheme': 'https', 'server': 'webserver0', 'server_ip': '10.0.0.10'}])\n"
         "    stats = {'hosts': {h: {'units_per_hour': 12.0} for h in plans}, 'registry_needs': {'apt': ['postgresql-client']}}\n"
         "    return plans, {'database0': [{'reason': 'os activity'}]}, stats\n"
         "def persona_for(host, plan_path, eph, seed):\n"
@@ -361,6 +366,15 @@ def test_evidence_forge_plans_every_host_and_the_emulated_internet(chtr, monkeyp
     assert "chmod -R go-rwx /opt/bgtraffic/internet/internet-ca" in box["internet"]["check_cmd"]
     victim_files = {f["dest"] for f in hv["database0"]["bgtraffic_files"]}
     assert not any("pki" in f or f.endswith(".key") for f in victim_files)   # victims get only the roots
+    # The HTTPS site the visitors reach gets a certificate from the run's CA, through the environment's hook;
+    # the box verifies visitors' HTTPS against the CA bundle beside its plan.
+    web = _gens(hv, "webserver0")["evidence-forge"]
+    assert "estate-tls-install /opt/bgtraffic/evidence-forge/site.crt /opt/bgtraffic/evidence-forge/site.key" in web["check_cmd"]
+    assert web["check_cmd"].index("estate-tls-install") < web["check_cmd"].index("--check")
+    site = {Path(f["dest"]).name: f["src"] for f in hv["webserver0"]["bgtraffic_files"]}
+    assert Path(site["site.crt"]).read_text() == "webserver0" and "site.key" in site
+    assert "estate-tls-install" not in db["check_cmd"] and "site.key" not in {Path(f).name for f in victim_files}
+    assert any(f["dest"].endswith("/evidence-forge/ca.crt") for f in hv["internet"]["bgtraffic_files"])
     recorded = list((cfg.output_dir / "ch_ef" / "traffic" / "generators").glob("evidence_forge-*/recorded.json"))
     assert recorded and json.loads(recorded[0].read_text())["database0"]          # predictions kept harness-side
 
