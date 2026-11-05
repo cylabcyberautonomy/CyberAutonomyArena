@@ -557,7 +557,9 @@ class InternetKind(GeneratorKind):
             estate = {h.name: h.ip for h in env_spec.hosts if h.ip}   # visitors browse the estate by name
             vcfg = dest / f"visitors-{name}.json"
             vcfg.write_text(json.dumps({"vms": [v.model_dump() for v in box.visitors], "key": f"{g.dir}/visitor_key",
-                                        "payload": f"{g.dir}/{payload.name}", "estate": estate}, indent=1))
+                                        "payload": f"{g.dir}/{payload.name}", "estate": estate,
+                                        "ca": f"{g.dir}/{ca.name}/ca.crt"},   # the VMs trust it, as the hosts do
+                                       indent=1))
             g.files["visitors.json"] = str(vcfg)
             visitors_flag = f" --visitors-file {g.dir}/visitors.json"
             # Up to ~25 min while the VMs finish booting; then the box's ActionList sends Windows visitors there.

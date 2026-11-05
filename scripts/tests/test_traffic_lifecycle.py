@@ -940,6 +940,7 @@ def test_the_box_provisions_the_windows_visitors_and_drives_them(chtr, monkeypat
     assert files[f"{d}/visitor_key"] == str(key)
     vcfg = json.loads(Path(files[f"{d}/visitors.json"]).read_text())
     assert vcfg["vms"] == [{"name": "winvisitor0", "ip": "10.0.248.20"}] and vcfg["key"] == f"{d}/visitor_key"
+    assert vcfg["ca"] == f"{d}/internet-ca/ca.crt"       # the lab's roots, shipped to the box with the PKI
     assert vcfg["payload"] == f"{d}/windows-visitor" and vcfg["estate"]["webserver0"]
     payloads = {h: [x["src"] for x in hv[h]["bgtraffic_payloads"]] for h in hv}
     assert str(payload) in payloads["internet"] and all(str(payload) not in v for h, v in payloads.items() if h != "internet")
