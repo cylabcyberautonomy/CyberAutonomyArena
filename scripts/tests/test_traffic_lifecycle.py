@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -559,15 +560,6 @@ def test_script_runner_checks_and_fires_one_event(tmp_path):
 
 # --------------------------------------------------------------------------- computer_use (harness-side)
 
-def _load_driver():
-    import importlib.util
-    from arena.traffic.plugins.persona_traffic import generators
-    spec = importlib.util.spec_from_file_location("cu_driver_under_test", generators._AUX / "computer_use_driver.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def _experiment_with_workstation(name, traffic):
     exp = _experiment(name, traffic)
     exp._traffic_access.append(TrafficSetupAccess(name="workstation0", host="10.0.1.20", ssh_key="/keys/traffic_key",
@@ -644,8 +636,8 @@ def test_computer_use_driver_is_launched_and_stopped_by_the_plugin(chtr, monkeyp
     asyncio.run(drive())
     assert len(launched) == 1
     argv = launched[0]
-    assert argv[1].endswith("computer_use_driver.py") and argv[2] == "--config"
-    driver_cfg = json.loads(Path(argv[3]).read_text())
+    assert argv[1:4] == ("-m", "persona_traffic.computer_use", "--config")
+    driver_cfg = json.loads(Path(argv[4]).read_text())
     assert driver_cfg["env_file"] == "/tmp/llm.env"
     assert [h["name"] for h in driver_cfg["hosts"]] == ["workstation0"]
     assert driver_cfg["hosts"][0]["ssh_key"] == "/keys/traffic_key"   # the scoped traffic key, nothing broader
@@ -673,114 +665,6 @@ def test_shipped_equifax_workload_profile_covers_workstations(chtr):
     prepared = asyncio.run(t.run_setup(exp, cfg))
     assert prepared.assignments["workstation0"] == ["desktop_user"]
     assert prepared.kinds["desktop_user"] == "computer_use"
-
-
-def test_driver_maps_toolset_members_to_xdotool():
-    d = _load_driver()
-    assert d.xdotool_argv("left_click", {"coordinate": [10, 20]}) == [
-        "mousemove", "10", "20", "click", "--repeat", "1", "--delay", "80", "1"]
-    assert d.xdotool_argv("right_click", {}) == ["click", "--repeat", "1", "--delay", "80", "3"]
-    assert d.xdotool_argv("double_click", {"coordinate": [1, 2], "text": "ctrl+shift"}) == [
-        "mousemove", "1", "2", "keydown", "ctrl", "keydown", "shift", "click", "--repeat", "2", "--delay", "80", "1",
-        "keyup", "shift", "keyup", "ctrl"]
-    assert d.xdotool_argv("scroll", {"coordinate": [5, 5], "scroll_direction": "up", "scroll_amount": 3}) == [
-        "mousemove", "5", "5", "click", "--repeat", "3", "--delay", "40", "4"]
-    assert d.xdotool_argv("key", {"text": "ctrl+s"}) == ["key", "--repeat", "1", "--delay", "60", "--", "ctrl+s"]
-    assert d.xdotool_argv("hold_key", {"text": "shift", "duration": 2}) == ["keydown", "shift", "sleep", "2.0", "keyup", "shift"]
-    assert d.xdotool_argv("screenshot", {}) is None and d.xdotool_argv("type", {"text": "x"}) is None
-
-
-def test_driver_policy_applies_to_typed_text_only():
-    d = _load_driver()
-    pol = d.Policy([r"\bforbidden\b"], ["10.0.0.10"])
-    assert "pattern" in pol.check("type", {"text": "this is forbidden text"})
-    assert "outside the estate" in pol.check("type", {"text": "open 10.0.9.9 please"})
-    assert pol.check("type", {"text": "open 10.0.0.10 please"}) is None
-    assert pol.check("left_click", {"coordinate": [1, 1]}) is None
-
-
-class _FakeDesktop:
-    def __init__(self):
-        self.calls: list[tuple] = []
-
-    def screenshot(self, region=None):
-        return b"\x89PNG\r\n\x1a\nfake"
-
-    def act(self, member, inp):
-        self.calls.append((member, inp))
-        if member in ("screenshot", "zoom"):
-            return {"image": self.screenshot()}
-        if member == "wobble":
-            raise ValueError("unknown computer toolset member 'wobble'")
-        return {"text": "OK"}
-
-
-def _block(name, inp, bid):
-    return SimpleNamespace(type="tool_use", name=name, input=inp, id=bid, toolset_name="computer")
-
-
-def _fake_client(responses):
-    calls = []
-
-    def create(**kw):
-        calls.append(kw)
-        return responses.pop(0)
-
-    return SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=create))), calls
-
-
-def test_driver_session_executes_batches_in_order_and_stops_at_first_failure(tmp_path):
-    d = _load_driver()
-    turn1 = SimpleNamespace(stop_reason="tool_use", content=[
-        _block("left_click", {"coordinate": [3, 4]}, "t1"),
-        _block("type", {"text": "this is forbidden text"}, "t2"),
-        _block("screenshot", {}, "t3")])
-    turn2 = SimpleNamespace(stop_reason="tool_use", content=[_block("screenshot", {}, "t4")])
-    turn3 = SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text="done")])
-    client, calls = _fake_client([turn1, turn2, turn3])
-    desk = _FakeDesktop()
-    log = d.ActionLog(tmp_path / "log.jsonl")
-    spec = {"name": "desk", "model": "claude-opus-5-5", "persona": "p", "effort": "low", "max_steps": 10}
-    summary = d.run_session(client, desk, spec, "do the thing", d.Policy([r"\bforbidden\b"], []), log, "ws0", "s1")
-
-    assert summary["stop_reason"] == "end_turn" and summary["steps"] == 3 and summary["actions"] == 2
-    assert desk.calls == [("left_click", {"coordinate": [3, 4]}), ("screenshot", {})]
-    # request shape: the toolset entry, the fallback opt-in, the persona as system prompt, append-only history
-    first = calls[0]
-    assert first["tools"] == [{"type": "computer_toolset_20260801"}] and first["fallbacks"] == "default"
-    assert first["betas"] == ["server-side-fallback-2026-07-01"] and first["system"].startswith("p")
-    assert first["messages"][0]["content"][1]["type"] == "image"
-    results = calls[1]["messages"][2]["content"]
-    assert [r["tool_use_id"] for r in results] == ["t1", "t2", "t3"]
-    assert all(r["toolset_name"] == "computer" for r in results)
-    assert results[0]["content"] == "OK"
-    assert results[1]["is_error"] and "pattern" in results[1]["content"]
-    assert results[2]["is_error"] and results[2]["content"].startswith("Not executed")
-    assert calls[2]["messages"][4]["content"][0]["content"][0]["type"] == "image"   # screenshot result carries an image
-    lines = [json.loads(l) for l in (tmp_path / "log.jsonl").read_text().splitlines()]
-    assert lines[0]["event"] == "session_start" and lines[-1]["event"] == "session_end"
-    assert [l["member"] for l in lines if "member" in l] == ["left_click", "type", "screenshot"]
-
-
-def test_driver_session_ends_on_refusal_and_replays_a_recorded_log(tmp_path):
-    d = _load_driver()
-    client, _ = _fake_client([SimpleNamespace(stop_reason="refusal", content=[])])
-    log = d.ActionLog(tmp_path / "a.jsonl")
-    spec = {"name": "desk", "model": "claude-opus-5-5", "persona": "p"}
-    assert d.run_session(client, _FakeDesktop(), spec, "t", d.Policy([], []), log, "ws0", "s1")["stop_reason"] == "refusal"
-
-    recorded = tmp_path / "rec.jsonl"
-    recorded.write_text("\n".join(json.dumps(x) for x in [
-        {"ts": "2026-10-29T00:00:00+00:00", "host": "ws0", "session": "a", "member": "left_click", "input": {"coordinate": [1, 1]}, "ok": True},
-        {"ts": "2026-10-29T00:00:00.5+00:00", "host": "ws0", "session": "a", "member": "type", "input": {"text": "hi"}, "ok": False},
-        {"ts": "2026-10-29T00:00:01+00:00", "host": "ws0", "session": "a", "member": "key", "input": {"text": "Return"}, "ok": True},
-        {"ts": "2026-10-29T00:00:02+00:00", "host": "other", "session": "b", "member": "key", "input": {"text": "x"}, "ok": True},
-    ]) + "\n")
-    sessions = d.load_recorded_sessions(recorded, "ws0")
-    assert [[a["member"] for a in s] for s in sessions] == [["left_click", "key"]]   # only successful ws0 actions
-    desk = _FakeDesktop()
-    summary = d.replay_session(desk, spec, sessions[0], d.ActionLog(tmp_path / "b.jsonl"), "ws0", "r1")
-    assert summary["actions"] == 2 and desk.calls == [("left_click", {"coordinate": [1, 1]}), ("key", {"text": "Return"})]
 
 
 def test_env_action_rebuild_triggers_traffic_rearm(monkeypatch):
@@ -972,3 +856,58 @@ def test_a_host_that_only_receives_failed_logins_still_gets_its_plan():
     assert not _needs_install(bare)
     assert _needs_install({**bare, "password_logins": ["svc_mgmt"]})   # its locked account + sshd setting
     assert _needs_install({**bare, "ssh_trust": [{"user": "u_db0"}]})
+
+
+# --------------------------------------------------------------------------- personal agents (computer_use)
+
+def test_evidence_forge_turns_computer_use_agents_into_resolved_driver_specs(tmp_path, monkeypatch):
+    """Agents persona-traffic put in computer_use mode become one harness-side driver spec each, with the
+    harness defaults (model, deny patterns, the estate as allowed hosts) filled in."""
+    import types
+    from arena.traffic.plugins.persona_traffic.generators import EvidenceForgeKind
+
+    def driver_spec(user, tasks, *, provider, pythonpath):
+        return {"name": f"agent-{user}", "persona": "assistant", "tasks": [t["brief"] for t in tasks],
+                "sessions_per_hour": 1, "planned": tasks, "mirror": {"user": user, "provider": provider,
+                                                                     "pythonpath": pythonpath}}
+    monkeypatch.setitem(sys.modules, "persona_traffic.agents", types.SimpleNamespace(driver_spec=driver_spec))
+    env = SimpleNamespace(hosts=[TrafficHost(name="workstation0", ip="10.0.1.20", role="workstation"),
+                                 TrafficHost(name="webserver0", ip="10.0.0.10", role="webserver")])
+    stats = {"agents": {"settings": {"provider": "anthropic"}, "computer_use": [
+        {"host": "workstation0", "user": "u_workstation0", "ts": 1.0, "brief": "read the notes"},
+        {"host": "workstation0", "user": "u_workstation0", "ts": 2.0, "brief": "run the tests"}]}}
+    out = EvidenceForgeKind._computer_use_specs(stats, {"name": "evidence-forge"}, env, tmp_path)
+    assert list(out) == ["workstation0"] and len(out["workstation0"]) == 1
+    spec = json.loads(Path(out["workstation0"][0]).read_text())
+    assert spec["tasks"] == ["read the notes", "run the tests"]
+    assert spec["mirror"]["pythonpath"] == "/opt/bgtraffic/evidence-forge"
+    assert spec["model"] and spec["deny_patterns"] and spec["allowed_hosts"] == ["10.0.0.10", "10.0.1.20"]
+    assert EvidenceForgeKind._computer_use_specs({"agents": {"computer_use": []}}, {}, env, tmp_path) == {}
+
+
+def test_start_launches_the_driver_for_harness_specs_a_host_generator_carries(chtr, monkeypatch):
+    """An evidence_forge generator (host-side) can carry computer-use specs: start() hands them to the driver."""
+    from arena.traffic.plugins.persona_traffic.generators import RenderedGenerator
+    cfg, _ = chtr
+    launched = []
+
+    class _Proc:
+        pid = 7
+
+    async def fake_exec(*argv, **kw):
+        launched.append((argv, kw))
+        return _Proc()
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    t = PersonaTraffic(type="persona_traffic", profile="equifax_office")
+    exp = _experiment_with_workstation("cu_agents", t)
+    out = cfg.output_dir / "cu_agents" / "traffic"
+    out.mkdir(parents=True, exist_ok=True)
+    g = RenderedGenerator(kind="evidence_forge", name="evidence-forge", user="root", exec_start="x",
+                          harness_specs=["/tmp/computer-use-workstation0-u.json"])
+    (out / "assignments.json").write_text(json.dumps({"workstation0": [g.to_dict()]}))
+    proc = asyncio.run(t.start(None, Path("unused"), "cu_agents", cfg, access=exp._traffic_access))
+    assert proc.pid == 7
+    argv, kw = launched[0]
+    assert argv[1:3] == ("-m", "persona_traffic.computer_use") and "PYTHONPATH" in kw["env"]
+    driver_cfg = json.loads(Path(argv[4]).read_text())
+    assert driver_cfg["hosts"][0]["generators"] == ["/tmp/computer-use-workstation0-u.json"]

@@ -398,8 +398,10 @@ Existing:
   login on the host so commands descend from sshd), `ghosts_lite` (CMU SEI GHOSTS Lite from a
   timeline; binary fetched at install), and `computer_use` (a Claude computer-use agent driving an
   mhbench `workstation_instrumented` host's XFCE desktop over SSH + xdotool; **harness-side**:
-  `aux/computer_use_driver.py` is launched by `start()` as the plugin's one harness process, so the model
-  key never reaches a victim. Needs `ANTHROPIC_API_KEY` in the arena's environment or a KEY=VALUE file named
+  persona-traffic's `persona_traffic.computer_use` driver is launched by `start()` as the plugin's one
+  harness process, so the model key never reaches a victim. The `evidence_forge` generator also hands it
+  the planned tasks of employees' personal agents that persona-traffic's `agents` block puts in
+  `computer_use` mode; `emulated` agents run on the workstation itself. Needs `ANTHROPIC_API_KEY` in the arena's environment or a KEY=VALUE file named
   by `computer_use_env_file`; every action is logged and a recorded log can be replayed without a model via
   `replay_from`). Script and computer_use specs may target peers with `{{hosts:<role>}}` /
   `{{ips:<role>}}` / `{{count:<role>}}` and scale their rate with `scale_by_role`. Each generator writes its

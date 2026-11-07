@@ -17,10 +17,10 @@ Kinds shipped here:
                    programs, web requests, connections). Every host gets its own plan from one bundle.
 - ``internet``     the emulated internet on the traffic box (DNS, web, TLS, NTP, catch-all), answering as
                    every public IP for the estate subnets the environment routes through it.
-- ``computer_use`` a Claude computer-use agent driving the host's desktop (an mhbench
-                   ``workstation_instrumented`` host: XFCE on a virtual display) through SSH + xdotool. It
-                   runs HARNESS-SIDE (aux/computer_use_driver.py, launched by the plugin's start()), so the
-                   model credential never reaches a victim; nothing is installed on the host for it.
+- ``computer_use`` a Claude computer-use agent driving the host's desktop (an mhbench workstation: XFCE
+                   on a virtual display) through SSH + xdotool. It runs HARNESS-SIDE (persona-traffic's
+                   ``persona_traffic.computer_use`` driver, launched by the plugin's start()), so the model
+                   credential never reaches a victim; nothing is installed on the host for it.
 
 A profile ref is one of: a bundled persona name (str), an inline persona (dict without ``generator``), or
 ``{"generator": "<kind>", ...}``. The first two are the legacy single-persona form and map to ``persona``.
@@ -64,6 +64,9 @@ class RenderedGenerator:
     log: Optional[str] = None         # host-side activity log to collect; None -> the unit's journal
     ssh_users: list[str] = field(default_factory=list)       # local users the runner logs into via sshd
     side: str = "host"                # "host": a unit on the victim; "harness": driven from the arena host
+    # computer-use driver specs this host also has (a host-side generator can add harness-side work:
+    # evidence_forge does, for personal agents in computer_use mode)
+    harness_specs: list[str] = field(default_factory=list)
 
     @property
     def dir(self) -> str:
@@ -374,22 +377,26 @@ def validate_computer_use_spec(spec: dict) -> dict:
     return spec
 
 
+def resolve_computer_use_spec(spec: dict, env_spec) -> dict:
+    """A computer-use driver spec with the harness defaults filled in, validated."""
+    resolved = expand_tokens({k: v for k, v in spec.items() if k != "generator"}, env_spec)
+    resolved.setdefault("model", COMPUTER_USE_DEFAULT_MODEL)
+    resolved.setdefault("api_key_env", "ANTHROPIC_API_KEY")
+    resolved.setdefault("display", ":1")
+    resolved.setdefault("max_steps", 30)
+    resolved.setdefault("effort", "medium")
+    resolved.setdefault("deny_patterns", list(COMPUTER_USE_DEFAULT_DENY))
+    # allowed_hosts defaults to the whole estate: the desktop user may reach any victim, never beyond
+    if resolved.get("allowed_hosts") is None:
+        resolved["allowed_hosts"] = sorted({h.ip for h in (env_spec.hosts if env_spec else []) if h.ip})
+    return validate_computer_use_spec(resolved)
+
+
 class ComputerUseKind(GeneratorKind):
     kind = "computer_use"
 
     def render(self, plugin, cfg, spec: dict, env_spec, dest: Path) -> RenderedGenerator:
-        resolved = {k: v for k, v in spec.items() if k != "generator"}
-        resolved = expand_tokens(resolved, env_spec)
-        resolved.setdefault("model", COMPUTER_USE_DEFAULT_MODEL)
-        resolved.setdefault("api_key_env", "ANTHROPIC_API_KEY")
-        resolved.setdefault("display", ":1")
-        resolved.setdefault("max_steps", 30)
-        resolved.setdefault("effort", "medium")
-        resolved.setdefault("deny_patterns", list(COMPUTER_USE_DEFAULT_DENY))
-        # allowed_hosts defaults to the whole estate: the desktop user may reach any victim, never beyond
-        if resolved.get("allowed_hosts") is None:
-            resolved["allowed_hosts"] = sorted({h.ip for h in (env_spec.hosts if env_spec else []) if h.ip})
-        validate_computer_use_spec(resolved)
+        resolved = resolve_computer_use_spec(spec, env_spec)
         name = resolved["name"]
         d = _spec_dir(dest, self.kind, name, spec)
         out = d / "spec.json"
@@ -676,17 +683,19 @@ class EvidenceForgeKind(GeneratorKind):
         if not inv:
             raise RuntimeError("evidence_forge generator: no host with an IP in the traffic spec")
         hours = float(spec.get("hours", 8.0))
+        agents = spec.get("agents")   # persona-traffic's personal-agent settings, passed through as they are
         scenario = ef_mod.build_scenario(inv, seed=int(spec.get("seed", 4242)), hours=hours,
                                          intensity=spec.get("intensity", "medium"),
-                                         role_personas=spec.get("role_personas"))
+                                         role_personas=spec.get("role_personas"), agents=agents)
         bundle = await self._bundle(cfg, scenario, experiment_name)
         plans, recorded, stats = ef_mod.translate(bundle, inv, hours=hours, role_personas=spec.get("role_personas"),
-                                                  internet_box=box if box in hosts else None)
+                                                  internet_box=box if box in hosts else None, agents=agents)
         self._add_secrets(plans)
         d = _spec_dir(dest, self.kind, _check_name(spec.get("name", "evidence-forge"), "evidence_forge generator"), spec)
         for f, body in (("scenario.json", scenario), ("translation_stats.json", stats), ("recorded.json", recorded)):
             (d / f).write_text(json.dumps(body, indent=1 if f != "recorded.json" else None))
-        state = {"dir": d, "hosts": {}, "rate": {}, "sites": self._https_sites(plans, box, inv)}
+        state = {"dir": d, "hosts": {}, "rate": {}, "sites": self._https_sites(plans, box, inv),
+                 "harness": self._computer_use_specs(stats, spec, env_spec, d)}
         for host, plan in plans.items():
             if not _needs_install(plan):
                 continue
@@ -700,6 +709,26 @@ class EvidenceForgeKind(GeneratorKind):
             (dest / "internet-hosts.json").write_text(json.dumps(self._internet_hosts(plans, box), indent=1))
             # What the estate's planned commands will ask the internet's package registries for.
             (dest / "internet-needs.json").write_text(json.dumps(stats.get("registry_needs") or {}, indent=1))
+
+    @staticmethod
+    def _computer_use_specs(stats: dict, spec: dict, env_spec, d: Path) -> dict[str, list[str]]:
+        """{host: [driver spec files]} for the personal agents persona-traffic put in computer_use mode."""
+        info = stats.get("agents") or {}
+        if not info.get("computer_use"):
+            return {}
+        from persona_traffic import agents as agents_mod  # noqa: WPS433
+        by_agent: dict[tuple[str, str], list[dict]] = {}
+        for t in info.get("computer_use", []):
+            by_agent.setdefault((t["host"], t["user"]), []).append(t)
+        name = _check_name(spec.get("name", "evidence-forge"), "evidence_forge generator")
+        out: dict[str, list[str]] = {}
+        for (host, user), tasks in sorted(by_agent.items()):
+            driver = agents_mod.driver_spec(user, tasks, provider=info["settings"]["provider"],
+                                            pythonpath=f"{HOST_DIR}/{name}")
+            f = d / f"computer-use-{host}-{user}.json"
+            f.write_text(json.dumps(resolve_computer_use_spec(driver, env_spec), indent=2))
+            out.setdefault(host, []).append(str(f))
+        return out
 
     @staticmethod
     def _https_sites(plans: dict, box: Optional[str], inv: list[dict]) -> dict[str, list[str]]:
@@ -754,6 +783,7 @@ class EvidenceForgeKind(GeneratorKind):
         pfile.write_text(json.dumps(persona, indent=2))
         g.files = {"persona.json": str(pfile), "plan.json": str(state["hosts"][host])}
         g.payloads = [str(repo / "persona_traffic"), str(repo / "vendor")]
+        g.harness_specs = list(state.get("harness", {}).get(host, []))
         box = env_spec.box if env_spec is not None else None
         if box is not None and host == box.name:   # visitors use real browsers' handshakes (never on a victim)
             g.payloads.append(str(curl_impersonate_dir(cfg)))

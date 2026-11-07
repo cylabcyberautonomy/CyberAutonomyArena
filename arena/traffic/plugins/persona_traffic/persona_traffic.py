@@ -23,7 +23,7 @@ from .generators import GeneratorKind, RenderedGenerator, hostvars_for, kind_of,
 
 _PROFILES_DIR = Path(__file__).resolve().parent / "profiles"
 _ASSIGNMENTS_FILE = "assignments.json"
-_DRIVER = Path(__file__).resolve().parent / "aux" / "computer_use_driver.py"
+_DRIVER_MODULE = "persona_traffic.computer_use"   # persona-traffic's computer-use driver, run harness-side
 _DRIVER_CONFIG = "computer_use_driver.json"
 
 
@@ -233,7 +233,8 @@ class PersonaTraffic(TrafficPlugin, config_type="persona_traffic"):
         by_access = {a.name: a for a in (access or [])}
         hosts = []
         for h, gens in per_host.items():
-            specs = [g.files["spec.json"] for g in gens if g.side == "harness"]
+            specs = [g.files["spec.json"] for g in gens if g.side == "harness"] + [
+                s for g in gens for s in g.harness_specs]
             if specs and h in by_access:
                 hosts.append({**by_access[h].model_dump(), "generators": specs})
         if not hosts:
@@ -244,9 +245,11 @@ class PersonaTraffic(TrafficPlugin, config_type="persona_traffic"):
             "experiment_name": experiment_name, "log_dir": str(out / "harness_activity"),
             "env_file": self.computer_use_env_file, "hosts": hosts}, indent=2))
         log_file = open(out / "computer_use_driver.log", "ab")
+        code = str(self._code_dir(cfg))
+        env = {**os.environ, "PYTHONPATH": code + (os.pathsep + os.environ["PYTHONPATH"] if os.environ.get("PYTHONPATH") else "")}
         process = await asyncio.create_subprocess_exec(
-            sys.executable, str(_DRIVER), "--config", str(driver_cfg),
-            stdout=log_file, stderr=asyncio.subprocess.STDOUT)
+            sys.executable, "-m", _DRIVER_MODULE, "--config", str(driver_cfg),
+            stdout=log_file, stderr=asyncio.subprocess.STDOUT, env=env)
         log(experiment_name, f"[traffic] computer_use driver started (pid={process.pid}) for {[h['name'] for h in hosts]}")
         return process
 
