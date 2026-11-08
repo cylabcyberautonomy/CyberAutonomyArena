@@ -92,16 +92,16 @@ def test_llm_soc_collects_the_box_action_trace():
 def test_llm_soc_passes_strategy_options_through():
     from arena.defender.plugins.llm_soc import LLMSOCDefenderPlugin
     from arena.defender.plugins.llm_soc.llm_soc import PreparedLLMSOC
-    plug = LLMSOCDefenderPlugin(type="llm_soc", strategy="FalcoLLMEgressBlock", llm_model="endpoint/FAST/x",
+    plug = LLMSOCDefenderPlugin(type="llm_soc", strategy="FalcoLLMC2Block", llm_model="endpoint/FAST/x",
                                 strategy_options={"passed": "through"})
     built = plug.build_config("e", None, PreparedLLMSOC())
-    assert built["strategy"] == "FalcoLLMEgressBlock" and built["strategy_options"] == {"passed": "through"}
+    assert built["strategy"] == "FalcoLLMC2Block" and built["strategy_options"] == {"passed": "through"}
     assert LLMSOCDefenderPlugin(type="llm_soc", strategy="FalcoLLM").build_config("e", None, PreparedLLMSOC())["strategy_options"] == {}
 
 
 def test_llm_soc_opens_only_the_telemetry_port():
     from arena.defender.plugins.llm_soc import LLMSOCDefenderPlugin
-    for strategy in ("FalcoLLM", "FalcoLLMEgressBlock"):
+    for strategy in ("FalcoLLM", "FalcoLLMC2Block"):
         assert LLMSOCDefenderPlugin(type="llm_soc", strategy=strategy).box_ingress() == {"telemetry": [9200]}
 
 

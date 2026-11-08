@@ -38,7 +38,7 @@ def describe_defense(python: Path, code_dir: Path, name: str, options: dict) -> 
 
 
 def _sibling_checkout() -> Optional[tuple[Path, Path]]:
-    """ai-defense checked out beside dev-arena, for callers without the arena config (tests, conformance)."""
+    """ai-defense checked out beside the arena, for callers without the arena config (tests, conformance)."""
     code_dir = Path(__file__).resolve().parents[5] / "ai-defense"
     python = code_dir / ".venv" / "bin" / "python"
     return (python, code_dir) if python.exists() else None

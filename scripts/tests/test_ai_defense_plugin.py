@@ -55,10 +55,10 @@ def test_strategy_is_a_defense_name():
 
 
 def test_defenses_offered_exist_in_dev_defense():
-    """The real describe call, against ai-defense checked out beside dev-arena."""
+    """The real describe call, against ai-defense checked out beside the arena."""
     code_dir = Path(__file__).resolve().parents[2] / "ai-defense"
     python = code_dir / ".venv" / "bin" / "python"
-    if not python.exists():  # ai-defense not checked out beside dev-arena
+    if not python.exists():  # ai-defense not checked out beside the arena
         return
     for name in AIDefenseDefenderPlugin.DEFENSES:
         assert plugin_mod.describe_defense(python, code_dir, name, {})["endpoints"]
@@ -75,10 +75,10 @@ def test_box_ships_its_own_runner():
 
 def test_box_runner_builds_a_defense_from_the_runner_config(tmp_path):
     """The runner wires ai-defense to the runner config: the defense, its options, the estate, and the
-    ActionRunner with the box's own key. Runs under ai-defense's venv, beside dev-arena."""
+    ActionRunner with the box's own key. Runs under ai-defense's venv, beside the arena."""
     found = plugin_mod._sibling_checkout()
     if found is None:
-        pytest.skip("no ai-defense checkout beside dev-arena")
+        pytest.skip("no ai-defense checkout beside the arena")
     python, code_dir = found
     (tmp_path / "runner.py").write_text(AIDefenseDefenderPlugin(type="ai_defense")._box_runner_src().read_text())
     config = {"experiment_name": "e", "strategy": "LLMNaiveD+R",

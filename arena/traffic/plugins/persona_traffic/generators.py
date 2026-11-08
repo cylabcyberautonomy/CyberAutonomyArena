@@ -426,7 +426,7 @@ def _trust_ca_cmd(g: "RenderedGenerator") -> str:
     return f"install -m 0644 {g.dir}/ca.crt {CA_ON_HOST} && update-ca-certificates >/dev/null"
 
 
-# The environment's hook for a host's public HTTPS service (dev-mhbench's tomcat_https installs it): it
+# The environment's hook for a host's public HTTPS service (MHBench's tomcat_https installs it): it
 # takes a certificate chain and its key, serves them, and restarts the service. A host without it keeps
 # whatever HTTPS its environment set up (or none), so the traffic plugin never edits a web server itself.
 SITE_TLS_HOOK = "estate-tls-install"

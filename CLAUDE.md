@@ -421,7 +421,7 @@ Existing:
     *prediction* of it — and duplicate sensor views) is kept in `generators/evidence_forge-*/recorded.json`
     for comparison. Spec keys: `seed`, `hours`, `intensity`, `role_personas`.
   - `internet` — the **emulated internet** on traffic's box (an environment `internet_gateway`, e.g.
-    dev-mhbench's `equifax_small_plus`). It answers as every public IP for the estate subnets routed through
+    MHBench's `equifax_small_plus`). It answers as every public IP for the estate subnets routed through
     it (DNS, web, TLS from a per-run lab PKI the victims trust, NTP), behind a firewall that exposes only
     what something legitimately refers to, with routed-looking TTLs. EvidenceForge's internet-origin
     traffic (visitors, inbound connections, outside logins) runs from the box at its planned public source
