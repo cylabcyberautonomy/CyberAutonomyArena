@@ -845,7 +845,7 @@ def test_windows_visitor_downloads_are_pinned_by_digest(tmp_path, monkeypatch):
 def test_preflights_run_through_a_shell():
     """evidence_forge/internet preflights are several steps joined with &&; `command` would hand `&&` to the first."""
     import yaml
-    play = yaml.safe_load((Path(__file__).resolve().parent.parent / "arena/traffic/plugins/persona_traffic/aux/bgtraffic.yml").read_text())
+    play = yaml.safe_load((Path(__file__).resolve().parents[2] / "arena/traffic/plugins/persona_traffic/aux/bgtraffic.yml").read_text())
     task = next(t for p in play for t in p["tasks"] if t["name"] == "preflight each generator on this host")
     assert "shell" in task and "command" not in task
 
