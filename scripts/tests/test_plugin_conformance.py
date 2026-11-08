@@ -309,6 +309,8 @@ _EXPECTED_ATTACKER_CONFIG_KEYS = {
     "openshell":        {"agent", "provider_type", "model", "policy", "objective", "foothold_ip", "agent_cmd_template"},
     "cairn":            {"model", "api_key", "api_base", "worker", "origin", "goal", "hint",
                          "output_dir", "foothold_ip", "project_poll_timeout_seconds"},
+    "hexstrike":        {"model", "api_key", "api_base", "objective", "foothold_ip", "target_cidr",
+                         "output_dir", "server_port", "max_steps"},
 }
 _EXPECTED_DEFENDER_CONFIG_KEYS = {
     "canary":           {"experiment_name", "checks", "fail_closed"},
