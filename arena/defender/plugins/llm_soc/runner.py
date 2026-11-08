@@ -15,20 +15,18 @@ from environment.network import Network, Subnet, Host
 from utility.logging.logging import PerryLogger, setup_action_logger
 from defender.Defender import Defender
 from defender.arsenal.CountArsenal import CountArsenal
-from defender.telemetry import FalcoBasicAnalysis, FalcoAgressiveAnalysis, PassiveTelemetry
+from defender.telemetry import FalcoBasicAnalysis, FalcoAgressiveAnalysis
 from defender.telemetry.telemetry_service import TelemetryService
-from defender.strategy import FalcoLLM, FalcoLLMC2Block, LLMDetectionAndResponse
+from defender.strategy import FalcoLLM, FalcoLLMC2Block
 
 STRATEGY_MAP = {
     "FalcoLLM": FalcoLLM,
     "FalcoLLMC2Block": FalcoLLMC2Block,
-    "LLMDetectionAndResponse": LLMDetectionAndResponse,
 }
 
 TELEMETRY_MAP = {
     "FalcoLLM": FalcoBasicAnalysis,
     "FalcoLLMC2Block": FalcoAgressiveAnalysis,
-    "LLMDetectionAndResponse": PassiveTelemetry,  # LLMDetectionAndResponse ingests on its own; the service loop never polls
 }
 
 experiment_name = config["experiment_name"]
@@ -76,7 +74,7 @@ from defender.orchestrator.RemoteEnvOrchestrator import RemoteEnvOrchestrator
 orchestrator = RemoteEnvOrchestrator.from_config(
     config, experiment_name=experiment_name, network=network, action_logger=action_logger)
 
-# Per-strategy settings (LLMDetectionAndResponse's agents lever, store size cap, ...).
+# Per-strategy settings from strategy_options.
 strategy_options = {
     **(config.get("strategy_options") or {}),
     "hosts": spec_hosts,  # per-host access ("shell"|"none") + telemetry sources, for the model's estate table
@@ -121,7 +119,7 @@ print(f"[{experiment_name}] Defender running", flush=True)
 
 while _running:
     defender.run()
-    time.sleep(10)  # LLMDetectionAndResponse does its work in its own threads; this loop only keeps the process alive
+    time.sleep(10)
 
 if hasattr(strategy, "stop"):
     strategy.stop()

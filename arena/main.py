@@ -812,7 +812,7 @@ async def _run_experiment(experiment: Experiment) -> None:
                 experiment._defender_access = experiment.environment.defender_setup_access(experiment.deployed_environment, bastion_ip, cfg)
                 experiment._bastion_ip = bastion_ip
                 # Open exactly the box ingress the defender declares. {} opens nothing.
-                _ingress = getattr(experiment.defender, "box_ingress", lambda: {})()
+                _ingress = getattr(experiment.defender, "box_ingress", lambda cfg=None: {})(cfg)
                 if _ingress:
                     await experiment.environment.program_ingress(experiment, bastion_ip, cfg, _ingress)
                 # Open the topology-mutation window now for a defender that issues env-actions, since arming

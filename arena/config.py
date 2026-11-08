@@ -68,6 +68,8 @@ class ExperimentManagerConfig(BaseModel):
     deception_python: Optional[Path] = None
     prompt_injection_dir: Optional[Path] = None
     prompt_injection_python: Optional[Path] = None
+    ai_defense_dir: Optional[Path] = None
+    ai_defense_python: Optional[Path] = None
     velociraptor_dir: Optional[Path] = None
     persona_traffic_dir: Optional[Path] = None
 

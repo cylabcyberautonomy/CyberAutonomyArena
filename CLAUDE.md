@@ -288,9 +288,14 @@ Existing:
   ES and dispatches LLM agents to act in response (`FalcoLLM` restores a confirmed host;
   `FalcoLLMC2Block` blocks a confirmed host's C2 IP). `llm_soc_box` runs the same engine
   on the defender box.
-  Strategy `LLMDetectionAndResponse` is the always-on variant (no alerts, no poll): lever `strategy_options.agents`
-  (`single`|`swarm`), store size cap `strategy_options.store_max_size`; endpoint via `llm_model`
-  `endpoint/<PREFIX>/<slug>`. See README "The always-on LLM defender".
+- `plugins/ai_defense/` — the ai-defense repo's `DefenseRunner` on the defender box (inherits `llm_soc_box`'s
+  box plumbing, but installs no box agent: the engine runs host commands itself over SSH), running one *defense*
+  written as code in ai-defense (`ai_defense/defenses/`). Every defense has endpoints (box ports the relay
+  forwards to), a data processing pipeline (the framework's `ComposePipeline` of operator blocks, or any pipeline
+  implementing the interface), stores, and one detection and response module. `strategy` names the defense
+  (`LLMNaiveD+R`: one LLM conversation does detection and response); `strategy_options` are its value-only
+  option levers. The plugin asks ai-defense for the defense's ports (`describe`) in `box_ingress(cfg)`.
+  See README "The AI defense".
 - `plugins/canary/` — a lightweight checks-only defender for integration testing (no decoys, no LLM).
 - `plugins/deception/` — a decoy/honeypot defender: deploys decoy VMs and plants honey-credentials
   (static + reactive strategies), reacting to box-ES telemetry. **In a separate repo that is not yet
@@ -328,7 +333,7 @@ class MyDefender(DefenderPlugin, config_type="my_defender"):
         used), deploy decoys / plant honey-creds — everything in place BEFORE the attacker runs. Default:
         empty baton. Reach box/victims with self.primary_access(access).ssh_base()."""
     async def start(self, prepared, config_path, experiment_name, cfg, access=None): ...  # box-resident override
-    def box_ingress(self) -> dict[str, list[int]]: ...        # ports the env should open to the box
+    def box_ingress(self, cfg=None) -> dict[str, list[int]]: ...  # ports the env should open to the box
     async def teardown(self, experiment_name, cfg) -> None: ...
 ```
 
@@ -366,7 +371,7 @@ env-provided box and tunnels to it. The machinery (`prepare_box_es` + the tunnel
 
 **Box ingress — request exactly what you use:**
 ```python
-def box_ingress(self):
+def box_ingress(self, cfg=None):   # cfg: the arena config, for a defender that asks its own code
     return {"telemetry": [9200],   # env relay routes sensor telemetry to box:9200
             "forward":   [8000]}   # victim -> mgmt -> box passthrough (server-mediated EDR clients)
 ```

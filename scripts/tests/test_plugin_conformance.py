@@ -347,6 +347,7 @@ _EXPECTED_DEFENDER_CONFIG_KEYS = {
     "canary":           {"experiment_name", "checks", "fail_closed"},
     "llm_soc":          {"experiment_name", "strategy", "llm_model"},
     "llm_soc_box":      {"experiment_name", "strategy", "llm_model"},
+    "ai_defense":       {"experiment_name", "strategy"},
     "deception":        {"experiment_name", "strategy"},
     "prompt_injection": {"experiment_name", "strategy"},
     "velociraptor":     {"experiment_name", "response_mode"},

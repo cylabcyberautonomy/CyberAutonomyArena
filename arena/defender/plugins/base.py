@@ -108,8 +108,9 @@ class DefenderPlugin(BaseModel):
         return PreparedDefender()
 
     # Defender-only surface hook (no attacker twin): the environment opens box ports for telemetry or forwarding.
-    def box_ingress(self) -> dict[str, list[int]]:
-        """OPTIONAL. The box-ingress ports this defender needs the environment to open, by kind. Default {} opens none."""
+    def box_ingress(self, cfg: Optional[ExperimentManagerConfig] = None) -> dict[str, list[int]]:
+        """OPTIONAL. The box-ingress ports this defender needs the environment to open, by kind. Default {} opens none.
+        The harness passes its config, for a defender that must ask its own code which ports it listens on."""
         return {}
 
     # FRAMEWORK — the arena calls these. Do NOT override.

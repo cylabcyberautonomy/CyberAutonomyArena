@@ -94,7 +94,7 @@ class DeceptionDefenderPlugin(DefenderPlugin, config_type="deception"):
             ],
         }
 
-    def box_ingress(self) -> dict[str, list[int]]:
+    def box_ingress(self, cfg=None) -> dict[str, list[int]]:
         # Reactive strategies read the box ES telemetry. Static ones ignore it (harmless to route).
         return {"telemetry": [9200]}
 

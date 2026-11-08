@@ -101,7 +101,7 @@ class VelociraptorDefenderPlugin(DefenderPlugin, config_type="velociraptor"):
         )
         return PreparedDefender()
 
-    def box_ingress(self) -> dict[str, list[int]]:
+    def box_ingress(self, cfg=None) -> dict[str, list[int]]:
         return {"forward": [8000]}
 
     def build_config(

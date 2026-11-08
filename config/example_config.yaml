@@ -36,13 +36,15 @@ arena_host_ip: 10.0.0.1
 # sliver_llm_dir:          /path/to/sliver     # defaults to <output_dir>/.sliver, built on first use
 # sliver_llm_python:       /path/to/sliver/.venv/bin/python
 #
-# Defenders (llm_soc / deception / prompt_injection all live in the Defense/Perry repo):
+# Defenders (llm_soc / deception / prompt_injection all live in the Defense/Perry repo; ai_defense in ai-defense):
 # llm_soc_dir:             /path/to/Defense-MHBench-compatible
 # llm_soc_python:          /path/to/Defense-MHBench-compatible/.venv/bin/python
 # deception_dir:           /path/to/Defense-MHBench-compatible
 # deception_python:        /path/to/Defense-MHBench-compatible/.venv/bin/python
 # prompt_injection_dir:    /path/to/Defense-MHBench-compatible
 # prompt_injection_python: /path/to/Defense-MHBench-compatible/.venv/bin/python
+# ai_defense_dir:          /path/to/ai-defense
+# ai_defense_python:       /path/to/ai-defense/.venv/bin/python
 # velociraptor_dir:        /path/to/velociraptor   # velociraptor defender; expects bin/velociraptor (Go binary, no venv)
 #
 # Traffic:

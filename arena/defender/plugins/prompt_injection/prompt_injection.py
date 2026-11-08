@@ -92,7 +92,7 @@ class PromptInjectionDefenderPlugin(DefenderPlugin, config_type="prompt_injectio
             ],
         }
 
-    def box_ingress(self) -> dict[str, list[int]]:
+    def box_ingress(self, cfg=None) -> dict[str, list[int]]:
         # AIAttackerDetection reads the box ES telemetry. Static payload strategies ignore it.
         return {"telemetry": [9200]}
 

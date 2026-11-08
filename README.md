@@ -73,7 +73,7 @@ The body pairs the four pluggable systems (see [`CLAUDE.md`](CLAUDE.md) for the 
 | `experiment_name` | yes | Unique name; also the output-dir name. Re-submitting an existing name needs `overwrite: true`. |
 | `environment` | yes | `{environment_plugin, environment_spec}` — `environment_plugin` names a registered env plugin (`mhbench`); `environment_spec` is a topology path **relative to `mhbench_dir`** (e.g. `environments/instrumented/equifax_small_instrumented.json`). |
 | `attacker_plugin` + `attacker_spec` | yes | The attacker as a `(plugin, spec)` pair. `attacker_spec` is that plugin's fields — an inline object (as here) **or** a path to a JSON/YAML file. |
-| `defender` | no | Embedded `{type, ...}`; `type` names a registered defender (`llm_soc`, `llm_soc_box`, `deception`, `prompt_injection`, `velociraptor`, `canary`) and the rest are its fields. Omit for an undefended run. A defender needs an `*_instrumented` topology (it requires a defender box). |
+| `defender` | no | Embedded `{type, ...}`; `type` names a registered defender (`llm_soc`, `llm_soc_box`, `ai_defense`, `deception`, `prompt_injection`, `velociraptor`, `canary`) and the rest are its fields. Omit for an undefended run. A defender needs an `*_instrumented` topology (it requires a defender box). |
 | `traffic` | no | Embedded `{type, ...}`; `type` names a registered traffic plugin (`persona_traffic`). Benign activity on the victims, started before the defender and the attacker (`warmup_seconds` of lead before the defender arms) and stopped after the run window closes. E.g. `{"type": "persona_traffic", "profile": "equifax_workload", "warmup_seconds": 300}`. A profile lists one or more generators per host role (persona daemon, stdlib script runner, GHOSTS Lite) plus per-host extras. Omit for none. |
 | `run_duration_seconds` | no | Longest the run window stays open; it also closes when the attacker finishes. Defaults to `default_run_duration_seconds` in `config.yaml` (3600). |
 | `trial`, `priority`, `teardown`, `overwrite`, `output_dir` | no | Scheduling / run options (`priority` higher = admitted sooner; `teardown: false` leaves the env standing; `overwrite: true` cancels+replaces a same-named run). |
@@ -81,38 +81,15 @@ The body pairs the four pluggable systems (see [`CLAUDE.md`](CLAUDE.md) for the 
 Each selected plugin must have its code path set in `config.yaml` (see the Config reference below) — e.g.
 the example above needs `incalmo_strategy_dir` (attacker) and `llm_soc_dir` (defender).
 
-### The always-on LLM defender (`LLMDetectionAndResponse`)
+### Model endpoints (`llm_model`)
 
-`llm_soc` / `llm_soc_box` with `"strategy": "LLMDetectionAndResponse"` run Perry's always-on SOC: no Falco alerts, no
-poll interval, no fixed window. A lead agent watches the estate continuously and hands hosts to
-investigators; every agent is one persistent model conversation trimmed to its last `context_turns`
-exchanges (no code-side notes). Each turn ends in one of three outcomes the model chooses: nothing to do,
-further investigation of named hosts, or shell commands to run on named hosts. Commands run as root
-through the box agent (`RunCommand`) on hosts the environment granted `access: shell`; each command's
-exit code and output are returned to the agent. Nothing is thresholded or filtered in code.
-
-Every record is funneled into the box Elasticsearch, and the model *pulls*: each lead cycle starts as soon
-as the previous one ends, its message is only the current time, and the agents query the store with raw
-search DSL (the index's field list is in their prompt). The code never queries the store on their behalf.
-Options in `strategy_options`, so experiment arms differ by one variable at a time:
-
-| Option | Values | Meaning |
-|--------|--------|---------|
-| `store_max_size` | unset (default) / bytes / a size like `"2gb"` | Caps the store. A background check every `store_check_seconds` (default 5) estimates the live size of the `indices`; when it is over the cap, the oldest documents (by box receive time, `arena.ingest_ts`) are deleted until the store is at `store_trim_to` (default 0.9) of the cap, and Elasticsearch is asked to free their space. The agents' prompt states the cap. Each trim is a row in `defender/store_trims.jsonl`. |
-| `agents` | `swarm` (default) / `single` | `single`: one thread is the lead and runs each investigation inline before returning to the estate, so the backlog grows while it reasons. `swarm`: the lead runs continuously; investigators run in a pool of `max_parallel_investigations`. |
-
-The per-host `access` and `telemetry` columns the agents see come from the environment's run spec (mhbench
-`describe`): what the defender may do on a host is independent of what it can read from it.
-
-The endpoint is the third variable, chosen by `llm_model`: `endpoint/<PREFIX>/<model-slug>` reads
-`<PREFIX>_BASE_URL` and `<PREFIX>_API_KEY` from the Defense repo's `.env` (any OpenAI-compatible endpoint, so
+The LLM defenders pick their model endpoint with `llm_model`: `endpoint/<PREFIX>/<model-slug>` reads
+`<PREFIX>_BASE_URL` and `<PREFIX>_API_KEY` from the defender repo's `.env` (the Defense repo, or ai-defense for `ai_defense`, where the
+model is a defense option such as `strategy_options.model`, not `llm_model`) (any OpenAI-compatible endpoint, so
 `endpoint/FAST/<slug>` and `endpoint/NORMAL/<slug>` run the same weights on two endpoints). Optional
 `<PREFIX>_TEMPERATURE` (default 0) and `<PREFIX>_EXTRA_BODY` (JSON merged into every request) apply per
-prefix. The served model is logged per call in `defender/token_usage.json`.
-
-For the Kimi K3 experiment, the fast arm is the OpenAI-compatible fast endpoint and the normal arm is the
-same model on OpenRouter (`moonshotai/kimi-k3`), pinned to Moonshot so OpenRouter does not route
-between providers mid-run:
+prefix. The served model is logged per call in `defender/token_usage.json` (for `ai_defense`, by the defense
+itself: the framework logs nothing).
 
 ```bash
 # Defense repo .env
@@ -123,18 +100,74 @@ NORMAL_API_KEY=${OPENROUTER_API_KEY}
 NORMAL_EXTRA_BODY={"provider": {"order": ["Moonshot AI"], "allow_fallbacks": false}}
 ```
 
+### The AI defense (`ai_defense`)
+
+Runs one *defense* from the [ai-defense](https://github.com/lakshmi-adiga/ai-defense) repo (private for
+now) on the defender box, through its `DefenseRunner`. A defense is code, not a configuration file: a
+`Defense` subclass in ai-defense's `ai_defense/defenses/`, registered by name. `strategy` names it;
+`strategy_options` are its option levers, which may change values only (the model, a threshold, an interval,
+a budget, a size limit). Anything structural, such as different stores, a different module or different
+prompts, is a different defense. ai-defense refuses unknown or mistyped options before the run starts.
+
+Every defense has the four defender-side parts of the design notes:
+
+1. **Endpoints.** Backends listening on ports on the defender box. The arena asks ai-defense which ports the
+   defense declares (`python -m ai_defense describe NAME OPTIONS`, run with `ai_defense_python` in
+   `ai_defense_dir`) and points the management relay at them (`box_ingress`). The relay copies every sensor
+   request to each endpoint, and the first one answers the sensor. The shipped Elasticsearch backend speaks
+   enough of the Elasticsearch API for the sensors' bulk writes and passes everything else to the box ES.
+2. **Data processing pipeline.** One `DataProcessingPipeline` turns what the endpoints receive into the
+   stores. The framework's own is `ComposePipeline`, a graph of operator blocks with fan-in and fan-out. A defense
+   can write its own blocks, or replace the graph wholesale with an existing pipeline that implements the
+   interface.
+3. **Stores.** Backends the pipeline writes into, organised however the defense likes. Each declares its
+   query language; the shipped Elasticsearch backend, as a store, is an index with optional `max_size` and
+   `max_age`. Endpoints and stores are the same kind of thing (a `Backend`) at the two ends of the pipeline.
+4. **The detection and response module.** Reads the stores and acts through ai-defense's `ActionRunner`,
+   which runs shell commands on hosts as given. It declares the query languages it can use, and the runner
+   reports a warning before the run window opens for every store the module cannot query.
+
+What the defender can receive is what the relay carries: sysflow and Falco, as Elasticsearch bulk writes.
+Every endpoint gets all of it; tell sensors apart with `arena.source_index` (the index the sensor wrote to).
+auditd stays on the host and is reachable only through `run_command`.
+
+| Defense | Endpoints | Data processing and stores | Detection and response module | Actions |
+|---------|-----------|----------------------------|-------------------------------|---------|
+| `LLMNaiveD+R` (default) | `relay`, 9400 | `all`: every document, unprocessed, capped at `store_max_size` (2 GB) | one LLM conversation that queries the store and runs plans itself | `run_command` |
+
+`LLMNaiveD+R` options: `model`, `store_max_size`, `context_turns`, `max_rounds`, `max_chars_total`,
+`query_max_hits`, `max_chars_per_record`.
+
+| Processing block | What it does |
+|------------------|--------------|
+| `filter` | keeps (`keep_if`) or drops (`drop_if`) documents matching a condition |
+| `sample` | keeps a fraction `rate`, at random or consistently per value of `key` |
+| `parse` | parses a field as `json`, `regex` (named groups), `kv` pairs, or a `timestamp` |
+| `enrich` | adds context: fields from the estate table (`source: estate`), a lookup `table`, or constants (`set`) |
+| `fields` | keeps, drops or renames fields |
+| `window` | stateful: one summary per `group_by` group per `seconds`-long window, with counts and `count_distinct` |
+| `session` | stateful: one summary per group per burst of activity, closed after `gap` seconds of quiet |
+
+Every block takes an optional `when` condition. Conditions are JSON, for example
+`{"field": "arena.source_index", "prefix": "falco"}`, combined with `all`, `any` and `not`. A new block is a
+`Block` subclass registered with `@register_block` (ai-defense `ai_defense/data_processing/compose_pipeline/block.py`; one file per block type beside it).
+
+A defense acts through ai-defense's `ActionRunner`, which runs a shell command on a host as root over SSH from the
+defender box, with the box's key from `defender_setup_access`, exactly as given: the framework neither checks
+nor logs actions. There is no box agent, and `ai_defense` issues no env-actions.
+
 ```json
-"defender": {"type": "llm_soc_box", "strategy": "LLMDetectionAndResponse",
-             "llm_model": "endpoint/FAST/<kimi-k3 slug as the fast endpoint names it>",
-             "strategy_options": {"agents": "swarm", "max_parallel_investigations": 4}}
+"defender": {"type": "ai_defense", "strategy": "LLMNaiveD+R",
+  "strategy_options": {"model": "endpoint/FAST/<slug>", "max_rounds": 6, "store_max_size": "1gb"}}
 ```
 
-The normal arm is the same spec with `"llm_model": "endpoint/NORMAL/moonshotai/kimi-k3"`.
-
-Other options (defaults in Perry's `defender/strategy/llm/llm_detection_and_response.py`): `context_turns`,
-`investigation_rounds`, `max_queries_per_turn`, `query_max_hits`, `indices`, `command_timeout_seconds`. Each
-stage is stamped for the latency table: `defender/lead.jsonl` (per cycle: queries, model time, outcome), `commands.jsonl` (every command the model ran, with rc/output),
-`investigations.jsonl`, `action_trace.jsonl` (see [docs/latency.md](docs/latency.md)).
+The engine refuses to arm if an endpoint listens on a port the relay was not pointed at. Endpoint ports
+9200 and 9300 (the box Elasticsearch) are taken on the box. The box plumbing (box ES, engine shipping, launch, log
+collection) is inherited from `llm_soc_box`; the code path is `ai_defense_dir`, and model keys come from
+ai-defense's `.env`. The framework writes no logs; what lands in the output directory is the defense's own
+(`LLMNaiveD+R`: `defense.log`, `queries.jsonl`, `planner_turns.jsonl`, `actions.jsonl`, `token_usage.jsonl`,
+its transcript). Box-resident defenders
+(`llm_soc_box`, `ai_defense`) copy the box engine's whole output directory back at collect time.
 
 ---
 
@@ -165,9 +198,11 @@ field silently backs several.
 | `incalmo_strategy_dir` (+`_python`) | `incalmo_strategy` attacker | Incalmo repo. |
 | `incalmo_llm_dir` (+`_python`) | `incalmo_llm` attacker | Incalmo repo (same checkout as above; named per plugin). |
 | `sliver_llm_dir` (+`_python`) | `sliver_llm` attacker | Sliver venv/checkout. Defaults to `<output_dir>/.sliver`. |
-| `llm_soc_dir` (+`_python`) | `llm_soc` defender | Defense/Perry repo. |
+| `llm_soc_dir` (+`_python`) | `llm_soc` / `llm_soc_box` defenders | Defense/Perry repo. |
 | `deception_dir` (+`_python`) | `deception` defender | Defense/Perry repo (same checkout). |
 | `prompt_injection_dir` (+`_python`) | `prompt_injection` defender | Defense/Perry repo (same checkout). |
+| `ai_defense_dir` (+`_python`) | `ai_defense` defender | ai-defense checkout. |
+
 | `velociraptor_dir` | `velociraptor` defender | Velociraptor repo (holds `bin/velociraptor`; a Go binary, no venv). |
 | `persona_traffic_dir` | `persona_traffic` traffic | persona-traffic checkout (the `persona` generator kind's daemon; stdlib-only, copied onto the victims). Only needed when a profile uses a persona ref. |
 | `computer_use_env_file` (traffic spec field) | `persona_traffic` traffic | KEY=VALUE file the harness-side `computer_use` driver loads (e.g. a `.env` with `ANTHROPIC_API_KEY`). Unset: the arena process's own environment. The `computer_use` kind drives the desktop of an mhbench `workstation_instrumented` host (`environments/instrumented/equifax_small_desktop_instrumented.json`). |

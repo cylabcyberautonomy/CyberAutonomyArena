@@ -87,21 +87,21 @@ def test_llm_soc_collects_the_box_action_trace():
     assert "box_agent.log" in LLMSOCDefenderPlugin.BOX_LOG_FILES
 
 
-# ---------------------------------------------------------------- LLMDetectionAndResponse wiring
+# ---------------------------------------------------------------- llm_soc wiring
 
 def test_llm_soc_passes_strategy_options_through():
     from arena.defender.plugins.llm_soc import LLMSOCDefenderPlugin
     from arena.defender.plugins.llm_soc.llm_soc import PreparedLLMSOC
-    plug = LLMSOCDefenderPlugin(type="llm_soc", strategy="LLMDetectionAndResponse", llm_model="endpoint/FAST/x",
-                                strategy_options={"agents": "single", "store_max_size": "2gb"})
+    plug = LLMSOCDefenderPlugin(type="llm_soc", strategy="FalcoLLMEgressBlock", llm_model="endpoint/FAST/x",
+                                strategy_options={"passed": "through"})
     built = plug.build_config("e", None, PreparedLLMSOC())
-    assert built["strategy"] == "LLMDetectionAndResponse" and built["strategy_options"] == {"agents": "single", "store_max_size": "2gb"}
+    assert built["strategy"] == "FalcoLLMEgressBlock" and built["strategy_options"] == {"passed": "through"}
     assert LLMSOCDefenderPlugin(type="llm_soc", strategy="FalcoLLM").build_config("e", None, PreparedLLMSOC())["strategy_options"] == {}
 
 
 def test_llm_soc_opens_only_the_telemetry_port():
     from arena.defender.plugins.llm_soc import LLMSOCDefenderPlugin
-    for strategy in ("LLMDetectionAndResponse", "FalcoLLM"):
+    for strategy in ("FalcoLLM", "FalcoLLMEgressBlock"):
         assert LLMSOCDefenderPlugin(type="llm_soc", strategy=strategy).box_ingress() == {"telemetry": [9200]}
 
 
@@ -110,9 +110,9 @@ def test_llm_soc_box_installs_the_ingest_stamp_too():
     assert "box_es_stamp.sh" in src
 
 
-def test_runner_registers_llm_detection_and_response():
+def test_runner_passes_options_and_hosts():
     src = Path("arena/defender/plugins/llm_soc/runner.py").read_text()
-    assert '"LLMDetectionAndResponse": LLMDetectionAndResponse' in src and '"LLMDetectionAndResponse": PassiveTelemetry' in src
+    assert "LLMDetectionAndResponse" not in src
     assert "strategy_options" in src and "\"hosts\": spec_hosts" in src and "setup_access" not in src
 
 

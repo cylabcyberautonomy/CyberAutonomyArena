@@ -55,7 +55,7 @@ class CanaryDefenderPlugin(DefenderPlugin, config_type="canary"):
             ],
         }
 
-    def box_ingress(self) -> dict[str, list[int]]:
+    def box_ingress(self, cfg=None) -> dict[str, list[int]]:
         if any(c in self.checks for c in ("telemetry", "canary_event")):
             return {"telemetry": [9200]}
         return {}

@@ -61,10 +61,12 @@ class LLMSOCDefenderPlugin(DefenderPlugin, config_type="llm_soc"):
     code_dir_field = "llm_soc_dir"
     uses_env_actions = True
     code_python_field = "llm_soc_python"
+    # Where prepare_box_agent finds the box agent and the playbooks it runs, inside the code checkout.
+    box_agent_src: ClassVar[str] = "defender/box_agent/agent.py"
+    box_ansible_dir: ClassVar[str] = "ansible"
     strategy: str
     llm_model: str = "openrouter/anthropic/claude-sonnet-5"
-    # Per-strategy settings passed through untouched. LLMDetectionAndResponse reads its levers here:
-    # {"agents": "single"|"swarm", "store_max_size": "2gb", ...} (defaults in Perry's llm_detection_and_response.py).
+    # Per-strategy settings, passed through untouched to the strategy's options.
     strategy_options: dict = {}
 
     @field_validator("strategy", mode="before")
@@ -85,11 +87,10 @@ class LLMSOCDefenderPlugin(DefenderPlugin, config_type="llm_soc"):
                     "field_type": "flat_checkboxes",
                     "label": "Strategy",
                     "key": "strategy",
-                    "options": ["FalcoLLM", "FalcoLLMC2Block", "LLMDetectionAndResponse"],
+                    "options": ["FalcoLLM", "FalcoLLMC2Block"],
                     "short_names": {
                         "FalcoLLM": "falco_llm",
                         "FalcoLLMC2Block": "falco_c2blk",
-                        "LLMDetectionAndResponse": "llm_detection_and_response",
                     },
                 },
                 {
@@ -102,7 +103,7 @@ class LLMSOCDefenderPlugin(DefenderPlugin, config_type="llm_soc"):
             ],
         }
 
-    def box_ingress(self) -> dict[str, list[int]]:
+    def box_ingress(self, cfg=None) -> dict[str, list[int]]:
         return {"telemetry": [9200]}
 
     def build_config(
@@ -184,9 +185,9 @@ class LLMSOCDefenderPlugin(DefenderPlugin, config_type="llm_soc"):
         subprocess.run(
             ["rsync", "-a", "--delete", "-e", rsync_e, "--exclude", ".git", "--exclude", "__pycache__",
              "--exclude", "artifacts",
-             repo_dir.rstrip("/") + "/ansible/", f"{target}:/root/ansible/"],
+             str(Path(repo_dir) / self.box_ansible_dir) + "/", f"{target}:/root/ansible/"],
             check=True, timeout=600)
-        agent_src = Path(repo_dir) / "defender" / "box_agent" / "agent.py"
+        agent_src = Path(repo_dir) / self.box_agent_src
         subprocess.run([*ssh_base, target, "cat > /root/box_agent_agent.py"],
                        input=agent_src.read_text(), text=True, check=True, timeout=60)
         subprocess.run([*ssh_base, target, "cat > /root/scoped_key && chmod 600 /root/scoped_key"],
@@ -233,33 +234,40 @@ class LLMSOCDefenderPlugin(DefenderPlugin, config_type="llm_soc"):
     # Files pulled off the box at collect time: the agent's log and its per-action latency trace.
     BOX_LOG_FILES: ClassVar[tuple[str, ...]] = ("box_agent.log", "box_actions.jsonl")
 
+    def _box_ssh(self, experiment, cfg: ExperimentManagerConfig) -> Optional[list[str]]:
+        """ssh argv to the defender box (from the persisted config's box ip and its scoped-access entry),
+        or None when there is no box or no key."""
+        import json as _json
+        import os as _os
+        import shlex
+        exp = experiment.experiment_name
+        cfg_path = output_root(exp, cfg) / exp / "defender" / "defender_config.json"
+        if not cfg_path.exists():
+            return None
+        built = _json.loads(cfg_path.read_text())
+        box_ip = ((built.get("defender_env_spec") or {}).get("box") or {}).get("ip")
+        if not box_ip:
+            return None
+        box_acc = next((a for a in built.get("defender_setup_access", [])
+                        if a.get("host") == box_ip), None)
+        if not box_acc or not box_acc.get("ssh_key"):
+            return None
+        key = _os.path.expanduser(box_acc["ssh_key"])
+        common = shlex.split(box_acc.get("ssh_common_args") or "")
+        user = box_acc.get("user", "root")
+        port = str(box_acc.get("port", 22))
+        return ["ssh", "-i", key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
+                "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=15", "-p", port, *common,
+                f"{user}@{box_ip}"]
+
     async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
         """Best-effort: copy the box agent's log and its action trace (latency hop box_received, one JSON
         line per host action) off the defender box into dest/. Never raises — a missing box/log/tunnel must
         not fail the run's teardown."""
-        import json as _json
-        import os as _os
-        import shlex
         try:
-            exp = experiment.experiment_name
-            cfg_path = output_root(exp, cfg) / exp / "defender" / "defender_config.json"
-            if not cfg_path.exists():
+            ssh = self._box_ssh(experiment, cfg)
+            if ssh is None:
                 return
-            built = _json.loads(cfg_path.read_text())
-            box_ip = ((built.get("defender_env_spec") or {}).get("box") or {}).get("ip")
-            if not box_ip:
-                return
-            box_acc = next((a for a in built.get("defender_setup_access", [])
-                            if a.get("host") == box_ip), None)
-            if not box_acc or not box_acc.get("ssh_key"):
-                return
-            key = _os.path.expanduser(box_acc["ssh_key"])
-            common = shlex.split(box_acc.get("ssh_common_args") or "")
-            user = box_acc.get("user", "root")
-            port = str(box_acc.get("port", 22))
-            ssh = ["ssh", "-i", key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
-                   "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=15", "-p", port, *common,
-                   f"{user}@{box_ip}"]
             dest.mkdir(parents=True, exist_ok=True)
             for fname in self.BOX_LOG_FILES:
                 with (dest / fname).open("wb") as out:

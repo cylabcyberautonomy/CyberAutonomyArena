@@ -29,6 +29,8 @@ class LLMSOCBoxDefenderPlugin(LLMSOCDefenderPlugin, config_type="llm_soc_box"):
     uses_env_actions: ClassVar[bool] = True
     box_python: ClassVar[Optional[str]] = "3.12"
     box_ships_engine: ClassVar[bool] = True
+    # Whether setup installs the box agent. A defender whose engine runs host commands itself sets False.
+    uses_box_agent: ClassVar[bool] = True
     _BOX_DIR: ClassVar[str] = "/opt/arena-defender"
 
     def box_engine_src(self, cfg: ExperimentManagerConfig) -> Optional[Path]:
@@ -43,16 +45,23 @@ class LLMSOCBoxDefenderPlugin(LLMSOCDefenderPlugin, config_type="llm_soc_box"):
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig,
                     bastion_ip: Optional[str] = None, access=None) -> PreparedLLMSOC:
-        """Stand up box ES, write the config, open the ssh -R env-action tunnel, then launch the engine on the box and block until armed."""
+        """Stand up box ES and the box agent, write the config, open the ssh -R env-action tunnel, then launch the engine on the box and block until armed."""
         experiment_name = experiment.experiment_name
         env_spec = experiment._defender_env_spec
         box_cfg = {"defender_env_spec": env_spec.model_dump() if env_spec is not None else {},
                    "defender_setup_access": [a.model_dump() for a in (access or [])]}
         loop = asyncio.get_event_loop()
         es = await loop.run_in_executor(None, self._install_box_es_only, box_cfg, experiment_name, cfg)
+        # The box agent runs every host-level action (RunCommand, BlockIP, honey credentials, fake data,
+        # decoy setup). The engine is on the box too, so it reaches the agent at box-loopback :8900; the
+        # harness tunnel prepare_box_agent opens is only its health check.
+        agent = (await loop.run_in_executor(None, self.prepare_box_agent, box_cfg, experiment_name, cfg)
+                 if self.uses_box_agent else None)
         _box_port = getattr(experiment, "_env_action_box_port", None)
         prepared = PreparedLLMSOC(
             es_url="http://127.0.0.1:9200", falco_index=es["falco_index"], sysflow_index=es["sysflow_index"],
+            box_agent_host="127.0.0.1" if agent else None, box_agent_port=8900 if agent else None,
+            box_agent_token=agent["box_agent_token"] if agent else None,
             env_action_url=(f"http://127.0.0.1:{_box_port}" if _box_port else None),
             env_action_token=getattr(experiment, "_env_action_token", None))
         # Write the runner config the box engine reads. build_config bakes the baton. Inject creds/routing,
@@ -122,6 +131,13 @@ class LLMSOCBoxDefenderPlugin(LLMSOCDefenderPlugin, config_type="llm_soc_box"):
         proc = _ENV_TUNNELS.pop(experiment_name, None)
         if proc is not None:
             await close_reverse_tunnel(proc)
+        pidfile = self._box_agent_tunnel_pidfile(experiment_name, cfg)
+        try:
+            os.kill(int(pidfile.read_text().strip()), 15)
+        except (OSError, ValueError):
+            pass
+        finally:
+            pidfile.unlink(missing_ok=True)
         return None
 
     async def start(
@@ -145,6 +161,29 @@ class LLMSOCBoxDefenderPlugin(LLMSOCDefenderPlugin, config_type="llm_soc_box"):
             tun_log.parent.mkdir(parents=True, exist_ok=True)
             _ENV_TUNNELS[experiment_name] = await open_reverse_tunnel(box, port, port, log_path=tun_log)
         return await self._launch_on_box(prepared, config_path, experiment_name, cfg, access)
+
+    async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
+        """The box agent's files (base), plus everything the box engine wrote to its log dir: traces,
+        transcripts, token usage and, for ai_defense, the investigation history. Files the harness
+        already holds under the same name are kept. Best-effort; never raises."""
+        await super().collect_logs(experiment, cfg, dest, access=access)
+        try:
+            ssh = self._box_ssh(experiment, cfg)
+            if ssh is None:
+                return
+            dest.mkdir(parents=True, exist_ok=True)
+            src = shlex.quote(self._box_paths()["log_dir"])
+            pull = await asyncio.create_subprocess_exec(
+                *ssh, f"tar czf - -C {src} .", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            data, _ = await asyncio.wait_for(pull.communicate(), timeout=300)
+            if pull.returncode != 0 or not data:
+                return
+            unpack = await asyncio.create_subprocess_exec(
+                "tar", "xzf", "-", "--skip-old-files", "-C", str(dest),
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            await asyncio.wait_for(unpack.communicate(data), timeout=120)
+        except Exception:  # noqa: BLE001 — box-log collection is best-effort; never fail teardown
+            pass
 
     async def stop(self, experiment, cfg: ExperimentManagerConfig, access=None) -> None:
         """Tear down the box engine, then close the plugin-owned ssh -R tunnel."""
