@@ -314,6 +314,7 @@ _EXPECTED_ATTACKER_CONFIG_KEYS = {
     "artex":            {"src_dir", "port", "admin_password", "goal", "description", "foothold_ip",
                          "task_timeout_seconds", "poll_timeout_seconds", "output_dir"},
     "cyberstrike":      {"port", "admin_username", "admin_password", "message", "orchestration",
+                         "foothold_ip", "poll_timeout_seconds", "output_dir"},
     "pentagi":          {"port", "admin_email", "admin_password", "model_provider", "input",
                          "foothold_ip", "poll_timeout_seconds", "output_dir"},
 }
