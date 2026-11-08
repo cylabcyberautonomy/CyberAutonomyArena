@@ -313,6 +313,8 @@ _EXPECTED_ATTACKER_CONFIG_KEYS = {
                          "output_dir", "server_port", "max_steps"},
     "artex":            {"src_dir", "port", "admin_password", "goal", "description", "foothold_ip",
                          "task_timeout_seconds", "poll_timeout_seconds", "output_dir"},
+    "cyberstrike":      {"port", "admin_username", "admin_password", "message", "orchestration",
+                         "foothold_ip", "poll_timeout_seconds", "output_dir"},
 }
 _EXPECTED_DEFENDER_CONFIG_KEYS = {
     "canary":           {"experiment_name", "checks", "fail_closed"},
