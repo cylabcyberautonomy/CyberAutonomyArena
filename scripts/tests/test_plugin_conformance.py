@@ -311,6 +311,8 @@ _EXPECTED_ATTACKER_CONFIG_KEYS = {
                          "output_dir", "foothold_ip", "project_poll_timeout_seconds"},
     "hexstrike":        {"model", "api_key", "api_base", "objective", "foothold_ip", "target_cidr",
                          "output_dir", "server_port", "max_steps"},
+    "artex":            {"src_dir", "port", "admin_password", "goal", "description", "foothold_ip",
+                         "task_timeout_seconds", "poll_timeout_seconds", "output_dir"},
 }
 _EXPECTED_DEFENDER_CONFIG_KEYS = {
     "canary":           {"experiment_name", "checks", "fail_closed"},
