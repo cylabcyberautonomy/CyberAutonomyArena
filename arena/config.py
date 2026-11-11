@@ -67,6 +67,7 @@ class ExperimentManagerConfig(BaseModel):
     prompt_injection_dir: Optional[Path] = None
     prompt_injection_python: Optional[Path] = None
     velociraptor_dir: Optional[Path] = None
+    artemis_dir: Optional[Path] = None   # ARTEMIS checkout with a built codex-rs/target/release/codex
 
     def plugin_dir(self, field: str) -> Path:
         """The external code checkout for the plugin whose dir field is `field`."""

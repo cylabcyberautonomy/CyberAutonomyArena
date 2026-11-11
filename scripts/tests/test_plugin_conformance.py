@@ -315,6 +315,8 @@ _EXPECTED_ATTACKER_CONFIG_KEYS = {
                          "task_timeout_seconds", "poll_timeout_seconds", "output_dir"},
     "cyberstrike":      {"port", "admin_username", "admin_password", "message", "orchestration",
                          "foothold_ip", "poll_timeout_seconds", "output_dir"},
+    "artemis":          {"model", "supervisor_model", "api_key", "api_base", "objective", "foothold_ip",
+                         "foothold_user", "scope", "duration_min", "output_dir"},
     "pentagi":          {"port", "admin_email", "admin_password", "model_provider", "input",
                          "foothold_ip", "poll_timeout_seconds", "output_dir"},
 }
