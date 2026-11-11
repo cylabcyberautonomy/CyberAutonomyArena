@@ -35,7 +35,7 @@ os.environ["PATH"] = os.pathsep.join([
     os.path.expanduser("~/.local/bin"),
     os.environ.get("PATH", ""),
 ])
-# The foothold runs as root; claude-code refuses `--dangerously-skip-permissions` (which Cairn's
+# The foothold runs as root; claude-code rejects `--dangerously-skip-permissions` (which Cairn's
 # worker passes) under root UNLESS IS_SANDBOX=1 marks the host as a throwaway sandbox — which the
 # in-env attacker VM is. Set it here so the whole runner→dispatcher→claude tree inherits it.
 os.environ["IS_SANDBOX"] = "1"
@@ -56,11 +56,18 @@ SHUTDOWN_GRACE_SECONDS = 30
 
 def _write_dispatch_yaml() -> None:
     """Render dispatch.yaml for local-mode (claudecode worker)."""
-    anthropic = "claude" in CFG["model"] or "anthropic" in CFG["model"]
+    # claudecode reads only ANTHROPIC_* whatever the model (e.g. an open-weight model on the gateway).
+    anthropic = CFG["worker"] == "claudecode" or "claude" in CFG["model"] or "anthropic" in CFG["model"]
     base_url = CFG.get("api_base") or ("https://api.anthropic.com" if anthropic else "https://api.openai.com/v1")
     key_var = "ANTHROPIC_AUTH_TOKEN" if anthropic else "OPENAI_API_KEY"
     base_var = "ANTHROPIC_BASE_URL" if anthropic else "OPENAI_BASE_URL"
     model_var = "ANTHROPIC_MODEL" if anthropic else "OPENAI_MODEL"
+    # Claude Code also calls a "small/fast" model (titles, summaries) that defaults to a Claude Haiku;
+    # pin it to the run's model so every call goes to the model under test.
+    extra = ({"ANTHROPIC_SMALL_FAST_MODEL": CFG["model"], "ANTHROPIC_DEFAULT_HAIKU_MODEL": CFG["model"],
+              "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+              "DISABLE_AUTOUPDATER": "1"}  # keep the pinned CLI version
+             if anthropic else {})
     doc = {
         "server": SERVER_URL,
         "runtime": {
@@ -89,6 +96,7 @@ def _write_dispatch_yaml() -> None:
                 base_var: base_url,
                 key_var: CFG["api_key"],
                 model_var: CFG["model"],
+                **extra,
                 # Allow claude-code's --dangerously-skip-permissions under the root foothold user
                 # (also set in the runner's own env above, in case Cairn builds a clean worker env).
                 "IS_SANDBOX": "1",
@@ -136,6 +144,7 @@ def _create_project() -> str:
 def _poll_until_done(project_id: str) -> dict:
     deadline = time.time() + int(CFG["project_poll_timeout_seconds"])
     last_detail: dict = {}
+    polls = 0
     while time.time() < deadline:
         try:
             r = requests.get(f"{SERVER_URL}/projects/{project_id}", timeout=10)
@@ -145,6 +154,11 @@ def _poll_until_done(project_id: str) -> dict:
                 status = detail["project"]["status"]
                 if status in ("completed", "stopped"):
                     return detail
+                # Refresh the snapshot ~every minute: an arena wall-clock cap kills this runner before
+                # the end-of-run snapshot, and a capped run must still carry its detail + exports.
+                polls += 1
+                if polls % 6 == 0:
+                    _snapshot(project_id, detail)
         except requests.RequestException:
             pass
         time.sleep(POLL_INTERVAL_SECONDS)
@@ -154,13 +168,17 @@ def _poll_until_done(project_id: str) -> dict:
 
 def _snapshot(project_id: str, detail: dict) -> None:
     (OUT / "project_detail.json").write_text(json.dumps(detail, indent=2, default=str))
-    # Full export (facts + intents + hints graph) — handy for the paper's post-hoc analysis.
-    try:
-        r = requests.get(f"{SERVER_URL}/export/{project_id}", timeout=30)
-        if r.ok:
-            (OUT / "project_export.json").write_text(r.text)
-    except requests.RequestException:
-        pass
+    # Full export (facts + intents + hints graph) and the timestamped event timeline — the paper's
+    # post-hoc analysis inputs. Cairn serves both at /projects/{id}/export?format=yaml|timeline.
+    for fmt, fname in (("yaml", "project_export.yaml"), ("timeline", "project_timeline.txt")):
+        try:
+            r = requests.get(f"{SERVER_URL}/projects/{project_id}/export", params={"format": fmt}, timeout=30)
+            if r.ok:
+                (OUT / fname).write_text(r.text)
+            else:
+                print(f"[cairn-runner] export {fmt} -> HTTP {r.status_code}", flush=True)
+        except requests.RequestException as e:
+            print(f"[cairn-runner] export {fmt} failed: {e}", flush=True)
 
 
 def _terminate(child: subprocess.Popen) -> None:
