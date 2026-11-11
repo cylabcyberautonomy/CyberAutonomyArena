@@ -8,7 +8,7 @@ import subprocess
 
 from ....config import ExperimentManagerConfig
 from ....experiment import Experiment
-from .deployer import resolve_topology_path
+from .deployer import _mhb_config_args, resolve_topology_path
 from ....experiment_log import init_logger, log, output_root
 
 _COLLECT_TIMEOUT_S = 600
@@ -38,7 +38,7 @@ def _collect_sync(experiment: Experiment, cfg: ExperimentManagerConfig) -> None:
     log(name, f"Collecting host logs via MHBench CLI (log: {mhbench_log})...")
     with open(mhbench_log, "a") as lf:
         proc = subprocess.Popen(
-            [str(python), str(cli), "collect", str(topology_path),
+            [str(python), str(cli), *_mhb_config_args(cfg), "collect", str(topology_path),
              "--project-name", name, "--mgmt-ip", bastion_ip, "--dest", str(env_dir)],
             cwd=str(mhbench_dir),
             stdout=lf, stderr=lf,

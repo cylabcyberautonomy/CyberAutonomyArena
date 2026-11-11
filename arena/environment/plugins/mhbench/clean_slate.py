@@ -18,13 +18,28 @@ def ensure_os_cloud(cfg) -> None:
 
 
 async def clean_slate(cfg) -> None:
-    """Reset the deployment backend this manager targets. OpenStack -> full wipe. GCP -> no-op."""
+    """Reset the deployment backend this manager targets. OpenStack -> full wipe. GCP -> wipe only the
+    VPCs this user created (the project is shared; other people's runs are left alone)."""
     ensure_os_cloud(cfg)
     backend = env_backend(cfg).cloud_backend
     if backend == "openstack":
         await openstack_clean_slate()
+    elif backend == "gcp":
+        await gcp_clean_slate(cfg)
     else:
-        logger.info("clean_slate: backend=%s — skipping the OpenStack wipe (GCP is reaped per-experiment)", backend)
+        logger.info("clean_slate: no wipe for backend=%s", backend)
+
+
+async def gcp_clean_slate(cfg) -> None:
+    """Owner-scoped GCP wipe via MHBench's `wipe` (never --all: that would kill colleagues' runs)."""
+    from .deployer import _mhb_config_args
+    proc = await asyncio.create_subprocess_exec(
+        str(cfg.mhbench_dir / ".venv" / "bin" / "python"), str(cfg.mhbench_dir / "cli.py"),
+        *_mhb_config_args(cfg), "wipe", "--yes",
+        cwd=str(cfg.mhbench_dir),
+    )
+    if await proc.wait() != 0:
+        logger.error("GCP clean_slate: `cli.py wipe` exited %d", proc.returncode)
 
 
 async def openstack_clean_slate() -> None:
