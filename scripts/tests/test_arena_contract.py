@@ -180,7 +180,7 @@ def test_experimentspecs_requires_an_environment():
 def test_attacker_env_spec_is_adversary_safe():
     """AttackerEnvSpec is adversary-safe: objective + foothold identity only, no keys, bastion, or routing."""
     spec_fields = set(AttackerEnvSpec.model_fields)
-    assert spec_fields == {"objective", "box", "hosts", "subnets", "network_name", "management_sg"}, f"spec fields: {spec_fields}"
+    assert spec_fields == {"objective", "box", "hosts", "subnets", "network_name", "management_sg", "out_of_scope", "starting_subnets"}, f"spec fields: {spec_fields}"
     box_fields = set(AttackerBox.model_fields)
     assert box_fields == {"name", "ip", "subnet", "user"}, f"box fields: {box_fields}"
     # anything sensitive must NOT be nameable on the adversary-safe types

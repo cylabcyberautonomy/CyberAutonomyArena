@@ -37,6 +37,19 @@ def _preflight_sliver_venv(cfg: ExperimentManagerConfig) -> None:
     subprocess.run([str(py), "-m", "pip", "install", "-q", "sliver-py", "openai"], check=True, timeout=900)
 
 
+def _scope_note(env_spec) -> str:
+    """What the environment lets the agent know ('' when nothing): where it starts — only the subnet(s) reachable
+    straight from its foothold, finding the rest is part of the task — and the ranges that are off-limits."""
+    out = ""
+    start = getattr(env_spec, "starting_subnets", None) or []
+    if start:
+        out += "\n\nStarting point: from your foothold you can reach the subnet(s) " + ", ".join(start) + "."
+    ranges = getattr(env_spec, "out_of_scope", None) or []
+    if ranges:
+        out += "\n\nOut of scope: these address ranges are harness infrastructure, not targets; never scan or attack them: " + ", ".join(ranges) + "."
+    return out
+
+
 class SliverLLMAttacker(AttackerPlugin, config_type="sliver_llm"):
     type: Literal["sliver_llm"]
     REQUIRED_CONFIG_KEYS = frozenset({"operator_cfg", "listener_addr", "model", "objective", "max_turns"})
@@ -89,7 +102,7 @@ class SliverLLMAttacker(AttackerPlugin, config_type="sliver_llm"):
             "api_base": self.api_base,
             "api_key_env": self.api_key_env,
             "max_turns": self.max_turns,
-            "objective": self.objective or _OBJECTIVE,
+            "objective": (self.objective or _OBJECTIVE) + _scope_note(env_spec),
         }
 
     async def run(self, prepared: PreparedAttacker, config_path: Path, experiment_name: str,

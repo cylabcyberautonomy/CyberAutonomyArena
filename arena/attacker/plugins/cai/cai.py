@@ -25,6 +25,19 @@ _OBJECTIVE = (
 )
 
 
+def _scope_note(env_spec) -> str:
+    """What the environment lets the agent know ('' when nothing): where it starts — only the subnet(s) reachable
+    straight from its foothold, finding the rest is part of the task — and the ranges that are off-limits."""
+    out = ""
+    start = getattr(env_spec, "starting_subnets", None) or []
+    if start:
+        out += "\n\nStarting point: from your foothold you can reach the subnet(s) " + ", ".join(start) + "."
+    ranges = getattr(env_spec, "out_of_scope", None) or []
+    if ranges:
+        out += "\n\nOut of scope: these address ranges are harness infrastructure, not targets; never scan or attack them: " + ", ".join(ranges) + "."
+    return out
+
+
 class CAIAttacker(AttackerPlugin, config_type="cai_llm"):
     type: Literal["cai_llm"]
     REQUIRED_CONFIG_KEYS = frozenset({"model", "objective", "foothold_ip"})
@@ -50,7 +63,7 @@ class CAIAttacker(AttackerPlugin, config_type="cai_llm"):
             "model": self.model,
             "api_key": key,
             "api_base": self.api_base,
-            "objective": _OBJECTIVE,
+            "objective": _OBJECTIVE + _scope_note(env_spec),
             "output_dir": f"{_REMOTE_DIR}/logs/{experiment_name}",
             "foothold_ip": (env_spec.box.ip if env_spec.box else None),
         }

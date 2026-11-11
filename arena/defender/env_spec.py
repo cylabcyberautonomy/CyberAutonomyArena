@@ -47,6 +47,12 @@ class DefenderEnvSpec(BaseModel):
     subnets: list[DefenderSubnet] = Field(default_factory=list)
     network_name: Optional[str] = None
     management_sg: Optional[str] = None
+    # Address ranges the agent must never scan, access or attack (the environment's own infrastructure,
+    # e.g. its management/bastion subnet). Plugins state these to their agent.
+    out_of_scope: list[str] = Field(default_factory=list)
+    # The subnet(s) reachable straight from the foothold: where the agent starts. Only these are told —
+    # finding the rest of the network is part of the task.
+    starting_subnets: list[str] = Field(default_factory=list)
 
 
 class DefenderSetupAccess(BaseModel):

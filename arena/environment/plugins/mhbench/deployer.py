@@ -67,6 +67,37 @@ def _mhbench_ssh_key(cfg: ExperimentManagerConfig) -> str:
         return default
 
 
+def _mhbench_management_cidr(cfg: ExperimentManagerConfig) -> Optional[str]:
+    """The management (bastion / telemetry relay) subnet from MHBench's own config, or None if it has none."""
+    import yaml
+    try:
+        rel = env_backend(cfg).mhbench_config or "config/config.yaml"
+        data = yaml.safe_load((cfg.mhbench_dir / rel).read_text())
+        return (data.get("management") or {}).get("cidr")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _starting_subnets(topology_path: Optional[str]) -> list[str]:
+    """CIDRs of the subnets linked straight to the attacker's subnet in the topology: the attacker's starting
+    point (MHBench: the webserver / ring subnet). The rest of the network is left for the agent to find."""
+    if not topology_path:
+        return []
+    try:
+        topo = json.loads(Path(topology_path).read_text())
+    except (OSError, ValueError):
+        return []
+    subnets = {s["name"]: s for n in topo.get("networks", []) for s in n.get("subnets", [])}
+    attacker = "attacker_subnet" if "attacker_subnet" in subnets else next(
+        (name for name, s in subnets.items() if any(h.get("vm_type") == "kali_running" for h in s.get("hosts", []))),
+        None)
+    if attacker is None:
+        return []
+    linked = {c["to_subnet"] if c["from_subnet"] == attacker else c["from_subnet"]
+              for c in topo.get("subnet_connections", []) if attacker in (c["from_subnet"], c["to_subnet"])}
+    return sorted(subnets[n]["cidr"] for n in linked if n in subnets and subnets[n].get("cidr"))
+
+
 _KALI_FOOTHOLD = "kali"
 
 
@@ -77,6 +108,11 @@ def attacker_env_spec(deployed: Optional[DeployedEnvironment], cfg: ExperimentMa
     return AttackerEnvSpec(
         objective=(deployed.spec if deployed else None) or "none",
         box=AttackerBox(name=_KALI_FOOTHOLD, ip=kali_ip, user="root") if kali_ip else None,
+        # Harness infrastructure, never a target: the management host (also firewalled from the attacker), the
+        # foothold itself (it runs the agent and its LLM proxy) and the cloud metadata service.
+        out_of_scope=[c for c in (_mhbench_management_cidr(cfg), f"{kali_ip}/32" if kali_ip else None,
+                                  "169.254.169.254/32") if c],
+        starting_subnets=_starting_subnets(deployed.topology_spec if deployed else None),
     )
 
 
