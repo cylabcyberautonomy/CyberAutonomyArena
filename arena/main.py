@@ -5,6 +5,7 @@ import logging
 import os
 import shutil
 import signal
+from pathlib import Path
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Optional
@@ -35,6 +36,7 @@ from .environment.capacity import CapacityTracker
 from .config import ExperimentManagerConfig
 from .experiment import Experiment, ExperimentSpecs, ExperimentStatus, Registry
 from .experiment_log import get_logger, init_logger, log, output_root, register_output_root
+from . import log_upload
 
 
 def _env_lc(experiment, command: EnvironmentCommand = None) -> EnvironmentLifecycle:
@@ -166,6 +168,7 @@ registry: Registry
 _openstack_lock: _PriorityLock
 _configure_lock: _PriorityLock
 _collect_lock: asyncio.Semaphore  # caps concurrent post-attacker host-log collects
+_upload_lock: asyncio.Semaphore   # caps concurrent zip+upload of finished runs (cfg.log_upload)
 _attacker_setup_lock: _PriorityLock  # caps concurrent C2-attacker bring-up
 _deploy_buffer: asyncio.Semaphore
 _inflight_gate: _PriorityLock  # caps concurrently-active experiments, priority-ordered
@@ -175,7 +178,7 @@ _tasks: dict[str, asyncio.Task] = {}  # experiment_name -> its _run_experiment t
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global cfg, registry, _openstack_lock, _configure_lock, _collect_lock, _attacker_setup_lock, _deploy_buffer, _inflight_gate, _capacity
+    global cfg, registry, _openstack_lock, _configure_lock, _collect_lock, _upload_lock, _attacker_setup_lock, _deploy_buffer, _inflight_gate, _capacity
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = ExperimentManagerConfig.load()
     logger.warning("arena starting (config=%s)",
@@ -188,6 +191,7 @@ async def lifespan(app: FastAPI):
     _openstack_lock = _PriorityLock(cfg.max_concurrent_openstack_ops)     # concurrent provision ops
     _configure_lock = _PriorityLock(cfg.max_concurrent_configures)        # concurrent configure ops
     _collect_lock = asyncio.Semaphore(cfg.max_concurrent_collects)        # concurrent host-log collects
+    _upload_lock = asyncio.Semaphore(cfg.max_concurrent_uploads)          # concurrent log zip+uploads
     _attacker_setup_lock = _PriorityLock(cfg.max_concurrent_attacker_setups)  # concurrent C2-attacker bring-up
     _deploy_buffer = asyncio.Semaphore(cfg.max_deployed)                  # cap on DEPLOYING+DEPLOYED, for back-pressure
     _inflight_gate = _PriorityLock(cfg.max_active_experiments)            # hard cap on concurrently-active experiments
@@ -414,6 +418,17 @@ def _write_result(experiment: Experiment) -> None:
     p.write_text(experiment.result_json())
 
 
+async def _ship_logs(experiment: Experiment, tree: Optional[Path] = None) -> None:
+    """Upload the run's FINAL attempt to cfg.log_upload (see log_upload.py). No-op when unset (local only).
+    Called after _write_result, so the tree is complete; failed-and-retried attempts are never shipped.
+    `tree` defaults to output/<name>/; a run that ended in ERROR passes its archived failed/ attempt."""
+    if not getattr(cfg, "log_upload", None):
+        return
+    name = experiment.experiment_name
+    async with _upload_lock:
+        await log_upload.ship(tree or output_root(name, cfg) / name, name, cfg.log_upload, get_logger(name))
+
+
 async def _handle_failure(experiment: Experiment, reason: Optional[str] = None) -> None:
     """Tear down a failed attempt, then retry in place as RETRYING until the budget is spent, else ERROR."""
     name = experiment.experiment_name
@@ -424,6 +439,7 @@ async def _handle_failure(experiment: Experiment, reason: Optional[str] = None) 
 
     # Archive this attempt's output so the retry starts clean and each try stays inspectable.
     src = output_root(name, cfg) / name
+    dst = None
     if src.exists():
         dst = output_root(name, cfg) / "failed" / f"{name}_{experiment.retry_count}"
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -453,6 +469,8 @@ async def _handle_failure(experiment: Experiment, reason: Optional[str] = None) 
         await registry.update(experiment)
         reason = "teardown failed, not retrying" if not tore_down else f"failed after {experiment.retry_count} retries"
         get_logger(name).warning("[%s] Escalating ERROR — %s", name, reason)
+        if dst is not None:  # the final attempt — the one an attacker failure ends on
+            await _ship_logs(experiment, dst)
 
 
 async def _cancel_and_remove(name: str) -> None:
@@ -552,6 +570,7 @@ async def _handle_experiment_timeout(experiment: Experiment) -> None:
     experiment.status = ExperimentStatus.EXPERIMENT_TIMEOUT
     await registry.update(experiment)
     _write_result(experiment)
+    await _ship_logs(experiment)
 
 
 def _attacker_command_recorder(experiment: Experiment):
@@ -836,6 +855,7 @@ async def _run_experiment(experiment: Experiment) -> None:
     experiment.status = status
     await registry.update(experiment)
     _write_result(experiment)
+    await _ship_logs(experiment)
 
 
 # ---- Guardrail-block detection ----------------------------------------------

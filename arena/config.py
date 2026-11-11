@@ -38,6 +38,11 @@ class ExperimentManagerConfig(BaseModel):
     max_concurrent_configures: int = 5
     max_concurrent_collects: int = 2
     max_concurrent_attacker_setups: int = 2
+    max_concurrent_uploads: int = 3
+    # Log storage. Unset: runs stay in output/<name>/ (default). Set to an rclone destination
+    # "remote:path" (e.g. cmubox:arena-logs — Box; a GCS bucket is the same with a gcs remote) to zip each
+    # finished run, upload it, verify the SHA-1, and keep only experiment_result.json locally.
+    log_upload: Optional[str] = None
     max_retries: int = 3
     max_active_experiments: int = 25
     max_active_vms: Optional[int] = None
