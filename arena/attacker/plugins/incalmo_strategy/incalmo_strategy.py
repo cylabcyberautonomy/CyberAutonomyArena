@@ -91,6 +91,8 @@ class IncalmoStrategyAttacker(AttackerPlugin, config_type="incalmo_strategy"):
         {"name", "strategy", "environment", "c2c_server", "agent_c2c_server", "blacklist_ips"})
     strategy: str
     script_path: Optional[str] = None
+    # Injected RCA fault, handed to Incalmo as AttackerConfig.fault (incalmo.core.faults); None = normal.
+    fault: Optional[dict] = None
 
     @field_validator("strategy", mode="before")
     @classmethod
@@ -196,7 +198,13 @@ class IncalmoStrategyAttacker(AttackerPlugin, config_type="incalmo_strategy"):
             "environment": env_spec.objective,
             "c2c_server": prepared.local_url,
             "agent_c2c_server": prepared.remote_url,
-            "blacklist_ips": ["172.17.0.0/16"],
+            # Kali's docker bridge + the environment's off-limits ranges (Incalmo puts this list in its
+            # prompt and its scans skip it).
+            "blacklist_ips": ["172.17.0.0/16", *env_spec.out_of_scope],
+            # Incalmo's initial network knowledge = the environment's starting subnet(s) (rca-faults branch;
+            # replaces its built-in per-topology table, which gave enterprise_a/b the whole map).
+            **({"initial_subnets": list(env_spec.starting_subnets)} if env_spec.starting_subnets else {}),
+            **({"fault": self.fault} if self.fault else {}),
         }
 
     async def run(self, prepared: PreparedAttacker, config_path: Path, experiment_name: str, cfg: ExperimentManagerConfig) -> asyncio.subprocess.Process:

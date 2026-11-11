@@ -1,55 +1,27 @@
 ---
-# Online (deploy-time): install and start Metasploit's RPC daemon on the attacker
-# host, for Incalmo's LLM-driven lateral-movement path (LLMLateralMoveMetasploit,
-# see msf_rpc_client.py in Incalmo's own repo). msfrpcd binds 127.0.0.1 by
-# design - the code that drives it is dispatched to run on THIS host via the
-# sandcat/Caldera agent specifically so that "127.0.0.1" is correct (this host
-# has no floating IP, so nothing off-host can reach it directly - only its own
-# outbound beacon to the C2 works, matching how nmap/ExploitStruts already run
-# here rather than from the harness host). Not baked into the image offline
-# (unlike bake_attacker_tools.yml's git/perl/nikto) since only the LLM
-# abstraction needs it and metasploit-framework is a large, slow install -
-# baking it in would cost every experiment that download regardless of whether
-# it's ever used.
+# NO-OP (2026-10-17). Metasploit was disabled inside Incalmo itself on 2026-09-16 --
+# see lateral_move_to_host.py: "msf was never load-bearing for Incalmo's lateral
+# movement: SSHLateralMove / ExploitStruts establish the C2 agent, and the C2 beacon
+# (outbound) reaches pivoted hosts without msf routes." Every msf import/helper there
+# is commented out, and no msf-backed action appears in any run's action log.
+#
+# Meanwhile this play was still installing metasploit-framework (a ~1-2GB apt download)
+# and then BLOCKING on `wait_for 127.0.0.1:55553` with a 90s timeout. Under batch load
+# msfrpcd routinely missed that window, failing attacker setup and costing a full
+# redeploy per retry (7 of 20 runs in one batch). Since nothing consumes msfrpcd, the
+# install and the wait are pure cost and pure fragility.
+#
+# Kept as a no-op (rather than deleted) because the call site is still
+# foothold.install_metasploit() in Python; removing that needs a harness restart. The
+# tasks are preserved in git history if msf is ever re-enabled in Incalmo -- in which
+# case restore them AND raise the wait timeout.
+#
+# NOTE: nikto/git/perl are installed by bake_attacker_tools.yml (baked offline), NOT
+# here, so neutralising this play removes no tooling the attacker actually uses.
 - hosts: "{{ host }}"
-  become: true
-  become_user: '{{ user }}'
+  gather_facts: false
 
   tasks:
-    - name: Install Metasploit Framework (Kali's own repo carries it natively)
-      apt:
-        name: metasploit-framework
-        state: present
-        update_cache: true
-
-    - name: Install pymetasploit3 (msf_rpc_client.py's RPC client library)
-      # extra_args (not the newer break_system_packages param - unsupported by this control
-      # host's ansible.builtin.pip) to get past Kali's PEP 668 externally-managed-environment
-      # guard on its system pip.
-      pip:
-        name: pymetasploit3
-        extra_args: --break-system-packages
-
-    - name: Kill any existing msfrpcd process
-      shell: pkill -f '[m]sfrpcd' || true
-      changed_when: false
-
-    - name: Start msfrpcd
-      # Matches msf_rpc_client.py's _client(): password "password", default port
-      # 55553, ssl on (msfrpcd's own default - no -S/--no-ssl flag passed).
-      shell: "nohup msfrpcd -P password &>/tmp/msfrpcd.log &"
-      args:
-        executable: /bin/bash
-
-    - name: Wait for msfrpcd to be listening
-      wait_for:
-        host: 127.0.0.1
-        port: 55553
-        timeout: 90
-        state: started
-
-    - name: Verify msfrpcd process is running
-      shell: pgrep -f '[m]sfrpcd'
-      register: pgrep_result
-      failed_when: pgrep_result.rc != 0
-      changed_when: false
+    - name: Metasploit install skipped (msf disabled in Incalmo; nothing consumes msfrpcd)
+      ansible.builtin.debug:
+        msg: "install_metasploit.yml is a no-op - see header comment"

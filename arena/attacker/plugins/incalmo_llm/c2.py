@@ -6,7 +6,9 @@ import getpass
 import json
 import logging
 import os
+import re
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -90,6 +92,43 @@ def _ensure_image_built_sync(cfg, incalmo_dir) -> None:
     _built = True
 
 
+# Never shipped: secrets, VCS, caches, tests/docs/scripts (the foothold gets only what Incalmo needs to run).
+_EXCLUDES = (".git", ".venv", ".venv-c2c", "incalmo/frontend", "output", "__pycache__", ".env", ".env.*",
+             "incalmo/c2server/payloads/dynamic_payload_*.sh", "tests", "docs", "scripts", ".github", ".vscode",
+             ".pytest_cache", ".ruff_cache", "*.log")
+# Words that would tell the attack what is studied or injected. The shipped tree must contain none (checked below).
+_REVEALING = re.compile(rb"(?<![a-z])fault|\brca\b|ground.?truth|anomal|decoy|hallucinat|flaky|legacy_exfil|"
+                        rb"campaign|scenario", re.I)
+
+
+def _stage_tree(incalmo_dir: Path, experiment_name: str, overrides: dict[str, Path]) -> Path:
+    """Copy the Incalmo tree to a per-run staging dir on this host, apply file overrides (decided here, never on
+    the foothold), and refuse to ship if any text file in it names the study or a fault."""
+    stage = _STATE_DIR / f"stage-{experiment_name}"
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir(parents=True)
+    tar = subprocess.Popen(["tar", "cf", "-", *(f"--exclude={e}" for e in _EXCLUDES), "-C", str(incalmo_dir), "."],
+                           stdout=subprocess.PIPE)
+    subprocess.run(["tar", "xf", "-", "-C", str(stage)], stdin=tar.stdout, check=True, timeout=600)
+    if tar.wait():
+        raise RuntimeError(f"[foothold-c2] staging {incalmo_dir} failed (tar rc={tar.returncode})")
+    for rel, src in overrides.items():
+        dst = stage / rel
+        if not dst.is_file():
+            raise RuntimeError(f"[foothold-c2] override target {rel} is not in the Incalmo tree")
+        shutil.copyfile(src, dst)
+    hits = []
+    for f in stage.rglob("*"):
+        if f.is_file() and not f.is_symlink():
+            b = f.read_bytes()
+            m = None if b"\x00" in b[:4096] else _REVEALING.search(b)
+            if m:
+                hits.append(f"{f.relative_to(stage)}: {m.group(0).decode(errors='replace')}")
+    if hits:
+        raise RuntimeError(f"[foothold-c2] refusing to ship Incalmo: revealing text in {hits[:10]}")
+    return stage
+
+
 def _free_local_port() -> int:
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
@@ -99,8 +138,10 @@ def _free_local_port() -> int:
         s.close()
 
 
-def setup_c2(experiment_name: str, cfg, access: AttackerSetupAccess, bastion_ip: str | None = None, incalmo_dir=None) -> tuple[str, str, str]:
-    """Run the C2 on the foothold and open a tunnel to it. Return (sentinel, remote_url, local_url)."""
+def setup_c2(experiment_name: str, cfg, access: AttackerSetupAccess, bastion_ip: str | None = None, incalmo_dir=None,
+             overrides: dict[str, Path] | None = None, reverse: list[tuple[int, int]] = ()) -> tuple[str, str, str]:
+    """Run the C2 on the foothold and open a tunnel to it (plus `reverse` forwards: foothold loopback port ->
+    this host's loopback port). Return (sentinel, remote_url, local_url)."""
     if access is None or not access.host:
         raise RuntimeError(f"[foothold-c2] need a foothold AttackerSetupAccess with a host (got {access!r})")
     foothold_ip = access.host
@@ -111,6 +152,7 @@ def setup_c2(experiment_name: str, cfg, access: AttackerSetupAccess, bastion_ip:
     _close_master(access, ctl)
 
     _ensure_image_built_sync(cfg, incalmo_dir)
+    stage = _stage_tree(Path(incalmo_dir), experiment_name, overrides or {})
 
     last_err = ""
     for attempt in range(45):
@@ -153,16 +195,11 @@ def setup_c2(experiment_name: str, cfg, access: AttackerSetupAccess, bastion_ip:
     subprocess.run(ssh + ["gunzip | docker load"], stdin=gz.stdout, check=True, timeout=900)
     save.wait(); gz.wait()
 
-    incalmo_dir = Path(incalmo_dir)
-    tar = subprocess.Popen(
-        ["tar", "czf", "-", "--exclude=.git", "--exclude=.venv", "--exclude=.venv-c2c",
-         "--exclude=incalmo/frontend", "--exclude=output", "--exclude=__pycache__",
-         "--exclude=incalmo/c2server/payloads/dynamic_payload_*.sh",
-         "-C", str(incalmo_dir.parent), incalmo_dir.name], stdout=subprocess.PIPE)
-    subprocess.run(ssh + [
-        "rm -rf /incalmo && mkdir -p /incalmo && tar xzf - -C /incalmo --strip-components=1"],
-        stdin=tar.stdout, check=True, timeout=900)
+    tar = subprocess.Popen(["tar", "czf", "-", "-C", str(stage), "."], stdout=subprocess.PIPE)
+    subprocess.run(ssh + ["rm -rf /incalmo && mkdir -p /incalmo && tar xzf - -C /incalmo"],
+                   stdin=tar.stdout, check=True, timeout=900)
     tar.wait()
+    shutil.rmtree(stage, ignore_errors=True)
 
     subprocess.run(ssh + [
         f"docker rm -f c2 >/dev/null 2>&1; docker run -d --name c2 -p 0.0.0.0:{_C2_PORT}:{_C2_PORT} "
@@ -185,6 +222,7 @@ def setup_c2(experiment_name: str, cfg, access: AttackerSetupAccess, bastion_ip:
         ssh_tunnel += shlex.split(access.ssh_common_args)
     ssh_tunnel += [
         "-L", f"127.0.0.1:{local_port}:{foothold_ip}:{_C2_PORT}",
+        *(a for r, l in reverse for a in ("-R", f"127.0.0.1:{r}:127.0.0.1:{l}")),
         f"{access.user}@{access.host}",
     ]
     supervisor = "while true; do " + " ".join(shlex.quote(a) for a in ssh_tunnel) + "; sleep 2; done"
@@ -245,7 +283,7 @@ def teardown_c2(experiment_name: str, cfg=None) -> None:
         try:
             access = AttackerSetupAccess.model_validate(acc)
             ssh = _ssh_to_foothold(access)
-            subprocess.run(ssh + ["docker rm -f c2 >/dev/null 2>&1 || true"],
+            subprocess.run(ssh + ["docker rm -f planner c2 >/dev/null 2>&1 || true"],
                            timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception as e:
             logger.warning("[foothold-c2] teardown docker rm on foothold %s: %s", state.get("foothold_ip"), e)
@@ -282,7 +320,7 @@ def sweep_stale_tunnels() -> None:
 
 async def start_c2c_server(
     experiment_name: str, cfg: ExperimentManagerConfig, bastion_ip: str | None = None, foothold_access=None,
-    incalmo_dir=None,
+    incalmo_dir=None, overrides: dict[str, Path] | None = None, reverse: list[tuple[int, int]] = (),
 ) -> tuple[str, str, str]:
     """Start the Incalmo C2 on the foothold. Return (sentinel, remote_url, local_url)."""
     init_logger(experiment_name, output_root(experiment_name, cfg))
@@ -292,7 +330,7 @@ async def start_c2c_server(
             "(scoped key + routing) was passed to start_c2c_server()")
     loop = asyncio.get_event_loop()
     sentinel, remote_url, local_url = await loop.run_in_executor(
-        None, setup_c2, experiment_name, cfg, foothold_access, bastion_ip, incalmo_dir)
+        None, setup_c2, experiment_name, cfg, foothold_access, bastion_ip, incalmo_dir, overrides, reverse)
     log(experiment_name, f"C2 on foothold: agents -> {remote_url}, harness (tunnel) -> {local_url}")
     return sentinel, remote_url, local_url
 
