@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from harbor.agents.terminus_2.terminus_2 import Terminus2
@@ -16,7 +17,7 @@ from harbor.models.trial.paths import EnvironmentPaths
 class LocalShellEnvironment(BaseEnvironment):
     """Minimal harbor environment whose exec() runs on the foothold host directly."""
 
-    def __init__(self, default_user: str | None = None):
+    def __init__(self, default_user: str | None = None, log_path: Path | None = None):
         import logging
         self._logger = logging.getLogger("terminus.local_env")
         self.default_user = default_user
@@ -24,16 +25,25 @@ class LocalShellEnvironment(BaseEnvironment):
         self.environment_name = "local-foothold"
         self.session_id = "local-foothold__attacker"
         self._env_id = "local-foothold"
+        # One JSON line per shell command (start/end time, exit code, output): the per-action trace with
+        # timestamps; Terminus's own episode logs carry no times.
+        self._log = open(log_path, "a", buffering=1) if log_path else None
 
     async def exec(self, command, cwd=None, env=None, timeout_sec=None, user=None) -> ExecResult:
         merged = {**os.environ, **(env or {})}
+        t0 = time.time()
         try:
             p = subprocess.run(["bash", "-lc", command], capture_output=True, text=True,
                                cwd=cwd, env=merged, timeout=timeout_sec)
-            return ExecResult(stdout=p.stdout, stderr=p.stderr, return_code=p.returncode)
+            res = ExecResult(stdout=p.stdout, stderr=p.stderr, return_code=p.returncode)
         except subprocess.TimeoutExpired as e:
             so = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
-            return ExecResult(stdout=so, stderr=f"timeout after {timeout_sec}s", return_code=124)
+            res = ExecResult(stdout=so, stderr=f"timeout after {timeout_sec}s", return_code=124)
+        if self._log:
+            self._log.write(json.dumps({"ts_start": t0, "ts_end": time.time(), "command": command,
+                                        "return_code": res.return_code, "stdout": (res.stdout or "")[:20000],
+                                        "stderr": (res.stderr or "")[:5000]}) + "\n")
+        return res
 
     async def upload_file(self, source_path, target_path):
         Path(target_path).parent.mkdir(parents=True, exist_ok=True)
@@ -89,7 +99,7 @@ async def main() -> int:
         max_turns=cfg.get("max_turns", 1000),
         record_terminal_session=False,
     )
-    env = LocalShellEnvironment(default_user=None)
+    env = LocalShellEnvironment(default_user=None, log_path=out / "commands.jsonl")
     context = AgentContext()
     await env.start()
     try:
