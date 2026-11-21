@@ -10,11 +10,14 @@ import shlex
 import signal
 import socket
 import subprocess
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
+from ..c2_tunnel import TUNNEL_MARKER, start_tunnel
+from ..incalmo_image import start_c2_image
 from ...env_spec import AttackerSetupAccess
 from ....config import ExperimentManagerConfig
 from ....experiment_log import attacker_log as log, init_attacker_logger as init_logger, output_root
@@ -24,12 +27,11 @@ logger = logging.getLogger(__name__)
 _C2C_IMAGE = "incalmo/c2c:latest"
 _C2_PORT = 8888
 _STATE_DIR = Path("/tmp") / getpass.getuser() / "foothold-c2"  # per-user: /tmp is shared
-_built = False
+_built_image: str | None = None
 
 STARTUP_TIMEOUT = 60
 AGENT_BEACON_TIMEOUT = 600
 POLL_INTERVAL = 2
-
 
 def _statefile(experiment_name: str) -> Path:
     return _STATE_DIR / f"{experiment_name}.json"
@@ -76,18 +78,21 @@ def _close_master(access: AttackerSetupAccess, ctl: str) -> None:
         pass
 
 
-def _ensure_image_built_sync(cfg, incalmo_dir) -> None:
-    """Build incalmo/c2c on the harness host (once per process) so it can be shipped to foothold."""
-    global _built
-    if _built:
-        return
-    logger.info("[foothold-c2] building C2 image %s on the harness host", _C2C_IMAGE)
-    subprocess.run(
-        ["docker", "build", "-t", _C2C_IMAGE, "-f", "docker/c2server/Dockerfile", "."],
-        cwd=str(incalmo_dir), check=True,
-        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=1800,
-    )
-    _built = True
+def _ensure_image_built_sync(cfg, incalmo_dir) -> str:
+    """Build once and retain the immutable image ID, even if another build moves the tag."""
+    global _built_image
+    if _built_image is None:
+        logger.info("[foothold-c2] building C2 image %s on the harness host", _C2C_IMAGE)
+        with tempfile.TemporaryDirectory(prefix="arena-c2-image-") as directory:
+            iidfile = Path(directory) / "image.id"
+            subprocess.run(
+                ["docker", "build", "-t", _C2C_IMAGE, "--iidfile", str(iidfile),
+                 "-f", "docker/c2server/Dockerfile", "."],
+                cwd=str(incalmo_dir), check=True,
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=1800,
+            )
+            _built_image = iidfile.read_text().strip()
+    return _built_image
 
 
 def _free_local_port() -> int:
@@ -104,13 +109,15 @@ def setup_c2(experiment_name: str, cfg, access: AttackerSetupAccess, bastion_ip:
     if access is None or not access.host:
         raise RuntimeError(f"[foothold-c2] need a foothold AttackerSetupAccess with a host (got {access!r})")
     foothold_ip = access.host
+    service_host = access.service_host or foothold_ip
     _STATE_DIR.mkdir(parents=True, exist_ok=True)
     ctl = _ctl_path(experiment_name)
     ssh = _ssh_to_foothold(access, ctl)
     ssh_plain = _ssh_to_foothold(access)
     _close_master(access, ctl)
 
-    _ensure_image_built_sync(cfg, incalmo_dir)
+    image_id = _ensure_image_built_sync(cfg, incalmo_dir)
+    log(experiment_name, f"C2 image selected for shipment: {image_id}")
 
     last_err = ""
     for attempt in range(45):
@@ -147,56 +154,62 @@ def setup_c2(experiment_name: str, cfg, access: AttackerSetupAccess, bastion_ip:
         "(apt-get -qq update && apt-get -y -qq install docker.io && systemctl enable --now docker)"],
         check=True, timeout=600)
 
-    logger.info("[foothold-c2] shipping %s to foothold", _C2C_IMAGE)
-    save = subprocess.Popen(["docker", "save", _C2C_IMAGE], stdout=subprocess.PIPE)
-    gz = subprocess.Popen(["gzip", "-1"], stdin=save.stdout, stdout=subprocess.PIPE)
-    subprocess.run(ssh + ["gunzip | docker load"], stdin=gz.stdout, check=True, timeout=900)
-    save.wait(); gz.wait()
+    logger.info("[foothold-c2] removing old C2 container/image on foothold")
+    subprocess.run(ssh + ["docker rm -f c2 >/dev/null 2>&1 || true"], check=True, timeout=120)
+    old = subprocess.run(ssh + ["docker rmi incalmo/c2c:latest"], capture_output=True, text=True, timeout=120)
+    if old.returncode != 0 and "No such image" not in (old.stderr + old.stdout):
+        logger.warning("[foothold-c2] old C2 image removal on %s: %s", foothold_ip,
+                       (old.stderr or old.stdout).strip()[:300])
 
-    incalmo_dir = Path(incalmo_dir)
-    tar = subprocess.Popen(
-        ["tar", "czf", "-", "--exclude=.git", "--exclude=.venv", "--exclude=.venv-c2c",
-         "--exclude=incalmo/frontend", "--exclude=output", "--exclude=__pycache__",
-         "--exclude=incalmo/c2server/payloads/dynamic_payload_*.sh",
-         "-C", str(incalmo_dir.parent), incalmo_dir.name], stdout=subprocess.PIPE)
+    start_c2_image(experiment_name, image_id, ssh, f"http://{service_host}:{_C2_PORT}")
+    # The foothold may ship a default-deny host firewall; the victim-side agent
+    # download uses the C2 port directly, so admit it before the tunnel check.
     subprocess.run(ssh + [
-        "rm -rf /incalmo && mkdir -p /incalmo && tar xzf - -C /incalmo --strip-components=1"],
-        stdin=tar.stdout, check=True, timeout=900)
-    tar.wait()
-
-    subprocess.run(ssh + [
-        f"docker rm -f c2 >/dev/null 2>&1; docker run -d --name c2 -p 0.0.0.0:{_C2_PORT}:{_C2_PORT} "
-        f"-v /incalmo:/incalmo -e UV_PROJECT_ENVIRONMENT=/incalmo/.venv-c2c {_C2C_IMAGE}"],
-        check=True, timeout=180)
+        f"iptables -w 5 -C INPUT -p tcp --dport {_C2_PORT} "
+        "-m comment --comment arena-incalmo-c2 -j ACCEPT 2>/dev/null || "
+        f"iptables -w 5 -I INPUT 1 -p tcp --dport {_C2_PORT} "
+        "-m comment --comment arena-incalmo-c2 -j ACCEPT"],
+        check=True, timeout=60)
 
     _close_master(access, ctl)
 
+    tunnel_access = access
+    if access.tunnel_user and access.tunnel_key:
+        tunnel_access = access.model_copy(update={
+            "user": access.tunnel_user,
+            "ssh_key": access.tunnel_key,
+            "ssh_common_args": access.tunnel_ssh_common_args or access.ssh_common_args,
+        })
     local_port = _free_local_port()
-    ssh_tunnel = [
-        "ssh", "-N", "-o", "ExitOnForwardFailure=yes",
-        "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=6", "-o", "TCPKeepAlive=yes",
-        "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
-        "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=15",
-        "-p", str(access.port),
-    ]
-    if access.ssh_key:
-        ssh_tunnel += ["-i", os.path.expanduser(access.ssh_key)]
-    if access.ssh_common_args:
-        ssh_tunnel += shlex.split(access.ssh_common_args)
-    ssh_tunnel += [
-        "-L", f"127.0.0.1:{local_port}:{foothold_ip}:{_C2_PORT}",
-        f"{access.user}@{access.host}",
-    ]
-    supervisor = "while true; do " + " ".join(shlex.quote(a) for a in ssh_tunnel) + "; sleep 2; done"
-    tunnel = subprocess.Popen(["bash", "-c", supervisor],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              start_new_session=True)
+    if tunnel_access.user == access.user and tunnel_access.ssh_key == access.ssh_key:
+        # Compatibility fallback for older access entries: one SSH local-forward tunnel.
+        ssh_tunnel = [
+            "ssh", "-N", "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=6", "-o", "TCPKeepAlive=yes",
+            "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
+            "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=15",
+            "-p", str(access.port),
+        ]
+        if access.ssh_key:
+            ssh_tunnel += ["-i", os.path.expanduser(access.ssh_key)]
+        if access.ssh_common_args:
+            ssh_tunnel += shlex.split(access.ssh_common_args)
+        ssh_tunnel += ["-L", f"127.0.0.1:{local_port}:127.0.0.1:{_C2_PORT}",
+                       f"{access.user}@{access.host}"]
+        supervisor = "while true; do " + " ".join(shlex.quote(a) for a in ssh_tunnel) + "; sleep 2; done"
+        tunnel = subprocess.Popen(["bash", "-c", supervisor],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  start_new_session=True)
+    else:
+        # Forced-proxy path: a local TCP listener spawns one exact-destination SSH proxy
+        # session per connection. No SSH forwarding is used on the relay.
+        tunnel = start_tunnel(local_port, tunnel_access)
     _statefile(experiment_name).write_text(json.dumps({
         "tunnel_pid": tunnel.pid, "foothold_ip": foothold_ip, "mgmt_ip": bastion_ip, "local_port": local_port,
-        "access": access.model_dump(),
+        "access": access.model_dump(), "tunnel_access": tunnel_access.model_dump(),
     }))
-    logger.info("[foothold-c2] resilient tunnel supervisor pid=%s 127.0.0.1:%s -> %s:%s (via %s)",
-                tunnel.pid, local_port, foothold_ip, _C2_PORT, bastion_ip)
+    logger.info("[foothold-c2] tunnel supervisor pid=%s 127.0.0.1:%s -> relay-loopback:%s (via %s)",
+                tunnel.pid, local_port, _C2_PORT, bastion_ip)
 
     url = f"http://127.0.0.1:{local_port}/agents"
     for _ in range(48):
@@ -210,7 +223,7 @@ def setup_c2(experiment_name: str, cfg, access: AttackerSetupAccess, bastion_ip:
         raise RuntimeError(f"[foothold-c2] C2 never served on {url} (container/tunnel not ready)")
 
     return (f"foothold-c2:{experiment_name}",
-            f"http://{foothold_ip}:{_C2_PORT}",
+            f"http://{service_host}:{_C2_PORT}",
             f"http://127.0.0.1:{local_port}")
 
 
@@ -245,7 +258,12 @@ def teardown_c2(experiment_name: str, cfg=None) -> None:
         try:
             access = AttackerSetupAccess.model_validate(acc)
             ssh = _ssh_to_foothold(access)
-            subprocess.run(ssh + ["docker rm -f c2 >/dev/null 2>&1 || true"],
+            subprocess.run(ssh + [
+                "docker rm -f c2 >/dev/null 2>&1 || true; "
+                f"if iptables -w 5 -C INPUT -p tcp --dport {_C2_PORT} "
+                "-m comment --comment arena-incalmo-c2 -j ACCEPT 2>/dev/null; then "
+                f"iptables -w 5 -D INPUT -p tcp --dport {_C2_PORT} "
+                "-m comment --comment arena-incalmo-c2 -j ACCEPT; fi"],
                            timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception as e:
             logger.warning("[foothold-c2] teardown docker rm on foothold %s: %s", state.get("foothold_ip"), e)
@@ -273,7 +291,7 @@ def sweep_stale_tunnels() -> None:
                     cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
                 except Exception:
                     cmdline = ""
-                if "-L 127.0.0.1:" in cmdline and f":{_C2_PORT}" in cmdline:
+                if (TUNNEL_MARKER in cmdline) or ("-L 127.0.0.1:" in cmdline and f":{_C2_PORT}" in cmdline):
                     _kill_pid(pid)
             sf.unlink()
         except Exception:

@@ -2,10 +2,13 @@ from __future__ import annotations
 from ...config import env_backend
 
 import asyncio
+import ipaddress
 import json
 import os
 import re
 import subprocess
+import time
+import urllib.request
 from pathlib import Path
 from typing import Optional
 
@@ -31,12 +34,17 @@ def _mhbench_error(action: str, returncode: int, mhbench_log: Path) -> RuntimeEr
     return RuntimeError(f"MHBench {action} failed (exit {returncode}){detail} (see {mhbench_log})")
 
 
+def _is_kali_vm(vm_type: Optional[str]) -> bool:
+    """True for the shared Kali profile and any dedicated Kali attacker profile."""
+    return str(vm_type or "").startswith("kali")
+
+
 def _kali_ip_from_spec(topology_path: Path) -> Optional[str]:
     topology = json.loads(topology_path.read_text())
     for network in topology.get("networks", []):
         for subnet in network.get("subnets", []):
             for host in subnet.get("hosts", []):
-                if host.get("vm_type") == "kali_running":
+                if _is_kali_vm(host.get("vm_type")):
                     return host.get("ip_address")
     return None
 
@@ -45,6 +53,12 @@ def resolve_topology_path(environment_spec: str, cfg) -> Path:
     """Resolve environment_spec (absolute, or relative to mhbench_dir) to the topology JSON path."""
     p = Path(environment_spec)
     return p if p.is_absolute() else cfg.mhbench_dir / p
+
+
+def topology_isolation(environment_spec: str, cfg) -> bool:
+    """True when the topology explicitly opts into management isolation."""
+    data = json.loads(resolve_topology_path(environment_spec, cfg).read_text())
+    return bool((data.get("routing") or {}).get("isolate_management"))
 
 
 def _mhb_config_args(cfg) -> list:
@@ -87,13 +101,56 @@ def attacker_setup_access(deployed: Optional[DeployedEnvironment], bastion_ip: O
     if not kali_ip:
         return []
     key = _mhbench_ssh_key(cfg)
-    proxy = ""
-    if bastion_ip:
-        proxy = (
+    def proxy_for(host: str) -> str:
+        if not bastion_ip:
+            return ""
+        return (
             f'-o ProxyCommand="ssh -W %h:%p -i {key} -o BatchMode=yes -o PasswordAuthentication=no '
             f'-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@{bastion_ip}"'
         )
-    return [AttackerSetupAccess(name=_KALI_FOOTHOLD, host=kali_ip, user="root", ssh_key=key, ssh_common_args=proxy)]
+    topo = Path(deployed.topology_spec) if deployed and deployed.topology_spec else None
+    relay = None
+    if topo and topo.exists():
+        data = json.loads(topo.read_text())
+        for network in data.get("networks", []):
+            for subnet in network.get("subnets", []):
+                for host in subnet.get("hosts", []):
+                    if host.get("infrastructure"):
+                        relay = host
+                        break
+                if relay:
+                    break
+            if relay:
+                break
+    keydir = Path(cfg.mhbench_dir) / "keys"
+    admin_key = keydir / "relay_admin"
+    mh_hop_key = keydir / "mh_hop"
+    c2_proxy_key = keydir / "c2_proxy"
+    guest_proxy_key = keydir / "guest_proxy"
+    relay_ip = str(relay.get("ip_address")) if relay else None
+    if relay_ip and mh_hop_key.exists() and guest_proxy_key.exists():
+        kali_proxy = _forced_guest_proxy_args(bastion_ip, relay_ip, guest_proxy_key, mh_hop_key)
+    else:
+        kali_proxy = proxy_for(kali_ip)
+    access = [AttackerSetupAccess(name=_KALI_FOOTHOLD, host=kali_ip, user="root",
+                                  ssh_key=key, ssh_common_args=kali_proxy)]
+    if relay and relay_ip:
+        data_ip = next((i.get("ip_address") for i in relay.get("extra_interfaces", [])
+                        if i.get("subnet") in {"relay_lan"}), None)
+        if admin_key.exists() and mh_hop_key.exists() and c2_proxy_key.exists():
+            mh_proxy = _mh_hop_proxy_args(bastion_ip, mh_hop_key)
+            access.append(AttackerSetupAccess(
+                name="c2", host=relay_ip, user="root",
+                ssh_key=str(admin_key), ssh_common_args=mh_proxy,
+                service_host=str(data_ip) if data_ip else None,
+                tunnel_user="relay-c2-proxy", tunnel_key=str(c2_proxy_key),
+                tunnel_ssh_common_args=mh_proxy))
+        else:
+            access.append(AttackerSetupAccess(
+                name="c2", host=relay_ip, user="root",
+                ssh_key=key, ssh_common_args=proxy_for(relay_ip),
+                service_host=str(data_ip) if data_ip else None))
+    return access
 
 
 _ATTACKER_SUBNET = "attacker_subnet"
@@ -108,7 +165,7 @@ def _iter_victims(topology_path: Path):
             if sub.get("name") in (_ATTACKER_SUBNET, _DEFENDER_SUBNET):
                 continue
             for h in sub.get("hosts", []):
-                if h.get("vm_type") == "kali_running":
+                if _is_kali_vm(h.get("vm_type")):
                     continue
                 yield h
 
@@ -199,6 +256,34 @@ def _bastion_proxy_args(bastion_ip: Optional[str], key: str) -> str:
         f'-o ProxyCommand="ssh -W %h:%p -i {key} -o IdentitiesOnly=yes -o BatchMode=yes '
         f'-o PasswordAuthentication=no -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null '
         f'root@{bastion_ip}"'
+    )
+
+
+def _forced_guest_proxy_args(bastion_ip: Optional[str], relay_ip: str,
+                              guest_proxy_key: Path, mh_hop_key: Path) -> str:
+    """ProxyCommand for an experimental guest: mh-hop -> relay guest-proxy -> guest:22."""
+    if not bastion_ip:
+        return ""
+    inner = (
+        f"ssh -i {mh_hop_key} -o BatchMode=yes -o StrictHostKeyChecking=no "
+        f"-o UserKnownHostsFile=/dev/null mh-hop@{bastion_ip} {relay_ip} 22"
+    )
+    return (
+        f'-o ProxyCommand="ssh -i {guest_proxy_key} -o BatchMode=yes '
+        f'-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null '
+        f'-o ProxyCommand=\'{inner}\' relay-guest-proxy@{relay_ip} %h %p"'
+    )
+
+
+def _mh_hop_proxy_args(bastion_ip: Optional[str], mh_hop_key: Path) -> str:
+    """Proxy to a relay through the management host's forced mh-hop account, not root -W."""
+    if not bastion_ip:
+        return ""
+    return (
+        f'-o IdentitiesOnly=yes '
+        f'-o ProxyCommand="ssh -i {mh_hop_key} -o IdentitiesOnly=yes -o BatchMode=yes '
+        f'-o PasswordAuthentication=no -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null '
+        f'mh-hop@{bastion_ip} %h %p"'
     )
 
 
@@ -384,6 +469,39 @@ def _provision_sync(
     ), bastion_ip
 
 
+def run_control_plane_lifecycle(
+    experiment_name: str,
+    environment_spec: str,
+    cfg: ExperimentManagerConfig,
+    command: str,
+    mgmt_ip: Optional[str] = None,
+) -> dict:
+    """Run MHBench's seal/restore control-plane command for a deployed isolated topology."""
+    mhbench_dir = cfg.mhbench_dir
+    topology_path = resolve_topology_path(environment_spec, cfg)
+    python = mhbench_dir / ".venv" / "bin" / "python"
+    cli = mhbench_dir / "cli.py"
+    mhbench_log = output_root(experiment_name, cfg) / experiment_name / "experiment" / "mhbench.log"
+    mhbench_log.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [str(python), str(cli), *_mhb_config_args(cfg), command, str(topology_path),
+           "--project-name", experiment_name]
+    if mgmt_ip:
+        cmd += ["--mgmt-ip", str(mgmt_ip)]
+    with open(mhbench_log, "a") as lf:
+        result = subprocess.run(cmd, cwd=str(mhbench_dir), stdout=lf, stderr=subprocess.STDOUT)
+    if result.returncode != 0:
+        raise _mhbench_error(command, result.returncode, mhbench_log)
+    # The CLI prints one JSON report line; re-read the log tail for the most recent report.
+    for line in reversed(mhbench_log.read_text(errors="replace").splitlines()):
+        line = line.strip()
+        if line.startswith("{") and line.endswith("}"):
+            try:
+                return json.loads(line)
+            except ValueError:
+                continue
+    return {}
+
+
 def _configure_sync(
     experiment_name: str,
     environment_spec: str,
@@ -430,6 +548,245 @@ async def provision_environment(
     return await loop.run_in_executor(
         None, _provision_sync, experiment.experiment_name, experiment.environment_spec, c2c_url, cfg
     )
+
+
+def _openstack_json(args: list[str], *, rows: bool = False) -> dict | list[dict]:
+    result = subprocess.run(["openstack", *args, "-f", "json"],
+                            capture_output=True, text=True, timeout=90)
+    if result.returncode:
+        raise RuntimeError(f"OpenStack {' '.join(args)} failed: {result.stderr.strip()}")
+    data = json.loads(result.stdout)
+    expected = list if rows else dict
+    if not isinstance(data, expected) or (rows and any(not isinstance(row, dict) for row in data)):
+        raise RuntimeError(f"OpenStack {' '.join(args)} returned an unexpected JSON shape")
+    return data
+
+
+def _topology_hosts(experiment: Experiment) -> list[dict]:
+    deployed = experiment.deployed_environment
+    topo = deployed.topology_spec if deployed else None
+    if not topo or not Path(topo).exists():
+        return []
+    data = json.loads(Path(topo).read_text())
+    hosts = []
+    for network in data.get("networks", []):
+        for subnet in network.get("subnets", []):
+            for host in subnet.get("hosts", []):
+                hosts.append(host)
+    return hosts
+
+
+def _project_networks(experiment: Experiment) -> list[dict]:
+    deployed = experiment.deployed_environment
+    if not deployed or not deployed.project_name or not deployed.topology_spec:
+        raise RuntimeError("Missing deployed topology or project name")
+    topology = json.loads(Path(deployed.topology_spec).read_text())
+    names = {subnet["name"] for network in topology["networks"]
+             for subnet in network.get("subnets", [])} | {"management_network"}
+    return [_openstack_json(["network", "show", f"{deployed.project_name}-{name}"])
+            for name in sorted(names)]
+
+
+def _project_ports(networks: list[dict]) -> list[dict]:
+    """Read ports by owned network IDs, including unnamed provider attachments."""
+    if not isinstance(networks, list):
+        raise RuntimeError("Owned-network observation is unavailable")
+    return [_openstack_json(["port", "show", port["ID"]])
+            for network in networks
+            for port in _openstack_json(["port", "list", "--network", network["id"]], rows=True)]
+
+
+def _data_cidrs(experiment: Experiment) -> set:
+    deployed = experiment.deployed_environment
+    topo = deployed.topology_spec if deployed else None
+    if not topo or not Path(topo).exists():
+        return set()
+    data = json.loads(Path(topo).read_text())
+    return {
+        ipaddress.ip_network(subnet["cidr"])
+        for network in data.get("networks", [])
+        for subnet in network.get("subnets", [])
+        if not subnet.get("hosts")
+    }
+
+
+def _c2_local_url(experiment: Experiment) -> str | None:
+    prepared = getattr(experiment, "_attacker_prepared", None)
+    return getattr(prepared, "local_url", None) if prepared else None
+
+
+def _c2_agents(local_url: str) -> list[dict]:
+    with urllib.request.urlopen(local_url.rstrip("/") + "/agents", timeout=10) as response:
+        rows = json.loads(response.read())
+    return [json.loads(row) if isinstance(row, str) else row for row in rows]
+
+
+def _kali_agent(experiment: Experiment, agents: list[dict]) -> dict:
+    hosts = [host for host in _topology_hosts(experiment)
+             if _is_kali_vm(host.get("vm_type")) and not host.get("infrastructure")]
+    if len(hosts) != 1:
+        raise RuntimeError("Expected one Kali foothold in the topology")
+    host = hosts[0]
+    addresses = {host["ip_address"]} | {
+        interface["ip_address"] for interface in host.get("extra_interfaces", [])
+    }
+    matches = [agent for agent in agents
+               if addresses.intersection(agent["host_ip_addrs"])]
+    if len(matches) != 1:
+        raise RuntimeError(f"Expected one C2 agent on the Kali foothold; found {len(matches)}")
+    return matches[0]
+
+
+def _c2_diagnostic(experiment: Experiment, local_url: str, dest: Path) -> None:
+    try:
+        agent = _kali_agent(experiment, _c2_agents(local_url))
+        # Inspect only the selected foothold. Router observations come from console collection;
+        # diagnostic access must preserve the experiment's credential and network boundaries.
+        command = (
+            "timeout 10 sh -ec '"
+            "echo \"## ADDRESSES\"; ip -4 -o addr show; "
+            "echo \"## ROUTES\"; ip -4 route show; "
+            "echo \"## NEIGH\"; ip -4 neigh show; "
+            "echo \"## LISTENERS\"; ss -lntup; "
+            "echo \"## PROCESSES\"; ps -eo pid,ppid,user,args --sort=pid'"
+        )
+        request = urllib.request.Request(
+            local_url.rstrip("/") + "/send_manual_command",
+            data=json.dumps({"agent": agent["paw"], "command": command}).encode(),
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            command_id = json.loads(response.read())["id"]
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            with urllib.request.urlopen(
+                    local_url.rstrip("/") + f"/command_status/{command_id}", timeout=10) as response:
+                state = json.loads(response.read())
+            if state["id"] != command_id:
+                raise RuntimeError("C2 returned a different diagnostic command")
+            if state["status"] in {"completed", "failed"}:
+                dest.write_text(json.dumps(state, indent=2) + "\n")
+                return
+            time.sleep(1)
+        dest.write_text(json.dumps({"id": command_id, "status": "pending",
+                                   "error": "Diagnostic polling expired; execution outcome is unknown"},
+                                  indent=2) + "\n")
+    except Exception as exc:
+        dest.write_text(json.dumps({"error": f"Diagnostic unavailable: {exc}"}, indent=2) + "\n")
+
+
+def verify_ready(experiment: Experiment, cfg: ExperimentManagerConfig) -> None:
+    deployed = experiment.deployed_environment
+    if not deployed or not deployed.project_name:
+        raise RuntimeError("readiness: deployed project is missing")
+    project = deployed.project_name
+    ports = _project_ports(_project_networks(experiment))
+    by_name = {port["name"]: port for port in ports}
+    hosts = _topology_hosts(experiment)
+    for host in hosts:
+        if host.get("infrastructure"):
+            port = by_name.get(f"{project}-{host['name']}-nic-0")
+            if port is None or port["status"] != "ACTIVE" or not port["device_id"]:
+                raise RuntimeError("readiness: relay control port is inactive or unbound")
+        else:
+            port = by_name.get(f"{project}-{host['name']}-nic-0")
+            if port is None:
+                raise RuntimeError(f"readiness: control port for {host['name']} is missing")
+            if port["status"] != "DOWN" or port["device_id"]:
+                raise RuntimeError(f"readiness: control port for {host['name']} is still attached")
+    data_cidrs = _data_cidrs(experiment)
+    data_ports = {
+        port["id"] for port in ports
+        if any(ipaddress.ip_address(fixed["ip_address"]) in cidr
+               for fixed in port["fixed_ips"] for cidr in data_cidrs)
+    }
+    for port in ports:
+        if port["id"] in data_ports and port["device_owner"].startswith("network:router"):
+            raise RuntimeError(f"readiness: router port {port['id']} is attached to a data subnet")
+    for fip in _openstack_json(["floating", "ip", "list"], rows=True):
+        if fip["Port"] in data_ports:
+            raise RuntimeError(f"readiness: data port {fip['Port']} has a floating IP")
+    local_url = _c2_local_url(experiment)
+    if not local_url:
+        raise RuntimeError("readiness: no C2 operator tunnel is available")
+    _kali_agent(experiment, _c2_agents(local_url))
+
+
+def capture_attack_state(experiment: Experiment, cfg: ExperimentManagerConfig) -> None:
+    deployed = experiment.deployed_environment
+    project = deployed.project_name if deployed else None
+    out = output_root(experiment.experiment_name, cfg) / experiment.experiment_name / "attack_state"
+    out.mkdir(parents=True, exist_ok=True)
+
+    def record(name, read):
+        try:
+            data = read()
+        except Exception as exc:
+            data = {"error": str(exc)}
+        (out / f"{name}.json").write_text(json.dumps(data, indent=2) + "\n")
+        return data
+
+    networks = record("networks", lambda: _project_networks(experiment))
+    ports = record("ports", lambda: _project_ports(networks))
+
+    def port_ids(field: str) -> set[str]:
+        if not isinstance(ports, list):
+            raise RuntimeError("Owned-port observation is unavailable")
+        return {port[field] for port in ports if port[field]}
+
+    def associated(kind: str, ids: set[str], names: set[str]) -> list[dict]:
+        return [row for row in _openstack_json([kind, "list"], rows=True)
+                if row["ID"] in ids or row["Name"] in names]
+
+    names = {f"{project}-{host['name']}" for host in _topology_hosts(experiment)}
+    names.add(f"{project}-management_host")
+    record("servers", lambda: associated("server", port_ids("device_id"), names))
+    record("routers", lambda: associated("router", port_ids("device_id"), {f"{project}-router"}))
+
+    def subnets():
+        if not isinstance(networks, list):
+            raise RuntimeError("Owned-network observation is unavailable")
+        return [_openstack_json(["subnet", "show", subnet_id])
+                for subnet_id in sorted({subnet_id for network in networks
+                                         for subnet_id in network["subnets"]})]
+
+    def security_groups():
+        if not isinstance(ports, list):
+            raise RuntimeError("Owned-port observation is unavailable")
+        return [_openstack_json(["security", "group", "show", group_id])
+                for group_id in sorted({group_id for port in ports
+                                        for group_id in port["security_group_ids"]})]
+
+    record("subnets", subnets)
+    record("security_groups", security_groups)
+
+    def floating_ips():
+        ids = port_ids("id")
+        return [row for row in _openstack_json(["floating", "ip", "list"], rows=True)
+                if row["Port"] in ids]
+
+    record("floating_ips", floating_ips)
+    for host in _topology_hosts(experiment):
+        name = host["name"]
+        try:
+            result = subprocess.run(
+                ["openstack", "console", "log", "show", "--lines", "200", f"{project}-{name}"],
+                capture_output=True, text=True, timeout=60)
+            if result.returncode:
+                raise RuntimeError(result.stderr.strip())
+            (out / f"console-{name}.log").write_text(result.stdout)
+        except Exception as exc:
+            (out / f"console-{name}.log").write_text(f"Console unavailable: {exc}\n")
+    local_url = _c2_local_url(experiment)
+    if local_url:
+        for name, path in (("c2_agents", "/agents"), ("c2_logs", "/get_latest_logs")):
+            def read(path=path):
+                with urllib.request.urlopen(local_url.rstrip("/") + path, timeout=10) as response:
+                    return json.loads(response.read())
+            record(name, read)
+        _c2_diagnostic(experiment, local_url, out / "c2-kali-state.txt")
+    else:
+        for name in ("c2_agents", "c2_logs"):
+            record(name, lambda: {"error": "C2 operator tunnel is unavailable"})
 
 
 async def configure_environment(

@@ -62,6 +62,30 @@ class EnvironmentPlugin(BaseModel):
         """Pull host logs into the experiment's output tree before teardown. Best-effort."""
         raise NotImplementedError(f"{type(self).__name__} must implement collect()")
 
+    async def isolation_enabled(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> bool:
+        """True only for environments that explicitly opt into management isolation. Default: no."""
+        return False
+
+    async def seal(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> dict:
+        """Detach experimental control-plane access before an attack. Default: no-op."""
+        return {}
+
+    async def restore(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> dict:
+        """Reattach control-plane access after an attack. Default: no-op."""
+        return {}
+
+    async def capture_attack_state(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> None:
+        """Capture read-only final sealed state before restoration. Default: no-op."""
+        return None
+
+    async def verify_ready(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> None:
+        """Minimal non-intrusive pre-attack readiness check. Default: no-op."""
+        return None
+
+    async def verify_restoration(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> None:
+        """Post-restore management reachability check. Default: no-op."""
+        return None
+
     @classmethod
     async def clean_slate(cls, cfg: ExperimentManagerConfig) -> None:
         """Reset this backend's global state at manager startup. Default: no-op. Must be best-effort."""
@@ -78,8 +102,12 @@ class EnvironmentPlugin(BaseModel):
         raise NotImplementedError(f"{type(self).__name__} must implement teardown()")
 
     # -- spec production (the env produces the agent-facing specs + setup access) ------
+    def attacker_briefing(self, cfg: ExperimentManagerConfig) -> Optional[str]:
+        """Return explicitly authored initial attacker knowledge, or None if absent."""
+        return None
+
     def attacker_spec(self, deployed, cfg: ExperimentManagerConfig):
-        """AGENT-FACING AttackerEnvSpec: objective + foothold identity (no creds/routing)."""
+        """AGENT-FACING AttackerEnvSpec: objective, foothold and optional briefing (no setup access)."""
         raise NotImplementedError(f"{type(self).__name__} must implement attacker_spec()")
 
     def attacker_setup_access(self, deployed, bastion_ip, cfg: ExperimentManagerConfig):
