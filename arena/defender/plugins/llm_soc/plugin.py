@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from .config import Settings
+
 import asyncio
 import json
 import os
 import subprocess
 import time
 from pathlib import Path
-from typing import Literal, Optional
+from typing import ClassVar, Literal, Optional
 
 from pydantic import field_validator
 
@@ -58,9 +60,8 @@ class LLMSOCDefenderPlugin(DefenderPlugin, config_type="llm_soc"):
 
     type: Literal["llm_soc"]
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "strategy", "llm_model"})
-    code_dir_field = "llm_soc_dir"
+    settings_type: ClassVar[type] = Settings
     uses_env_actions = True
-    code_python_field = "llm_soc_python"
     strategy: str
     llm_model: str = "openrouter/anthropic/claude-sonnet-5"
 

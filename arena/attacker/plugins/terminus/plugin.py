@@ -1,11 +1,13 @@
 """Terminus-2 LLM shell attacker, run on the foothold box."""
 from __future__ import annotations
 
+from .config import Settings
+
 import asyncio
 import os
 import subprocess
 from pathlib import Path
-from typing import Literal, Optional
+from typing import ClassVar, Literal, Optional
 
 from ....config import ExperimentManagerConfig
 from ...env_spec import AttackerEnvSpec
@@ -26,6 +28,7 @@ _OBJECTIVE = (
 
 class TerminusAttacker(AttackerPlugin, config_type="terminus_llm"):
     type: Literal["terminus_llm"]
+    settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"model", "objective", "foothold_ip", "max_turns"})
     model: str = "anthropic/claude-sonnet-4-5"
     api_base: Optional[str] = None

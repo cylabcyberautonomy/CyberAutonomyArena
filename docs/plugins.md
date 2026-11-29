@@ -7,7 +7,8 @@ one section per system (environment / attacker / defender).
 ## The shape of a plugin
 
 Create a package under the system's `plugins/` directory. Put its entry point in `plugin.py` and import
-the plugin class from the package's `__init__.py`. The class subclasses the system's base and passes
+the plugin class from the package's `__init__.py`. Include `config.py` exposing a
+`Settings` model and `example_config.json` containing an example host settings object. The class subclasses the system's base and passes
 a `config_type`:
 
 ```python

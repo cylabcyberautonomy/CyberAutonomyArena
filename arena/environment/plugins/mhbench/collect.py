@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .config import Settings
+
 import asyncio
 import json
 import os
@@ -16,9 +18,9 @@ _COLLECT_TIMEOUT_S = 600
 
 def _collect_sync(experiment: Experiment, cfg: ExperimentManagerConfig) -> None:
     name = experiment.experiment_name
-    mhbench_dir = cfg.mhbench_dir
+    mhbench_dir = Settings.load(cfg).directory()
     topology_path = resolve_topology_path(experiment.environment_spec, cfg)
-    python = mhbench_dir / ".venv" / "bin" / "python"
+    python = Settings.load(cfg).interpreter()
     cli = mhbench_dir / "cli.py"
     env_dir = output_root(name, cfg) / name / "environment"
     exp_dir = output_root(name, cfg) / name / "experiment"

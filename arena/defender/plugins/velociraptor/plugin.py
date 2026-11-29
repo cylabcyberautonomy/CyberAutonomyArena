@@ -1,12 +1,16 @@
 """Velociraptor EDR defender plugin: detection + active response over a per-experiment deployment."""
 from __future__ import annotations
 
+from ....tooling import ansible_playbook
+
+from .config import Settings
+
 import asyncio
 import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Literal, Optional
+from typing import ClassVar, Literal, Optional
 
 from pydantic import PrivateAttr
 
@@ -20,7 +24,7 @@ _MGMT_ADVERTISE_IP = "10.0.1.10"
 
 
 def _ansible_playbook_bin(cfg: ExperimentManagerConfig) -> Path:
-    return cfg.mhbench_dir / ".venv" / "bin" / "ansible-playbook"
+    return ansible_playbook(cfg)
 
 
 def _defender_out(experiment_name: str, cfg: ExperimentManagerConfig) -> Path:
@@ -32,7 +36,7 @@ class VelociraptorDefenderPlugin(DefenderPlugin, config_type="velociraptor"):
 
     type: Literal["velociraptor"]
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "response_mode"})
-    code_dir_field = "velociraptor_dir"
+    settings_type: ClassVar[type] = Settings
     response_mode: str = "kill"
     poll_interval: float = 15.0
     planted_data_paths: list[str] = []

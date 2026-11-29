@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from .config import Settings
+
 import asyncio
 import json
 import os
 import subprocess
 from pathlib import Path
-from typing import Literal, Optional
+from typing import ClassVar, Literal, Optional
 
 from ....config import ExperimentManagerConfig
 from ...env_spec import AttackerEnvSpec
@@ -37,6 +39,7 @@ class CairnAttacker(AttackerPlugin, config_type="cairn"):
     and drive it from a runner that POSTs a project (origin + goal) and polls until completed."""
 
     type: Literal["cairn"]
+    settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({
         "model", "api_key", "api_base", "worker", "origin", "goal", "hint",
         "output_dir", "foothold_ip", "project_poll_timeout_seconds",

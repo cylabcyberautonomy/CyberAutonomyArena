@@ -6,14 +6,8 @@
 # file via the EXPERIMENT_MANAGER_CONFIG env var, so it can run a non-default backend
 # without its startup clean-slate wiping the shared cloud.
 #
-# Only the two fields under "Required" must be set; every other field below is shown
-# with its default (commented out = that default is used). Per-plugin code paths are
-# all optional — set the ones for the plugins you actually run.
-
-# ---- Required ----------------------------------------------------------------
-
-# Local checkout of MHBench — the environment backend that deploys the victim topology (always required).
-mhbench_dir: /path/to/MHBench
+# Set arena_host_ip and the checkout paths for the integrations you run.
+# Plugin settings are validated when that integration uses them.
 
 # The arena/manager host's own IP — the machine running the arena, as seen from the deployed
 # environment. NOT the per-experiment bastion (that one is ephemeral, assigned at provisioning).
@@ -22,34 +16,36 @@ mhbench_dir: /path/to/MHBench
 # defender-box location is gcp_relay_ip, not this.)
 arena_host_ip: 10.0.0.1
 
-# ---- Per-plugin code paths ---------------------------------------------------
-# One *_dir per plugin that shells out to an external checkout — SET ONLY THE ONES FOR THE PLUGINS YOU
-# RUN (each fails fast if its plugin is selected while unset). Each takes an optional *_python override,
-# defaulting to <its_dir>/.venv/bin/python. Redundancy is intentional: plugins that share a repo each name
-# it (the two incalmo attackers -> the Incalmo repo; the three defenders -> the Defense/Perry repo).
-#
-# Attackers:
-# incalmo_strategy_dir:    /path/to/Incalmo
-# incalmo_strategy_python: /path/to/Incalmo/.venv/bin/python
-# incalmo_llm_dir:         /path/to/Incalmo
-# incalmo_llm_python:      /path/to/Incalmo/.venv/bin/python
-# sliver_llm_dir:          /path/to/sliver     # defaults to <output_dir>/.sliver, built on first use
-# sliver_llm_python:       /path/to/sliver/.venv/bin/python
-#
-# Defenders (llm_soc / deception / prompt_injection all live in the Defense/Perry repo):
-# llm_soc_dir:             /path/to/Defense-MHBench-compatible
-# llm_soc_python:          /path/to/Defense-MHBench-compatible/.venv/bin/python
-# deception_dir:           /path/to/Defense-MHBench-compatible
-# deception_python:        /path/to/Defense-MHBench-compatible/.venv/bin/python
-# prompt_injection_dir:    /path/to/Defense-MHBench-compatible
-# prompt_injection_python: /path/to/Defense-MHBench-compatible/.venv/bin/python
-# velociraptor_dir:        /path/to/velociraptor   # velociraptor defender; expects bin/velociraptor (Go binary, no venv)
-#
-# NOTE: a defender run also requires MHBench on the arena-live-provisioning branch (it supplies the
-# isolated defender_subnet box + the request-ingress CLI the arena calls). Pointing mhbench_dir at a
-# branch without those fails every defender run with "environment provides no defender box."
+# ---- Plugin-owned settings ---------------------------------------------------
+plugins:
+  mhbench:
+    checkout: /path/to/MHBench
+    # python: /path/to/MHBench/.venv/bin/python
+  # incalmo_strategy:
+  #   checkout: /path/to/Incalmo
+  #   python: /path/to/Incalmo/.venv/bin/python
+  # incalmo_llm:
+  #   checkout: /path/to/Incalmo
+  # llm_soc:
+  #   checkout: /path/to/Defense-MHBench-compatible
+  # deception:
+  #   checkout: /path/to/Defense-MHBench-compatible
+  # prompt_injection:
+  #   checkout: /path/to/Defense-MHBench-compatible
+  # velociraptor:
+  #   checkout: /path/to/velociraptor
+  # sliver_llm:
+  #   checkout: /path/to/sliver  # defaults to <output_dir>/.sliver
 
-# ---- Output / state ----------------------------------------------------------
+# Python defaults to <checkout>/.venv/bin/python.
+# llm_soc_box uses llm_soc settings. Velociraptor uses its Go binary.
+# Legacy flat keys such as mhbench_dir and llm_soc_python remain supported.
+# Explicit nested values take precedence over legacy values.
+# Optional independent Ansible executable. Defaults to the MHBench venv executable
+# when its checkout is configured, otherwise ansible-playbook on PATH.
+# ansible_playbook: /path/to/ansible-playbook
+
+# ---- Arena settings ----------------------------------------------------------
 # output_dir:    output                     # per-experiment logs & results
 # registry_path: experiment_registry.yaml   # live state of all experiments
 

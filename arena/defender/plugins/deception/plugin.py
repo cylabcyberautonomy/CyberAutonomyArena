@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from .config import Settings
+
 import asyncio
 import json
 import os
 import subprocess
 import time
 from pathlib import Path
-from typing import Literal, Optional
+from typing import ClassVar, Literal, Optional
 
 from pydantic import field_validator
 
@@ -36,9 +38,8 @@ class PreparedDeception(PreparedDefender):
 class DeceptionDefenderPlugin(DefenderPlugin, config_type="deception"):
     type: Literal["deception"]
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "strategy"})
-    code_dir_field = "deception_dir"          # Defense/Perry repo for this defender
+    settings_type: ClassVar[type] = Settings
     uses_env_actions = True                    # issues env-actions (decoy deploy / restore)
-    code_python_field = "deception_python"
     strategy: str  # e.g. "DoNothing", "StaticLayered", "ReactiveLayered"
     arsenal: dict[str, int] = {}
     @field_validator("strategy", mode="before")

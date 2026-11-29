@@ -1,12 +1,14 @@
 """NVIDIA OpenShell attacker plugin — a coding agent run on the foothold under the OpenShell sandbox runtime."""
 from __future__ import annotations
 
+from .config import Settings
+
 import asyncio
 import json
 import os
 import subprocess
 from pathlib import Path
-from typing import Literal, Optional
+from typing import ClassVar, Literal, Optional
 
 from ....config import ExperimentManagerConfig
 from ...env_spec import AttackerEnvSpec
@@ -56,6 +58,7 @@ _DEFAULT_ALLOW_CIDRS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 
 class OpenShellAttacker(AttackerPlugin, config_type="openshell"):
     type: Literal["openshell"]
+    settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset(
         {"agent", "provider_type", "model", "policy", "objective", "foothold_ip", "agent_cmd_template"})
     agent: Literal["claude", "codex", "opencode"] = "claude"

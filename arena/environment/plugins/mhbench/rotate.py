@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .config import Settings
+
 import asyncio
 import json
 import subprocess
@@ -12,9 +14,9 @@ from ....experiment_log import init_logger, log, output_root
 
 def _rotate_sync(experiment: Experiment, cfg: ExperimentManagerConfig) -> None:
     name = experiment.experiment_name
-    mhbench_dir = cfg.mhbench_dir
+    mhbench_dir = Settings.load(cfg).directory()
     topology_path = resolve_topology_path(experiment.environment_spec, cfg)
-    python = mhbench_dir / ".venv" / "bin" / "python"
+    python = Settings.load(cfg).interpreter()
     cli = mhbench_dir / "cli.py"
     exp_dir = output_root(name, cfg) / name / "experiment"
 

@@ -9,7 +9,6 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Optional
 
-from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 
 from .attacker import run_attacker
@@ -180,10 +179,6 @@ async def lifespan(app: FastAPI):
     cfg = ExperimentManagerConfig.load()
     logger.warning("arena starting (config=%s)",
                    os.environ.get("EXPERIMENT_MANAGER_CONFIG", "<default config.yaml>"))
-    # Load LLM keys from each incalmo .env into os.environ so plugin subprocesses inherit them.
-    for _incalmo_dir in (cfg.incalmo_strategy_dir, cfg.incalmo_llm_dir):
-        if _incalmo_dir:
-            load_dotenv(_incalmo_dir / ".env")
     registry = Registry(cfg.registry_path)
     _openstack_lock = _PriorityLock(cfg.max_concurrent_openstack_ops)     # concurrent provision ops
     _configure_lock = _PriorityLock(cfg.max_concurrent_configures)        # concurrent configure ops

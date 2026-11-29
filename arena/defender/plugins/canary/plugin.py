@@ -1,6 +1,8 @@
 """Canary (diagnostic) defender — proves the defender-side plumbing works, then idles."""
 from __future__ import annotations
 
+from .config import Settings
+
 import asyncio
 import inspect
 import json
@@ -24,6 +26,7 @@ class CanaryDefenderPlugin(DefenderPlugin, config_type="canary"):
     """Diagnostic defender: verifies defender<->environment connectivity end to end."""
 
     type: Literal["canary"]
+    settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "checks", "fail_closed"})
     _BOX_DIR: ClassVar[str] = "/opt/arena-defender"
     checks: list[str] = list(_ALL_CHECKS)

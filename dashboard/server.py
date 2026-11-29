@@ -31,6 +31,12 @@ def _load_config() -> dict:
         return yaml.safe_load(f) or {}
 
 _cfg = _load_config()
+# Normalize nested plugin paths for the existing dashboard credential and inventory readers.
+for _plugin, _settings in (_cfg.get("plugins") or {}).items():
+    if "checkout" in _settings:
+        _cfg[_plugin + "_dir"] = _settings["checkout"]
+    if "python" in _settings:
+        _cfg[_plugin + "_python"] = _settings["python"]
 MHBENCH_ENVIRONMENTS_DIR = (
     Path(_cfg["mhbench_dir"]) / "environments"
     if "mhbench_dir" in _cfg
