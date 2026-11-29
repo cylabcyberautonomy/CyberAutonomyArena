@@ -29,6 +29,16 @@ class AttackerPlugin(BaseModel):
 
     _registry: ClassVar[dict[str, type["AttackerPlugin"]]] = {}
 
+    @classmethod
+    def get_plugin(cls, name: str) -> Optional[type["AttackerPlugin"]]:
+        """Return the plugin registered under name, or None when unknown."""
+        return cls._registry.get(name)
+
+    @classmethod
+    def registered_plugins(cls) -> dict[str, type["AttackerPlugin"]]:
+        """Return a snapshot of registered names and classes in registration order."""
+        return dict(cls._registry)
+
     # Keys this plugin's runner requires in build_config()'s output. Empty means no declared contract.
     REQUIRED_CONFIG_KEYS: ClassVar[frozenset[str]] = frozenset()
 

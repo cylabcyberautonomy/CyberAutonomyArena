@@ -4,6 +4,8 @@ from .env_requests import (
     EnvActionKind, EnvActionRequest, EnvActionResult, EnvRequestUnsupported,
 )
 
-__all__ = ["DeployedEnvironment", "EnvironmentLifecycle", "EnvironmentSignal",
+from .plugins.base import EnvironmentPlugin
+
+__all__ = ["EnvironmentPlugin", "DeployedEnvironment", "EnvironmentLifecycle", "EnvironmentSignal",
            "EnvironmentCommand", "EnvironmentConfig", "build_environment",
            "EnvActionKind", "EnvActionRequest", "EnvActionResult", "EnvRequestUnsupported"]

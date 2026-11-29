@@ -20,11 +20,11 @@ class DefenderConfig:
                 return value
             if isinstance(value, dict):
                 type_key = value.get("type")
-                defender_cls = DefenderPlugin._registry.get(type_key)
+                defender_cls = DefenderPlugin.get_plugin(type_key)
                 if defender_cls is None:
                     raise ValueError(
                         f"Unknown defender type: {type_key!r}. "
-                        f"Available: {list(DefenderPlugin._registry)}"
+                        f"Available: {list(DefenderPlugin.registered_plugins())}"
                     )
                 return defender_cls.model_validate(value)
             raise ValueError(f"Expected dict or defender config, got {type(value)}")
