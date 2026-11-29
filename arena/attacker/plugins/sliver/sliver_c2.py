@@ -1,6 +1,8 @@
 """Sliver C2 lifecycle — stands a Sliver server up on the foothold, tunnels to its operator gRPC, and waits for a session."""
 from __future__ import annotations
 
+from .config import Settings
+
 import asyncio
 import getpass
 import json
@@ -87,7 +89,7 @@ async def _run_sliver_ops(cfg, subcmd: str, args: list[str], timeout: int = 300)
     """Run _sliver_ops.py under the dedicated sliver venv. Return (returncode, stdout)."""
     helper = Path(__file__).parent / "_sliver_ops.py"
     proc = await asyncio.create_subprocess_exec(
-        str(cfg.get_sliver_python()), str(helper), subcmd, *args,
+        str(Settings.load(cfg).interpreter()), str(helper), subcmd, *args,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)

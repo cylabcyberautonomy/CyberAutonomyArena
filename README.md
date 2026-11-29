@@ -84,17 +84,16 @@ the example above needs `incalmo_strategy_dir` (attacker) and `llm_soc_dir` (def
 
 ## Config reference
 
-`config/config.yaml` is loaded once at startup by the arena. The dashboard also reads a subset of it to find environment specs. Copy [`config/example_config.yaml`](config/example_config.yaml) to `config/config.yaml` to start — it lists every field with its default. Only `mhbench_dir` and `arena_host_ip` are required; the per-plugin code paths are optional (set the ones for the plugins you run).
+`config/config.yaml` is loaded once at startup by the arena. The dashboard also reads a subset of it to find environment specs. Copy [`config/example_config.yaml`](config/example_config.yaml) to `config/config.yaml` to start — it lists every field with its default. Set `arena_host_ip` and the checkout paths for the plugins you run. Each integration owns its settings model and validates its section when needed. See [configuration ownership](docs/configuration.md) for the nested format and legacy compatibility.
 
-**Per-plugin code paths** — most plugins shell out to an external codebase (its own checkout + venv) that
-the arena does not vendor, so you point the arena at it here. There is **one `*_dir` per plugin** (plus an
-optional `*_python` override, defaulting to `<its_dir>/.venv/bin/python`). **Set only the paths for the
-plugins you plan to use.** Redundancy is intentional: plugins that share a repo each name it, so no single
-field silently backs several.
+Each integration has a section under `plugins` with `checkout` and an optional
+`python` override. Python defaults to `<checkout>/.venv/bin/python`.
+The table below lists the supported legacy flat keys, which remain accepted.
+Nested settings take precedence for each corresponding field.
 
 | Key | Needed by | What it points at |
 |---|---|---|
-| `mhbench_dir` | **always** (the environment backend) | MHBench repo. Env specs resolve as `<mhbench_dir>/environments/<spec>.json`; also holds the scoped keys. A **defender** run needs the `arena-live-provisioning` branch (defender_subnet box + request-ingress CLI). |
+| `mhbench_dir` | MHBench environments | MHBench repo. Env specs resolve as `<mhbench_dir>/environments/<spec>.json`; also holds the scoped keys. A **defender** run needs the `arena-live-provisioning` branch (defender_subnet box + request-ingress CLI). |
 | `mhbench_config` | GCP runs | MHBench `--config` (relative to `mhbench_dir`), e.g. `config/config.gcp.yaml`. Unset = MHBench's OpenStack default. |
 | `incalmo_strategy_dir` (+`_python`) | `incalmo_strategy` attacker | Incalmo repo. |
 | `incalmo_llm_dir` (+`_python`) | `incalmo_llm` attacker | Incalmo repo (same checkout as above; named per plugin). |

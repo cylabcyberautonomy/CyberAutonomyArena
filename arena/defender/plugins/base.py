@@ -38,17 +38,16 @@ class DefenderPlugin(BaseModel):
     REQUIRED_CONFIG_KEYS: ClassVar[frozenset[str]] = frozenset()
 
     # External-code-path fields: a defender backed by an external repo names its own config fields here.
-    code_dir_field: ClassVar[Optional[str]] = None
-    code_python_field: ClassVar[Optional[str]] = None
+    settings_type: ClassVar[type | None] = None
 
     # Whether this defender issues env actions (restore / BlockIP / deploy-decoy) that need the env channel.
     uses_env_actions: ClassVar[bool] = False
 
     def _code_dir(self, cfg: ExperimentManagerConfig) -> Path:
-        return cfg.plugin_dir(self.code_dir_field)
+        return self.settings_type.load(cfg).directory()
 
     def _code_python(self, cfg: ExperimentManagerConfig) -> Path:
-        return cfg.plugin_python(self.code_dir_field, self.code_python_field)
+        return self.settings_type.load(cfg).interpreter()
 
     def __init_subclass__(cls, config_type: str = None, **kwargs):
         super().__init_subclass__(**kwargs)

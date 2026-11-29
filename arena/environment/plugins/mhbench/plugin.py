@@ -1,9 +1,11 @@
 """MHBench environment plugin: deploys an MHBench topology (named by ``environment_spec``) as the experiment's network."""
 from __future__ import annotations
+
+from .config import Settings
 from ...config import env_backend  # env-layer backend settings
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Optional
+from typing import ClassVar, TYPE_CHECKING, Literal, Optional
 
 from ....config import ExperimentManagerConfig
 from ....ui_schema import PluginUISchema
@@ -19,6 +21,7 @@ class MHBenchEnvironment(EnvironmentPlugin, config_type="mhbench"):
     """Deploys an MHBench topology by name (environments/<environment_spec>.json)."""
 
     type: Literal["mhbench"] = "mhbench"
+    settings_type: ClassVar[type] = Settings
     environment_spec: str  # PATH to a topology JSON (abs, or relative to mhbench_dir)
 
     @property
@@ -49,7 +52,7 @@ class MHBenchEnvironment(EnvironmentPlugin, config_type="mhbench"):
         from .capacity import count_vm_specs
         from .deployer import resolve_topology_path
         topology_path = resolve_topology_path(self.environment_spec, cfg)
-        return await count_vm_specs(topology_path, cfg.mhbench_dir,
+        return await count_vm_specs(topology_path, Settings.load(cfg).directory(),
                                     flavor_cpu_cost=(env_backend(cfg).gcp_flavor_cpu_cost or None))
 
     async def provision(
@@ -144,10 +147,10 @@ class MHBenchEnvironment(EnvironmentPlugin, config_type="mhbench"):
     # -- per-system credential issuance -----------------------------------------------------------
     # MHBench generates and injects a separate scoped keypair per system during configure.
     def attacker_credential(self, deployed, cfg: ExperimentManagerConfig) -> str:
-        return str(Path(cfg.mhbench_dir) / "keys" / "attacker_key")
+        return str(Path(Settings.load(cfg).directory()) / "keys" / "attacker_key")
 
     def defender_credential(self, deployed, cfg: ExperimentManagerConfig) -> str:
-        return str(Path(cfg.mhbench_dir) / "keys" / "defender_key")
+        return str(Path(Settings.load(cfg).directory()) / "keys" / "defender_key")
 
     # -- generic infra guarantees (defender box) --------------------------------------------------
     def _mgmt_internal_ip(self, cfg: ExperimentManagerConfig) -> str:

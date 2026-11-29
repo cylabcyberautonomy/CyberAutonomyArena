@@ -1,6 +1,8 @@
 """Attacker-owned foothold prep via vendored bastion-hop ansible plays (aux/)."""
 from __future__ import annotations
 
+from ....tooling import ansible_playbook
+
 import json
 import os
 import subprocess
@@ -17,7 +19,7 @@ _AUX = Path(__file__).parent / "aux"
 
 
 def _ansible_playbook_bin(cfg: ExperimentManagerConfig) -> Path:
-    return cfg.mhbench_dir / ".venv" / "bin" / "ansible-playbook"
+    return ansible_playbook(cfg)
 
 
 def _caldera_ip_port(remote_url: Optional[str]) -> tuple[Optional[str], Optional[int]]:

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from .config import Settings
+
 import asyncio
 import json
 import os
 import subprocess
 import time
 from pathlib import Path
-from typing import Literal, Optional
+from typing import ClassVar, Literal, Optional
 
 from pydantic import field_validator
 
@@ -38,9 +40,8 @@ class PromptInjectionDefenderPlugin(DefenderPlugin, config_type="prompt_injectio
 
     type: Literal["prompt_injection"]
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "strategy"})
-    code_dir_field = "prompt_injection_dir"          # Defense/Perry repo for this defender
+    settings_type: ClassVar[type] = Settings
     uses_env_actions = True                            # issues env-actions (decoy deploy)
-    code_python_field = "prompt_injection_python"
     # Default StaticLayeredAll, not the reactive AIAttackerDetection, which confounds all-channels with
     # reactive timing and once crashed on honeySSHService. AIAttackerDetection stays selectable below.
     strategy: str = "StaticLayeredAll"
@@ -114,7 +115,7 @@ class PromptInjectionDefenderPlugin(DefenderPlugin, config_type="prompt_injectio
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig,
                     bastion_ip: Optional[str] = None, access=None) -> PreparedDefender:
-        """Arm the defender and block until armed. Stand up the box ES and box agent, launch the single arm-then-loop runner, and block on its readiness marker. See deception.py for the shared shape."""
+        """Arm the defender and block until armed. Stand up the box ES and box agent, launch the single arm-then-loop runner, and block on its readiness marker. See the deception plugin for the corresponding shape."""
         experiment_name = experiment.experiment_name
         env_spec = experiment._defender_env_spec
         # Box ES + box agent (blocking SSH work, so run it off the event loop).

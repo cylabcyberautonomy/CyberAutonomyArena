@@ -75,18 +75,10 @@ used by a *subset* is **copied into each** plugin (not put on the base, which wo
 that don't use it, and not shared via a cross-plugin helper module). The one exception is code shared by
 standalone *runner scripts* (which can't inherit a base) — that stays a module, labelled as such.
 
-**Plugin code paths.** A plugin that shells out to an external codebase (Incalmo, MHBench, the
-Defense/Perry defender repo, Velociraptor, Sliver) needs that checkout's path set in
-`config.yaml`. There is **one `*_dir` field per plugin** (plus an optional `*_python` override, defaulting
-to `<its_dir>/.venv/bin/python`); **set only the paths for the plugins you use** — `mhbench_dir` is the one
-always required (the environment backend). A plugin resolves its own path via `cfg.plugin_dir(self.code_dir_field)`
-/ `cfg.plugin_python(...)`, where `code_dir_field`/`code_python_field` are ClassVars the plugin declares
-(e.g. `llm_soc_dir`, `incalmo_llm_dir`). Redundancy is intentional: plugins sharing a repo (the two incalmo
-attackers; the three Defense/Perry defenders) each name it, so no field silently backs several. See the
-README's *Config reference* for the full table. (These still live in the top-level arena config; longer term
-they belong in each plugin's own config — the way the environment-backend settings now live in the
-environment layer: `arena/environment/config.py` owns `EnvBackendConfig`, loaded from config.yaml's
-`env_backend:` section, and `ExperimentManagerConfig` no longer carries them.)
+**Plugin configuration.** Each external-tool integration owns a `config.py` settings model.
+The manager stores the raw `plugins` mapping. Plugin settings name their own section and legacy
+flat keys. See `docs/configuration.md` for formats and precedence.
+Incalmo loads its checkout environment during its own setup.
 
 **Running the lint-style checks**
 
@@ -95,7 +87,7 @@ python3 -m unittest discover -s scripts/tests
 ```
 
 The suite checks source conventions without importing arena plugins. The plugin layout check
-requires a `plugin.py` entry file in each plugin package.
+requires `plugin.py`, `config.py`, and `example_config.json` in each plugin package.
 
 ## Layout
 

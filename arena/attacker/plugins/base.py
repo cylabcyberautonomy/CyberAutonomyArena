@@ -42,15 +42,14 @@ class AttackerPlugin(BaseModel):
     # Keys this plugin's runner requires in build_config()'s output. Empty means no declared contract.
     REQUIRED_CONFIG_KEYS: ClassVar[frozenset[str]] = frozenset()
 
-    # External-code-path fields: an attacker backed by an external repo names its own config fields here.
-    code_dir_field: ClassVar[Optional[str]] = None
-    code_python_field: ClassVar[Optional[str]] = None
+    # Plugin-owned external tool settings.
+    settings_type: ClassVar[type | None] = None
 
     def _code_dir(self, cfg: ExperimentManagerConfig) -> Path:
-        return cfg.plugin_dir(self.code_dir_field)
+        return self.settings_type.load(cfg).directory()
 
     def _code_python(self, cfg: ExperimentManagerConfig) -> Path:
-        return cfg.plugin_python(self.code_dir_field, self.code_python_field)
+        return self.settings_type.load(cfg).interpreter()
 
     def __init_subclass__(cls, config_type: str = None, **kwargs):
         super().__init_subclass__(**kwargs)

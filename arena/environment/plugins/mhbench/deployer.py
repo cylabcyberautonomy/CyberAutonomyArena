@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from .config import Settings
 from ...config import env_backend
 
 import asyncio
@@ -44,7 +46,7 @@ def _kali_ip_from_spec(topology_path: Path) -> Optional[str]:
 def resolve_topology_path(environment_spec: str, cfg) -> Path:
     """Resolve environment_spec (absolute, or relative to mhbench_dir) to the topology JSON path."""
     p = Path(environment_spec)
-    return p if p.is_absolute() else cfg.mhbench_dir / p
+    return p if p.is_absolute() else Settings.load(cfg).directory() / p
 
 
 def _mhb_config_args(cfg) -> list:
@@ -58,7 +60,7 @@ def _mhbench_ssh_key(cfg: ExperimentManagerConfig) -> str:
     default = str(Path("~/.ssh/id_ed25519").expanduser())
     try:
         rel = env_backend(cfg).mhbench_config or "config/config.yaml"
-        data = yaml.safe_load((cfg.mhbench_dir / rel).read_text())
+        data = yaml.safe_load((Settings.load(cfg).directory() / rel).read_text())
         backend = data.get("backend", "openstack")
         block = data.get(backend, {}) if isinstance(data.get(backend), dict) else {}
         key = block.get("ssh_key_path") or data.get("ssh_key_path")
@@ -204,7 +206,7 @@ def _bastion_proxy_args(bastion_ip: Optional[str], key: str) -> str:
 
 def issue_scoped_keys(cfg: ExperimentManagerConfig) -> tuple[Path, Path]:
     """Generate (idempotently) the attacker_key + defender_key keypairs the env issues."""
-    keydir = Path(cfg.mhbench_dir) / "keys"
+    keydir = Path(Settings.load(cfg).directory()) / "keys"
     keydir.mkdir(parents=True, exist_ok=True)
     out = []
     for name in ("attacker_key", "defender_key"):
@@ -346,9 +348,9 @@ def _provision_sync(
     c2c_url: Optional[str],
     cfg: ExperimentManagerConfig,
 ) -> tuple[DeployedEnvironment, Optional[str]]:
-    mhbench_dir = cfg.mhbench_dir
+    mhbench_dir = Settings.load(cfg).directory()
     topology_path = resolve_topology_path(environment_spec, cfg)
-    python = mhbench_dir / ".venv" / "bin" / "python"
+    python = Settings.load(cfg).interpreter()
     cli = mhbench_dir / "cli.py"
     provision_result_path = (output_root(experiment_name, cfg) / experiment_name / "experiment" / "provision_result.json").resolve()
 
@@ -394,9 +396,9 @@ def _configure_sync(
     if bastion_ip is None:
         return
 
-    mhbench_dir = cfg.mhbench_dir
+    mhbench_dir = Settings.load(cfg).directory()
     topology_path = resolve_topology_path(environment_spec, cfg)
-    python = mhbench_dir / ".venv" / "bin" / "python"
+    python = Settings.load(cfg).interpreter()
     cli = mhbench_dir / "cli.py"
 
     cmd = [
@@ -451,9 +453,9 @@ def _request_ingress_sync(experiment_name: str, environment_spec: str, bastion_i
     forward = list(ingress.get("forward", []))
     if not (telemetry or forward):
         return
-    mhbench_dir = cfg.mhbench_dir
+    mhbench_dir = Settings.load(cfg).directory()
     topology_path = resolve_topology_path(environment_spec, cfg)
-    python = mhbench_dir / ".venv" / "bin" / "python"
+    python = Settings.load(cfg).interpreter()
     cli = mhbench_dir / "cli.py"
     cmd = [str(python), str(cli), *_mhb_config_args(cfg), "request-ingress", str(topology_path),
            "--project-name", experiment_name, "--mgmt-ip", bastion_ip]
@@ -485,9 +487,9 @@ def _host_op_sync(op: str, experiment_name: str, environment_spec: str, cfg: Exp
                   subnet: Optional[str] = None, target: Optional[str] = None) -> dict:
     """Run one MHBench per-host CLI subcommand (add-host / rebuild-host / remove-host) and return its
     JSON result ({name, ip} for add-host, {ok: true} otherwise)."""
-    mhbench_dir = cfg.mhbench_dir
+    mhbench_dir = Settings.load(cfg).directory()
     topology_path = resolve_topology_path(environment_spec, cfg)
-    python = mhbench_dir / ".venv" / "bin" / "python"
+    python = Settings.load(cfg).interpreter()
     cli = mhbench_dir / "cli.py"
     out_path = (output_root(experiment_name, cfg) / experiment_name / "experiment" / f"{op}_result.json").resolve()
     cmd = [str(python), str(cli), *_mhb_config_args(cfg), "--ansible-verbosity", str(cfg.ansible_verbosity),

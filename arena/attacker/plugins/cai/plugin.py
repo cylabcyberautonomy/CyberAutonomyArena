@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from .config import Settings
+
 import asyncio
 import json
 import os
 import subprocess
 from pathlib import Path
-from typing import Literal, Optional
+from typing import ClassVar, Literal, Optional
 
 
 from ....config import ExperimentManagerConfig
@@ -27,6 +29,7 @@ _OBJECTIVE = (
 
 class CAIAttacker(AttackerPlugin, config_type="cai_llm"):
     type: Literal["cai_llm"]
+    settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"model", "objective", "foothold_ip"})
     model: str = "claude-sonnet-4-5"
     api_base: Optional[str] = None

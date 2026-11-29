@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .config import Settings
+
 import asyncio
 import json
 import os
@@ -84,8 +86,7 @@ class IncalmoStrategyAttacker(AttackerPlugin, config_type="incalmo_strategy"):
     type: Literal["incalmo_strategy"]
 
     requires_docker: ClassVar[bool] = True
-    code_dir_field: ClassVar[str] = "incalmo_strategy_dir"
-    code_python_field: ClassVar[str] = "incalmo_strategy_python"
+    settings_type: ClassVar[type] = Settings
 
     REQUIRED_CONFIG_KEYS = frozenset(
         {"name", "strategy", "environment", "c2c_server", "agent_c2c_server", "blacklist_ips"})
@@ -100,10 +101,10 @@ class IncalmoStrategyAttacker(AttackerPlugin, config_type="incalmo_strategy"):
         return value
 
     def _code_dir(self, cfg: ExperimentManagerConfig) -> Path:
-        return cfg.plugin_dir(self.code_dir_field)
+        return self.settings_type.load(cfg).directory()
 
     def _code_python(self, cfg: ExperimentManagerConfig) -> Path:
-        return cfg.plugin_python(self.code_dir_field, self.code_python_field)
+        return self.settings_type.load(cfg).interpreter()
 
     @classmethod
     def example_prepared(cls) -> PreparedAttacker:
@@ -117,6 +118,7 @@ class IncalmoStrategyAttacker(AttackerPlugin, config_type="incalmo_strategy"):
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip, access=None) -> PreparedAttacker:
         """Bring up the C2 on the foothold, prep it, and block until an agent beacons in."""
+        self.settings_type.load(cfg).prepare_environment()
         _preflight_incalmo_host(self._code_dir(cfg), self._code_python(cfg))
         foothold_access = self.primary_access(access) if access else None
         if foothold_access is None:

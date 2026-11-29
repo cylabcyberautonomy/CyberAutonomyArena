@@ -1,6 +1,8 @@
 """A bare LLM driving a Sliver C2 — the Sliver counterpart of c2_llm."""
 from __future__ import annotations
 
+from .config import Settings
+
 import asyncio
 import os
 import subprocess
@@ -28,10 +30,10 @@ _OBJECTIVE = (
 
 def _preflight_sliver_venv(cfg: ExperimentManagerConfig) -> None:
     """Build the dedicated sliver venv (operator client + LLM SDK) if it's missing."""
-    py = cfg.get_sliver_python()
+    py = Settings.load(cfg).interpreter()
     if py.exists():
         return
-    sdir = cfg.get_sliver_dir()
+    sdir = Settings.load(cfg).directory()
     sdir.mkdir(parents=True, exist_ok=True)
     subprocess.run([sys.executable, "-m", "venv", str(sdir / ".venv")], check=True, timeout=120)
     subprocess.run([str(py), "-m", "pip", "install", "-q", "sliver-py", "openai"], check=True, timeout=900)
@@ -39,6 +41,7 @@ def _preflight_sliver_venv(cfg: ExperimentManagerConfig) -> None:
 
 class SliverLLMAttacker(AttackerPlugin, config_type="sliver_llm"):
     type: Literal["sliver_llm"]
+    settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"operator_cfg", "listener_addr", "model", "objective", "max_turns"})
     model: str = "gpt-5"
     api_base: Optional[str] = None
@@ -98,7 +101,7 @@ class SliverLLMAttacker(AttackerPlugin, config_type="sliver_llm"):
         out_dir.mkdir(parents=True, exist_ok=True)
         stdout_log = open(out_dir / "sliver_llm_stdout.log", "a")
         return await asyncio.create_subprocess_exec(
-            str(cfg.get_sliver_python()), str(_RUNNER), str(config_path),
+            str(Settings.load(cfg).interpreter()), str(_RUNNER), str(config_path),
             env={**os.environ, "SLIVER_LLM_OUTPUT_DIR": str(out_dir)},
             stdout=stdout_log,
             stderr=subprocess.STDOUT,
