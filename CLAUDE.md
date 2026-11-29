@@ -26,8 +26,9 @@ class MyAttacker(AttackerPlugin, config_type="my_attacker"):
     ...
 ```
 
-The plugins package imports every module under it on startup, so a class self-registers. **To add a
-plugin, drop a file in the right `plugins/` directory — there is no central list to edit.**
+Each plugin lives in a package under its system's `plugins/` directory. Put its entry point in
+`plugin.py` and import the plugin class from the package's `__init__.py` so it self-registers at
+startup. The test suite enforces the entry filename.
 
 **Selection in the experiment spec** (shapes differ by system):
 
@@ -49,8 +50,7 @@ plugin, drop a file in the right `plugins/` directory — there is no central li
 **Two invariants every plugin must respect** (full rationale in `docs/security-model.md`):
 1. **No god key.** The environment issues a scoped credential per system — the attacker key opens its
    foothold only, the defender key its box + victims only. A plugin gets its key from the injected
-   `SetupAccess` and must **never** read the broad management key off disk. `scripts/tests/test_no_god_key.py`
-   enforces this.
+   `SetupAccess` and must **never** read the broad management key off disk.
 2. **Run spec vs setup access.** The environment produces two things per system, split by *when* they're
    used: a **run spec** (objective + identity/inventory — the runtime info the agent acts on, handed to it
    via `build_config`) and a **`SetupAccess`** (scoped key + bastion routing — the setup-time info the
@@ -67,8 +67,7 @@ emits the dict its runner reads. Declare the keys the runner REQUIRES as
 `REQUIRED_CONFIG_KEYS = frozenset({...})` on the plugin class (an un-annotated class attribute — the base
 types it as a `ClassVar`, so it is not a pydantic field). The arena calls `validate_built_config()` right
 after `build_config()` and fails the experiment early with a precise message if a key is missing (instead
-of a `KeyError` deep in the run), and `scripts/tests/test_plugin_conformance.py` enforces it generically + pins the
-per-plugin set in one data table. Declare only keys `build_config()` ALWAYS emits (not per-config-optional
+of a `KeyError` deep in the run). Declare only keys `build_config()` ALWAYS emits (not per-config-optional
 ones, and not the arena-injected defender keys like `defender_env_spec`).
 
 **Plugin self-containment.** Machinery used by *all* plugins of a type goes on the base class; machinery
@@ -89,24 +88,14 @@ they belong in each plugin's own config — the way the environment-backend sett
 environment layer: `arena/environment/config.py` owns `EnvBackendConfig`, loaded from config.yaml's
 `env_backend:` section, and `ExperimentManagerConfig` no longer carries them.)
 
-**Running the tests** (fast, cloud-free — run before committing):
-```
-pytest scripts/tests/
-```
-- `scripts/tests/test_arena_contract.py` — the 4-system contract (registration, config round-trip,
-  `build_config`/`ui_schema` shapes) for the specific named baseline plugins.
-- `scripts/tests/test_plugin_conformance.py` — registry-driven smoke tests: iterates EVERY registered plugin of
-  each type and holds it to the shared base-class contract (instantiable, `ui_schema` well-formed,
-  lifecycle methods present + right async-ness, `build_config` serializable + no credential leak). A new
-  plugin is checked automatically; a failure names the plugin and lists every problem at once.
-- `scripts/tests/test_attacker_lifecycle.py` — the attacker setup → ready → running → stopping → stopped handshake.
-- `scripts/tests/test_defender_lifecycle.py` — the defender setup → ready → running → stopping → stopped handshake
-  (mirror of the attacker: arming in `setup()`, READY on return, no readiness marker).
-- `scripts/tests/test_no_god_key.py` — the scoped-key regression guard.
+**Running the lint-style checks**
 
-There are no cloud integration tests in pytest. End-to-end testing is opt-in and costs real cloud + LLM
-credits — see `scripts/tests/README_live_smoke.md` (`run_experiment_smoke.py`, `run_dashboard_smoke.py`, and a
-cheap no-cloud adapter probe). Run that before shipping a plugin that touches a real foothold.
+```sh
+python3 -m unittest discover -s scripts/tests
+```
+
+The suite checks source conventions without importing arena plugins. The plugin layout check
+requires a `plugin.py` entry file in each plugin package.
 
 ## Layout
 
@@ -135,7 +124,7 @@ environment interface.
 
 Existing: `plugins/mhbench/` — the MHBench backend as a PACKAGE: `deployer.py` (provision/configure +
 spec/access production), `capacity.py` (`count_vm_specs` topology sizing), `collect.py`/`rotate.py`/
-`teardown.py`, and `mhbench.py` (the `EnvironmentPlugin` that delegates to them). Deploys a multi-host
+`teardown.py`, and `plugin.py` (the `EnvironmentPlugin` that delegates to them). Deploys a multi-host
 MHBench topology (e.g. the Equifax-breach scenarios) on OpenStack (default) or GCP; issues the per-system
 scoped keys during `configure` and produces the agent-facing specs + `SetupAccess`. The environment root
 is backend-neutral: a second backend implements the same `EnvironmentPlugin` interface as its own plugin,
@@ -177,7 +166,7 @@ def defender_credential(self, deployed, cfg) -> str   # defender box + victims o
 # the broad management/provisioning key stays internal to the deploy path — no accessor, never in a spec.
 ```
 Stamp the scoped key + bastion routing into each `SetupAccess` you return (see `_bastion_proxy_args` and
-how `mhbench.py` sets `ssh_key` + `ssh_common_args`).
+how `plugin.py` sets `ssh_key` + `ssh_common_args`).
 
 **Infra guarantees every environment provides:**
 ```python

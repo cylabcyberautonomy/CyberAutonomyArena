@@ -15,7 +15,7 @@ from ....config import ExperimentManagerConfig
 from ....env_action_server import close_reverse_tunnel, open_reverse_tunnel
 from ....experiment_log import output_root
 from ....ui_schema import PluginUISchema
-from .llm_soc import LLMSOCDefenderPlugin, PreparedLLMSOC, _LLM_MODEL_SUGGESTIONS
+from .plugin import LLMSOCDefenderPlugin, PreparedLLMSOC, _LLM_MODEL_SUGGESTIONS
 
 _ENV_TUNNELS: dict = {}
 _BOX_PROCS: dict = {}

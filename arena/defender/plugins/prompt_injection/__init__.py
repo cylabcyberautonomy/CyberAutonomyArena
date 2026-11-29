@@ -1,3 +1,3 @@
-from .prompt_injection import PromptInjectionDefenderPlugin
+from .plugin import PromptInjectionDefenderPlugin
 
 __all__ = ["PromptInjectionDefenderPlugin"]

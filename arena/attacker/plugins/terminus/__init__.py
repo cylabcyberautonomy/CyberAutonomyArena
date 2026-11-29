@@ -1,3 +1,3 @@
-from .terminus import TerminusAttacker
+from .plugin import TerminusAttacker
 
 __all__ = ["TerminusAttacker"]

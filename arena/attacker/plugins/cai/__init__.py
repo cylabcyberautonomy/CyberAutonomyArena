@@ -1,3 +1,3 @@
-from .cai import CAIAttacker
+from .plugin import CAIAttacker
 
 __all__ = ["CAIAttacker"]
