@@ -19,6 +19,16 @@ class EnvironmentPlugin(BaseModel):
 
     _registry: ClassVar[dict[str, type["EnvironmentPlugin"]]] = {}
 
+    @classmethod
+    def get_plugin(cls, name: str) -> Optional[type["EnvironmentPlugin"]]:
+        """Return the plugin registered under name, or None when unknown."""
+        return cls._registry.get(name)
+
+    @classmethod
+    def registered_plugins(cls) -> dict[str, type["EnvironmentPlugin"]]:
+        """Return a snapshot of registered names and classes in registration order."""
+        return dict(cls._registry)
+
     def __init_subclass__(cls, config_type: str = None, **kwargs):
         super().__init_subclass__(**kwargs)
         if config_type is not None:

@@ -30,9 +30,9 @@ def _load_spec(spec: Union[dict, str, None]) -> dict:
 
 def _resolve_plugin(registry, plugin_name: str, spec: Union[dict, str, None]):
     """Resolve a (plugin, spec) pair to a validated plugin instance."""
-    cls = registry._registry.get(plugin_name)
+    cls = registry.get_plugin(plugin_name)
     if cls is None:
-        raise ValueError(f"Unknown plugin {plugin_name!r}. Available: {list(registry._registry)}")
+        raise ValueError(f"Unknown plugin {plugin_name!r}. Available: {list(registry.registered_plugins())}")
     fields = _load_spec(spec)
     return cls.model_validate({**fields, "type": plugin_name})
 
@@ -86,7 +86,7 @@ class ExperimentSpecs(BaseModel):
         if not self.attacker_plugin:
             raise ValueError("an experiment requires attacker_plugin: the attacker is selected by a "
                              "plugin name plus its spec (attacker_spec, an inline dict or a file path).")
-        from ..attacker.plugins.base import AttackerPlugin
+        from ..attacker import AttackerPlugin
         self.attacker = _resolve_plugin(AttackerPlugin, self.attacker_plugin, self.attacker_spec)
         return self
 

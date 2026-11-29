@@ -15,10 +15,10 @@ class EnvironmentConfig(BaseModel):
         from .plugins.base import EnvironmentPlugin
         from . import plugins  # noqa: F401
 
-        if self.environment_plugin not in EnvironmentPlugin._registry:
+        if EnvironmentPlugin.get_plugin(self.environment_plugin) is None:
             raise ValueError(
                 f"Unknown environment_plugin {self.environment_plugin!r}. "
-                f"Available: {list(EnvironmentPlugin._registry)}"
+                f"Available: {list(EnvironmentPlugin.registered_plugins())}"
             )
         return self
 
@@ -44,10 +44,10 @@ def build_environment(value):
     if isinstance(value, EnvironmentPlugin):
         return value
     cfg = value if isinstance(value, EnvironmentConfig) else EnvironmentConfig.model_validate(value)
-    plugin_cls = EnvironmentPlugin._registry.get(cfg.environment_plugin)
+    plugin_cls = EnvironmentPlugin.get_plugin(cfg.environment_plugin)
     if plugin_cls is None:
         raise ValueError(
             f"Unknown environment_plugin {cfg.environment_plugin!r}. "
-            f"Available: {list(EnvironmentPlugin._registry)}"
+            f"Available: {list(EnvironmentPlugin.registered_plugins())}"
         )
     return plugin_cls(type=cfg.environment_plugin, environment_spec=cfg.environment_spec)

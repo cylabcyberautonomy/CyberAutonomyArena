@@ -18,7 +18,7 @@ no arena change. The conceptual reference lives in `docs/` (`architecture.md`, `
 ## How every plugin works (shared mechanics)
 
 **Register by subclassing + a `config_type`.** Each plugin subclasses its system's base and passes a
-`config_type`, which registers it in that base's `_registry`:
+`config_type`, which registers it in that base's registry:
 
 ```python
 class MyAttacker(AttackerPlugin, config_type="my_attacker"):
@@ -347,3 +347,15 @@ def box_ingress(self):
             "forward":   [8000]}   # victim -> mgmt -> box passthrough (server-mediated EDR clients)
 ```
 A defender that needs nothing returns `{}` and opens nothing.
+
+## Public plugin registry
+
+Import `AttackerPlugin`, `DefenderPlugin`, or `EnvironmentPlugin` from
+`arena.attacker`, `arena.defender`, or `arena.environment`.
+Use `get_plugin(name)` for lookup. Unknown names return `None`.
+Use `registered_plugins()` for a dictionary snapshot in registration order.
+Changing the snapshot leaves the registry intact. Subclassing with `config_type` registers plugins.
+
+`scripts/tests/test_plugin_boundaries.py` checks source imports and registry access.
+Registry storage is confined to the three plugin bases. Code outside a system's plugin
+infrastructure uses its public exports.

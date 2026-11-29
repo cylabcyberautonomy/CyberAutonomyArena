@@ -20,11 +20,11 @@ class AttackerConfig:
                 return value
             if isinstance(value, dict):
                 type_key = value.get("type")
-                attacker_cls = AttackerPlugin._registry.get(type_key)
+                attacker_cls = AttackerPlugin.get_plugin(type_key)
                 if attacker_cls is None:
                     raise ValueError(
                         f"Unknown attacker type: {type_key!r}. "
-                        f"Available: {list(AttackerPlugin._registry)}"
+                        f"Available: {list(AttackerPlugin.registered_plugins())}"
                     )
                 return attacker_cls.model_validate(value)
             raise ValueError(f"Expected dict or attacker config, got {type(value)}")

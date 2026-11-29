@@ -294,8 +294,8 @@ async def _clean_slate() -> None:
 
     # Ask each registered attacker type to sweep its own global stale host-side state.
     try:
-        from .attacker.plugins.base import AttackerPlugin
-        for _attacker_cls in set(AttackerPlugin._registry.values()):
+        from .attacker import AttackerPlugin
+        for _attacker_cls in set(AttackerPlugin.registered_plugins().values()):
             try:
                 _attacker_cls.sweep_stale_state(cfg)
             except Exception:
@@ -319,8 +319,8 @@ async def _clean_slate() -> None:
 
     # Ask every registered environment plugin to reset its backend.
     try:
-        from .environment.plugins.base import EnvironmentPlugin
-        for _env_cls in set(EnvironmentPlugin._registry.values()):
+        from .environment import EnvironmentPlugin
+        for _env_cls in set(EnvironmentPlugin.registered_plugins().values()):
             try:
                 await _env_cls.clean_slate(cfg)
             except Exception:
@@ -951,12 +951,12 @@ async def set_priority(experiment_name: str, body: dict):
 async def plugin_schemas():
     """Every registered plugin's ui_schema(), so the dashboard can build its Submit form
     over HTTP instead of importing this package and reading the private _registry."""
-    from .attacker.plugins.base import AttackerPlugin
-    from .defender.plugins.base import DefenderPlugin
+    from .attacker import AttackerPlugin
+    from .defender import DefenderPlugin
 
     def _schemas(base):
         out = {}
-        for name, cls in base._registry.items():
+        for name, cls in base.registered_plugins().items():
             try:
                 out[name] = dict(cls.ui_schema())
             except NotImplementedError:

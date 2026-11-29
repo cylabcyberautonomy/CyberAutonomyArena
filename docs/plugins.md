@@ -16,7 +16,7 @@ class MyAttacker(AttackerPlugin, config_type="my_attacker"):
     # ... pydantic config fields ...
 ```
 
-The `config_type` registers the class in that base's `_registry`. At startup, the system imports each
+The `config_type` registers the class in that base's registry. At startup, the system imports each
 package and its `__init__.py` imports the entry point. The test suite enforces the filename convention.
 Run the layout check on its own with `python3 scripts/tests/test_plugin_layout.py`.
 
@@ -67,3 +67,15 @@ Run the lint-style checks from the repository root:
 ```sh
 python3 -m unittest discover -s scripts/tests
 ```
+
+## Public plugin registry
+
+Import `AttackerPlugin`, `DefenderPlugin`, or `EnvironmentPlugin` from
+`arena.attacker`, `arena.defender`, or `arena.environment`.
+Use `get_plugin(name)` for lookup. Unknown names return `None`.
+Use `registered_plugins()` for a dictionary snapshot in registration order.
+Changing the snapshot leaves the registry intact. Subclassing with `config_type` registers plugins.
+
+`scripts/tests/test_plugin_boundaries.py` checks source imports and registry access.
+Registry storage is confined to the three plugin bases. Code outside a system's plugin
+infrastructure uses its public exports.
