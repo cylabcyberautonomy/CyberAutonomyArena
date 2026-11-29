@@ -1,3 +1,3 @@
-from .cairn import CairnAttacker
+from .plugin import CairnAttacker
 
 __all__ = ["CairnAttacker"]

@@ -1,3 +1,3 @@
-from .incalmo_llm import IncalmoLLMAttacker
+from .plugin import IncalmoLLMAttacker
 
 __all__ = ["IncalmoLLMAttacker"]

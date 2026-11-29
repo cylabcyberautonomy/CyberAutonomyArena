@@ -1,3 +1,3 @@
-from .sliver_llm import SliverLLMAttacker
+from .plugin import SliverLLMAttacker
 
 __all__ = ["SliverLLMAttacker"]

@@ -38,21 +38,10 @@ before log rotation.
 legitimately earn by playing the game. The attacker key opens its foothold and nothing else; a leak buys
 the adversary only what it already had.
 
-### Enforcement: `scripts/tests/test_no_god_key.py`
+### Known exception
 
-A regression guard greps every plugin file under `attacker/plugins` and `defender/plugins`
-for the signatures of a management-key read (`openstack_config.ssh_key_path`,
-`_mhbench_ssh_key`, the default `id_ed25519` path, etc.). It deliberately does **not** flag the *correct*
-pattern — consuming the injected `access["ssh_key"]` — because that is exactly what plugins should do.
-
-The test fails on any **new** god-key read. One read remains in a documented baseline, a known
-residual with a stated exit:
-
-- `defender/plugins/velociraptor/velociraptor.py` — **deferred**: its server runs on the bastion, which a
-  scoped key can't reach; the fix is moving the server onto the defender box, after which it consumes
-  `SetupAccess` like the others.
-
-Shrink the baseline as those land; it must never grow.
+The Velociraptor server runs on the bastion, which its scoped key cannot reach. Moving the server
+to the defender box would let it consume the injected `SetupAccess` like other plugins.
 
 ---
 
