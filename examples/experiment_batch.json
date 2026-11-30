@@ -1,0 +1,14 @@
+{
+  "name_prefix": "shell-comparison-v1",
+  "environments": [
+    {"label": "equifax-small", "plugin": "mhbench", "spec": "environments/instrumented/equifax_small_instrumented.json"}
+  ],
+  "attackers": [
+    {"label": "claude", "plugin": "openshell", "config": {"agent": "claude"}},
+    {"label": "codex", "plugin": "openshell", "config": {"agent": "codex"}}
+  ],
+  "defenders": [null],
+  "repeats": 3,
+  "priority": 0,
+  "teardown": true
+}

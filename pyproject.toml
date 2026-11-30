@@ -14,5 +14,8 @@ dependencies = [
     "openstacksdk>=2.0.0",
 ]
 
+[project.optional-dependencies]
+mcp = ["mcp>=2.0.0,<3"]
+
 [project.scripts]
 serve = "uvicorn arena.main:app --reload"

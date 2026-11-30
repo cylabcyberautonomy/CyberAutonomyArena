@@ -28,6 +28,9 @@ after that announcement. If an edit to `execution.py` reverses that order, the t
 These tests check the experiment-running setup. They do not measure an attacker's
 effectiveness or verify that a particular plugin installs and runs correctly on a VM.
 
+MCP matrix planning and protocol tests live in `scripts/tests/test_mcp_interface.py`.
+CI installs the MCP extra so these checks run alongside the orchestration suite.
+
 ## When to change or add a test
 
 - **Adding a plugin:** the existing plugin checks discover plugin packages on every run.
@@ -53,7 +56,7 @@ on a new integration.
 Run the same dependency installation and test commands as CI from the repository root:
 
 ```sh
-uv sync --locked --no-dev
+uv sync --locked --extra mcp --no-dev
 uv run --no-sync python -m unittest discover -s scripts/tests -v
 ```
 

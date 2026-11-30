@@ -34,6 +34,14 @@ class MHBenchEnvironment(EnvironmentPlugin, config_type="mhbench"):
         from .deployer import resolve_topology_path
         return str(resolve_topology_path(self.environment_spec, cfg))
 
+    def list_specs(self, cfg: ExperimentManagerConfig) -> list[str]:
+        checkout = Path(Settings.load(cfg).directory())
+        directory = checkout / "environments"
+        if not directory.is_dir():
+            raise ValueError(f"MHBench environment directory is unavailable: {directory}")
+        return sorted(path.relative_to(checkout).as_posix() for path in directory.rglob("*.json")
+                      if path.is_file())
+
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
         return {

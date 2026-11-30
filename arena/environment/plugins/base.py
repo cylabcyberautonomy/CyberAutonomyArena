@@ -39,6 +39,10 @@ class EnvironmentPlugin(BaseModel):
         raise NotImplementedError(f"{cls.__name__} must implement ui_schema()")
 
     # -- what to deploy ----------------------------------------------------
+    def list_specs(self, cfg: ExperimentManagerConfig) -> list[str]:
+        """List available topology identifiers without provisioning anything. Optional."""
+        raise NotImplementedError(f"{type(self).__name__} does not support topology discovery")
+
     def resolve_spec(self, cfg: ExperimentManagerConfig) -> str:
         """The resolved, canonical identifier of the environment to deploy. Default: the raw environment_spec."""
         return getattr(self, "environment_spec", "")
