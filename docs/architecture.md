@@ -21,8 +21,13 @@ Each is a plugin: a class that subclasses its system's base (`EnvironmentPlugin`
 
 ## The arena vs. the plugins
 
-`arena/main.py` is **the arena**. It owns the experiment lifecycle, admission/queueing, and
-the status stream — and it drives each system *only* through its base-class interface. It never reaches
+`arena/main.py` assembles the FastAPI application and owns startup and shutdown.
+`arena/experiment/manager.py` owns configuration, the registry, tasks, concurrency gates, and
+capacity tracking. HTTP routes live in `arena/api/` and resolve the manager from application state.
+The lifecycle driver lives in `execution.py`; `scheduling.py` and `gates.py` manage admission;
+`cleanup.py` handles cancellation, retries, and teardown; `processes.py` contains process helpers;
+`results.py` writes results and classifies refusals. These modules receive their manager explicitly
+and do not depend on FastAPI or `arena.main`. The arena never reaches
 inside a plugin, and no plugin reaches into the arena. That boundary is the whole design: the arena is
 backend-agnostic, and a plugin is free to be as backend-specific as it needs, as long as it honours the
 contract.

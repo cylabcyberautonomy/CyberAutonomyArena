@@ -8,7 +8,7 @@ The arena runs cyber-range **experiments**. An experiment pairs three pluggable 
 | **attacker**    | the offensive agent, run from a foothold in that network         | yes |
 | **defender**    | the defensive system (detection / deception / active response)   | optional |
 
-The arena (`arena/main.py`) drives each system through a fixed lifecycle and **never reaches
+The arena (`arena/experiment/execution.py`) drives each system through a fixed lifecycle and **never reaches
 inside a plugin**; no plugin reaches into the arena. Swapping any system is choosing a different plugin —
 no arena change. The conceptual reference lives in `docs/` (`architecture.md`, `lifecycle.md`,
 `plugins.md`, `security-model.md`); this file is the practical "how to extend" guide.
@@ -83,19 +83,23 @@ Incalmo loads its checkout environment during its own setup.
 **Running the lint-style checks**
 
 ```sh
-python3 -m unittest discover -s scripts/tests
+python3 -m unittest discover -s scripts/tests -p 'test_plugin_*.py'
 ```
 
 The suite checks source conventions without importing arena plugins. The plugin layout check
 requires `plugin.py`, `config.py`, and `example_config.json` in each plugin package.
 
+The full suite uses project dependencies: `uv run python -m unittest discover -s scripts/tests`.
+See [testing Arena changes](docs/testing.md) for CI and regression coverage.
+
 ## Layout
 
 ```
 arena/
-  main.py       the arena: the experiment lifecycle + admission/queueing
+  main.py       application assembly and startup/shutdown
+  api/          HTTP routes and request dependencies
   config.py     ExperimentManagerConfig (paths, limits, backend selection)
-  experiment/   the Experiment model + its persisted state
+  experiment/   manager state, execution, scheduling, cleanup, results, and models
   environment/  environment plugin type (backend-neutral interface); plugins/mhbench/ is the MHBench backend
   attacker/     attacker plugin type + implementations
   defender/     defender plugin type + implementations

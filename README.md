@@ -7,7 +7,9 @@ A dashboard and backend for running attacker/defender experiments across network
 ```
 dashboard/server.py   — browser UI (port 8080 by default)
 arena/   — FastAPI backend (port 8000)
-  main.py             — orchestrates experiment lifecycle
+  main.py             — application assembly and lifespan
+  api/                — HTTP routes and dependencies
+  experiment/         — manager, execution, scheduling, cleanup, and results
   config.py           — loads config/config.yaml
   attacker/plugins/   — attacker plugin implementations
   defender/plugins/   — defender plugin implementations
@@ -18,6 +20,11 @@ output/               — per-experiment logs and results
 The dashboard is a thin proxy: it reads `experiment_registry.yaml` for the live view and forwards form submissions to the experiment manager's REST API.
 
 ---
+
+## Tests
+
+GitHub Actions runs the plugin checks and offline orchestration tests on every push and pull request.
+See [testing Arena changes](docs/testing.md) for coverage and local commands.
 
 ## Quick start
 

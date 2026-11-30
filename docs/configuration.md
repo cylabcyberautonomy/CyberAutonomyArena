@@ -48,3 +48,8 @@ turn limits, remain on their plugin classes. Sliver's empty example selects its
 default checkout. Examples for other integrations include a placeholder checkout.
 
 The layout lint check requires all three files and a JSON object in each example.
+
+## Validation
+
+GitHub Actions runs the offline regression suite on pushes and pull requests. See
+[testing Arena changes](testing.md) for coverage and local commands.
