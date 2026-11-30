@@ -1,5 +1,6 @@
 """Experiment HTTP endpoints; lifecycle work belongs to ExperimentManager."""
 from fastapi import APIRouter, HTTPException
+from pydantic import ValidationError
 
 from ..experiment import ExperimentSpecs
 from .dependencies import Manager
@@ -11,6 +12,26 @@ router = APIRouter()
 async def add_experiment(data: ExperimentSpecs, manager: Manager):
     experiment = await manager.submit(data)
     return {"experiment_name": experiment.experiment_name, "status": experiment.status}
+
+
+@router.post("/experiments/validate")
+async def validate_experiments(payloads: list[dict]):
+    """Validate every specification without registering, scheduling, or provisioning anything."""
+    if not 1 <= len(payloads) <= 1000:
+        raise HTTPException(status_code=422, detail="Supply between 1 and 1000 experiment specifications")
+    errors = []
+    names = set()
+    for index, payload in enumerate(payloads):
+        try:
+            experiment = ExperimentSpecs.model_validate(payload)
+            if experiment.experiment_name in names:
+                errors.append({"index": index, "detail": "Duplicate experiment name in batch"})
+            names.add(experiment.experiment_name)
+        except ValidationError as error:
+            errors.append({"index": index, "errors": error.errors(include_input=False, include_context=False)})
+    if errors:
+        raise HTTPException(status_code=422, detail=errors)
+    return {"valid": True, "count": len(payloads)}
 
 
 @router.post("/experiments/{experiment_name}/priority")
