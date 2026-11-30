@@ -1,1 +1,7 @@
-{}
+{
+  "model": "gpt-5",
+  "api_base": null,
+  "api_key_env": "OPENAI_API_KEY",
+  "max_turns": 100,
+  "objective": null
+}

@@ -1,6 +1,8 @@
 """Box-resident variant of the LLM-SOC defender: the whole Perry engine runs on the defender box."""
 from __future__ import annotations
 
+from ....secret_environment import register_secret_file, remote_environment_command
+
 import asyncio
 import inspect
 import json
@@ -11,6 +13,7 @@ import time
 from pathlib import Path
 from typing import ClassVar, Literal, Optional
 
+from ....remote import in_worker
 from ....config import ExperimentManagerConfig
 from ....env_action_server import close_reverse_tunnel, open_reverse_tunnel
 from ....experiment_log import output_root
@@ -67,7 +70,7 @@ class LLMSOCBoxDefenderPlugin(LLMSOCDefenderPlugin, config_type="llm_soc_box"):
         built["bastion_ip"] = bastion_ip
         built["log_dir"] = str(output_root(experiment_name, cfg) / experiment_name / "defender")
         config_path.write_text(json.dumps(built, indent=2))
-        if built.get("env_action_url"):
+        if built.get("env_action_url") and not in_worker():
             port = int(built["env_action_url"].rsplit(":", 1)[1])
             box = self._select_box(access, built)
             tun_log = output_root(experiment_name, cfg) / experiment_name / "defender" / "env_action_tunnel.log"
@@ -132,7 +135,7 @@ class LLMSOCBoxDefenderPlugin(LLMSOCDefenderPlugin, config_type="llm_soc_box"):
             return proc
         built = json.loads(Path(config_path).read_text())
         url = built.get("env_action_url")
-        if url and experiment_name not in _ENV_TUNNELS:
+        if url and experiment_name not in _ENV_TUNNELS and not in_worker():
             port = int(url.rsplit(":", 1)[1])
             box = self._select_box(access, built)
             tun_log = output_root(experiment_name, cfg) / experiment_name / "defender" / "env_action_tunnel.log"
@@ -203,10 +206,11 @@ class LLMSOCBoxDefenderPlugin(LLMSOCDefenderPlugin, config_type="llm_soc_box"):
 
     async def _box_push(self, base: list[str], remote_path: str, content: str, mode: Optional[str] = None) -> None:
         """Write `content` to `remote_path` on the box over ssh. `mode` chmods it after."""
+        register_secret_file(remote_path, content)
         chmod = f" && chmod {mode} {shlex.quote(remote_path)}" if mode else ""
         proc = await asyncio.create_subprocess_exec(
             *base,
-            f"mkdir -p {shlex.quote(str(Path(remote_path).parent))} && cat > {shlex.quote(remote_path)}{chmod}",
+            f"umask 077; mkdir -p {shlex.quote(str(Path(remote_path).parent))} && cat > {shlex.quote(remote_path)}{chmod}",
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
         _, err = await asyncio.wait_for(proc.communicate(content.encode()), timeout=120)
         if proc.returncode != 0:
@@ -220,6 +224,8 @@ class LLMSOCBoxDefenderPlugin(LLMSOCDefenderPlugin, config_type="llm_soc_box"):
                 f"{type(self).__name__} sets box_ships_engine=True but box_engine_src() returned None")
         src = Path(src)
         engine_dir = paths["engine"]
+        if (src / ".env").is_file():
+            register_secret_file(str(Path(engine_dir) / ".env"), (src / ".env").read_text())
         ssh_e = "ssh " + " ".join(shlex.quote(o) for o in base[1:-1])
         target = base[-1]
         mk = await asyncio.create_subprocess_exec(
@@ -285,9 +291,19 @@ class LLMSOCBoxDefenderPlugin(LLMSOCDefenderPlugin, config_type="llm_soc_box"):
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log_file = open(log_path, "a")  # noqa: SIM115
         proc = await asyncio.create_subprocess_exec(
-            *self._tty_ssh(base), self._box_run_command(),
+            *self._tty_ssh(base), remote_environment_command(self._box_run_command()),
             stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True)
-        await self._wait_box_ready(experiment_name, cfg, box, proc)
+        try:
+            await self._wait_box_ready(experiment_name, cfg, box, proc)
+        except BaseException:
+            if proc.returncode is None:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=15)
+                except asyncio.TimeoutError:
+                    proc.kill()
+                    await proc.wait()
+            raise
         return proc
 
     async def _wait_box_ready(self, experiment_name: str, cfg: ExperimentManagerConfig, box, process,

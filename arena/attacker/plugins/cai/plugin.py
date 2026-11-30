@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from .config import Settings
+from ....secret_environment import register_secret_file, remote_environment_command
+
+from .config import Settings, RunConfig
 
 import asyncio
 import json
@@ -27,12 +29,10 @@ _OBJECTIVE = (
 )
 
 
-class CAIAttacker(AttackerPlugin, config_type="cai_llm"):
+class CAIAttacker(RunConfig, AttackerPlugin, config_type="cai_llm"):
     type: Literal["cai_llm"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"model", "objective", "foothold_ip"})
-    model: str = "claude-sonnet-4-5"
-    api_base: Optional[str] = None
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
@@ -89,8 +89,9 @@ class CAIAttacker(AttackerPlugin, config_type="cai_llm"):
             pass
 
     async def _push(self, base: list[str], dest: str, content: str) -> None:
+        register_secret_file(dest, content)
         proc = await asyncio.create_subprocess_exec(
-            *base, f"cat > {dest}",
+            *base, f"umask 077; cat > {dest}",
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
         )
@@ -107,7 +108,7 @@ class CAIAttacker(AttackerPlugin, config_type="cai_llm"):
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log_file = open(log_path, "a")
         return await asyncio.create_subprocess_exec(
-            *base, f"{_REMOTE_DIR}/venv/bin/python {_REMOTE_DIR}/cai_runner.py {_REMOTE_DIR}/attacker_config.json",
+            *base, remote_environment_command(f"{_REMOTE_DIR}/venv/bin/python {_REMOTE_DIR}/cai_runner.py {_REMOTE_DIR}/attacker_config.json"),
             stdout=log_file, stderr=subprocess.STDOUT,
             start_new_session=True,
         )

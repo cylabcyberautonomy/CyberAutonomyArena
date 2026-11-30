@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from .config import Settings
+from ....secret_environment import register_secret_file, remote_environment_command
+
+from .config import Settings, RunConfig
 
 import asyncio
 import json
@@ -33,7 +35,7 @@ _HINT = (
 )
 
 
-class CairnAttacker(AttackerPlugin, config_type="cairn"):
+class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
     """Cairn (https://github.com/oritera/Cairn) — a Blackboard-architecture pentest engine driving
     Claude Code / Codex / Pi worker CLIs. We install Cairn + the chosen worker CLI on the foothold
     and drive it from a runner that POSTs a project (origin + goal) and polls until completed."""
@@ -47,12 +49,8 @@ class CairnAttacker(AttackerPlugin, config_type="cairn"):
 
     # Default to a Claude Sonnet. The claudecode worker takes ANTHROPIC_BASE_URL/AUTH_TOKEN/MODEL,
     # so any Anthropic-compatible gateway (direct API, LiteLLM) works via `api_base`.
-    model: str = "claude-sonnet-4-5"
-    api_base: Optional[str] = None  # Anthropic-compatible gateway; None = direct api.anthropic.com
-    worker: Literal["claudecode", "codex"] = "claudecode"
     # Overall wall-clock the runner spends polling for project.status=completed. The arena's own
     # attacker_timeout_seconds still bounds us; this is Cairn's own give-up.
-    project_poll_timeout_seconds: int = 7200
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
@@ -150,8 +148,9 @@ class CairnAttacker(AttackerPlugin, config_type="cairn"):
             pass
 
     async def _push(self, base: list[str], dest: str, content: str) -> None:
+        register_secret_file(dest, content)
         proc = await asyncio.create_subprocess_exec(
-            *base, f"cat > {dest}",
+            *base, f"umask 077; cat > {dest}",
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
         )
@@ -171,7 +170,7 @@ class CairnAttacker(AttackerPlugin, config_type="cairn"):
             *base,
             # Use the Cairn venv so we don't need a second python on the foothold. The runner only
             # imports stdlib + requests (which uv sync pulls in as a Cairn transitive dep).
-            f"/opt/cairn/src/cairn/.venv/bin/python {_REMOTE_DIR}/cairn_runner.py {_REMOTE_DIR}/attacker_config.json",
+            remote_environment_command(f"/opt/cairn/src/cairn/.venv/bin/python {_REMOTE_DIR}/cairn_runner.py {_REMOTE_DIR}/attacker_config.json"),
             stdout=log_file, stderr=subprocess.STDOUT,
             start_new_session=True,
         )

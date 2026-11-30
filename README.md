@@ -28,7 +28,7 @@ cd cyberautonomy-arena
 uv sync
 ```
 
-**2. Create `config/config.yaml`** from the template, then edit the paths and `arena_host_ip`:
+**2. Create `config/config.yaml`** from the template, then set the orchestration VM connection, remote installation settings, and `arena_host_ip`:
 
 ```bash
 cp config/example_config.yaml config/config.yaml
@@ -42,7 +42,7 @@ cp config/example_config.yaml config/config.yaml
 uv run uvicorn arena.main:app --port 8000
 ```
 
-On startup the manager tears down any leftover OpenStack resources and clears the registry, so start it before submitting anything.
+The manager connects to the configured orchestration VM. Environment provisioning runs there, and attacker and defender software runs on the boxes assigned by the environment. Startup cleans up tracked interrupted experiments. See [remote execution and configuration](docs/configuration.md) for VM prerequisites, installation settings, and migration.
 
 **4. Start the dashboard** (frontend)
 
@@ -72,22 +72,22 @@ The body pairs the four pluggable systems (see [`CLAUDE.md`](CLAUDE.md) for the 
 |-------|----------|------------|
 | `experiment_name` | yes | Unique name; also the output-dir name. Re-submitting an existing name needs `overwrite: true`. |
 | `environment` | yes | `{environment_plugin, environment_spec}` — `environment_plugin` names a registered env plugin (`mhbench`); `environment_spec` is a topology path **relative to `mhbench_dir`** (e.g. `environments/instrumented/equifax_small_instrumented.json`). |
-| `attacker_plugin` + `attacker_spec` | yes | The attacker as a `(plugin, spec)` pair. `attacker_spec` is that plugin's fields — an inline object (as here) **or** a path to a JSON/YAML file. |
-| `defender` | no | Embedded `{type, ...}`; `type` names a registered defender (`llm_soc`, `deception`, `prompt_injection`, `velociraptor`, `canary`) and the rest are its fields. Omit for an undefended run. A defender needs an `*_instrumented` topology (it requires a defender box). |
+| `attacker_plugin` + `attacker_config` | yes | Plugin name and an optional runtime configuration path. The default is `config.json` beside the plugin. Arena validates and snapshots the contents at submission. |
+| `defender_plugin` + `defender_config` | no | Defender plugin and optional runtime configuration path. Its environment must provide a defender box. |
 | `traffic` | no | Embedded `{type, ...}` benign background traffic (`caldera_human`). Omit for none. |
 | `trial`, `priority`, `teardown`, `overwrite`, `output_dir` | no | Scheduling / run options (`priority` higher = admitted sooner; `teardown: false` leaves the env standing; `overwrite: true` cancels+replaces a same-named run). |
 
-Each selected plugin must have its code path set in `config.yaml` (see the Config reference below) — e.g.
-the example above needs `incalmo_strategy_dir` (attacker) and `llm_soc_dir` (defender).
+Each integration can acquire its repository on its assigned VM using `repository` and `revision` in `config.yaml`, or use an existing VM `checkout`. Plugin examples contain runtime settings such as LLM selection. Legacy `attacker_spec` and embedded `defender` submissions remain accepted.
 
 ---
 
 ## Config reference
 
-`config/config.yaml` is loaded once at startup by the arena. The dashboard also reads a subset of it to find environment specs. Copy [`config/example_config.yaml`](config/example_config.yaml) to `config/config.yaml` to start — it lists every field with its default. Set `arena_host_ip` and the checkout paths for the plugins you run. Each integration owns its settings model and validates its section when needed. See [configuration ownership](docs/configuration.md) for the nested format and legacy compatibility.
+`config/config.yaml` is loaded once at startup by the arena. The dashboard requests environment specs from the orchestration VM through the API. Copy [`config/example_config.yaml`](config/example_config.yaml) to `config/config.yaml` to start — it lists every field with its default. Set `arena_host_ip` and the checkout paths for the plugins you run. Each integration owns its settings model and validates its section when needed. See [configuration ownership](docs/configuration.md) for the nested format and legacy compatibility.
 
-Each integration has a section under `plugins` with `checkout` and an optional
-`python` override. Python defaults to `<checkout>/.venv/bin/python`.
+Each integration has a section under `plugins` with VM installation settings. Set
+`repository` and `revision` for cloning, or `checkout` for an existing VM checkout.
+An optional `python` override also refers to that VM. Python defaults to `<checkout>/.venv/bin/python`.
 The table below lists the supported legacy flat keys, which remain accepted.
 Nested settings take precedence for each corresponding field.
 

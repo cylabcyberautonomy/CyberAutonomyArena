@@ -5,23 +5,59 @@ plugins section without interpreting individual plugin settings.
 """
 from pathlib import Path
 from typing import ClassVar
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class PluginSettings(BaseModel):
     """Host settings for a plugin, including plugins that need no host settings."""
 
+    model_config = ConfigDict(hide_input_in_errors=True)
     plugin_key: ClassVar[str]
+    environment: dict[str, str] = Field(default_factory=dict)
+    env_file: Path | None = None
+    public_environment: set[str] = Field(default_factory=set)
 
     @classmethod
     def load(cls, cfg):
         return cls.model_validate(cfg.plugins.get(cls.plugin_key, {}))
 
+    def resolved_environment(self):
+        from .secret_environment import read_env
+        values = {**read_env(self.env_file), **self.environment}
+        reserved = {"ARENA_REMOTE_WORKER", "ARENA_PLUGIN_ENV_FILE"}
+        if reserved.intersection(values):
+            raise ValueError("The environment file overrides a reserved Arena protocol variable")
+        return values
+
+    def apply_environment(self, repository_file=None):
+        from .secret_environment import apply_environment
+        apply_environment(self, repository_file)
+
+    def prepare(self):
+        """Apply explicitly configured credentials only inside the assigned VM."""
+        from .remote import in_worker
+        if not in_worker():
+            raise RuntimeError("Plugin preparation must run on its assigned VM")
+        self.resolved_environment()
+        self.apply_environment()
+
 
 class ExternalCodeSettings(PluginSettings):
+    requires_checkout: ClassVar[bool] = True
+    python_required: ClassVar[bool] = True
     checkout: Path | None = None
     python: Path | None = None
+    repository: str | None = None
+    revision: str | None = None
+    system_packages: list[str] = Field(default_factory=list)
+    install: list[list[str]] = Field(default_factory=list)
     plugin_key: ClassVar[str]
     legacy_dir: ClassVar[str | None] = None
     legacy_python: ClassVar[str | None] = None
@@ -38,9 +74,67 @@ class ExternalCodeSettings(PluginSettings):
         return cls.model_validate(values)
 
     def directory(self) -> Path:
-        if self.checkout is None:
-            raise ValueError(f"Set plugins.{self.plugin_key}.checkout in config.yaml")
-        return self.checkout
+        return (self.checkout or Path("/opt/arena/plugins") / self.plugin_key / "src").expanduser()
 
     def interpreter(self) -> Path:
-        return self.python or self.directory() / ".venv" / "bin" / "python"
+        return (self.python or self.directory() / ".venv" / "bin" / "python").expanduser()
+
+    def prepare(self):
+        """Acquire and install the selected upstream on the VM, serialized across requests."""
+        import fcntl
+        super().prepare()
+        destination = self.directory()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with (destination.parent / f".{destination.name}.install.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not destination.exists():
+                if not self.repository or not self.revision:
+                    raise ValueError(
+                        f"Set plugins.{self.plugin_key}.repository and revision to clone on the VM, "
+                        "or checkout to an existing VM checkout")
+                temporary = Path(tempfile.mkdtemp(prefix=".source-", dir=destination.parent))
+                try:
+                    subprocess.run(["git", "clone", "--no-checkout", "--", self.repository, str(temporary)],
+                                   check=True, timeout=1800)
+                    subprocess.run(["git", "-C", str(temporary), "checkout", "--detach", self.revision],
+                                   check=True, timeout=1800)
+                    temporary.rename(destination)
+                finally:
+                    if temporary.exists():
+                        shutil.rmtree(temporary)
+            self.apply_environment(destination / ".env")
+            if self.revision:
+                actual = subprocess.check_output(["git", "-C", str(destination), "rev-parse", "HEAD"]).strip()
+                expected = subprocess.check_output(
+                    ["git", "-C", str(destination), "rev-parse", "--verify", self.revision + "^{commit}"]).strip()
+                if actual != expected:
+                    raise ValueError(f"{destination} has a different revision. Use a separate checkout.")
+            manifests = [destination / name for name in
+                         ("uv.lock", "pyproject.toml", "requirements.txt", "setup.py")]
+            fingerprint = hashlib.sha256(json.dumps(self.model_dump(mode="json", exclude={"env_file", "environment", "public_environment"}), sort_keys=True).encode())
+            for path in manifests:
+                if path.exists():
+                    fingerprint.update(path.read_bytes())
+            marker = destination / ".arena-installed"
+            expected_marker = fingerprint.hexdigest()
+            if (marker.exists() and marker.read_text() == expected_marker
+                    and (self.install or not self.python_required or self.interpreter().exists())):
+                return
+            if self.system_packages:
+                subprocess.run(["apt-get", "-o", "DPkg::Lock::Timeout=300", "update"], check=True, timeout=1800)
+                subprocess.run(["apt-get", "-o", "DPkg::Lock::Timeout=300",
+                                "install", "-y", *self.system_packages], check=True, timeout=1800)
+            if self.install:
+                for command in self.install:
+                    subprocess.run(command, cwd=destination, check=True, timeout=1800)
+            elif self.python_required and (destination / "uv.lock").exists():
+                subprocess.run(["uv", "sync", "--locked", "--no-dev"], cwd=destination, check=True, timeout=1800)
+            elif self.python_required and (destination / "requirements.txt").exists():
+                subprocess.run(["uv", "venv", str(destination / ".venv")], cwd=destination, check=True, timeout=1800)
+                subprocess.run(["uv", "pip", "install", "--python", str(self.interpreter()),
+                                "-r", "requirements.txt"], cwd=destination, check=True, timeout=1800)
+            elif self.python_required and not self.interpreter().exists():
+                raise ValueError(f"{destination} needs an explicit install command list")
+            if self.python_required and not self.interpreter().exists() and not self.install:
+                raise ValueError(f"Configured interpreter is missing on the VM: {self.interpreter()}")
+            marker.write_text(expected_marker)

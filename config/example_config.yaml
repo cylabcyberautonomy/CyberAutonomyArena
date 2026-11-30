@@ -6,44 +6,54 @@
 # file via the EXPERIMENT_MANAGER_CONFIG env var, so it can run a non-default backend
 # without its startup clean-slate wiping the shared cloud.
 #
-# Set arena_host_ip and the checkout paths for the integrations you run.
-# Plugin settings are validated when that integration uses them.
+# The laptop runs Arena. Linux VMs run all upstream plugin software.
+# SSH uses the laptop's existing known_hosts and the configured identity.
+orchestration:
+  host: orchestration.example.com
+  user: root
+  ssh_key: ~/.ssh/arena_orchestration
+  directory: /opt/arena
 
-# The arena/manager host's own IP — the machine running the arena, as seen from the deployed
-# environment. NOT the per-experiment bastion (that one is ephemeral, assigned at provisioning).
-# Its one use: handed to the defender (as its config's management_ip) so the defender's
-# self-protection never acts against the harness host. (The telemetry relay + fallback
-# defender-box location is gcp_relay_ip, not this.)
+# Arena's address as seen by experiment hosts, used for harness self-protection.
 arena_host_ip: 10.0.0.1
 
-# ---- Plugin-owned settings ---------------------------------------------------
+# ---- VM installation settings ------------------------------------------------
+# Every checkout/python path below is on that plugin's assigned VM.
+# To clone automatically, replace checkout with repository and revision.
+# revision should be the full commit SHA you intend to run.
 plugins:
   mhbench:
-    checkout: /path/to/MHBench
-    # python: /path/to/MHBench/.venv/bin/python
-  # incalmo_strategy:
-  #   checkout: /path/to/Incalmo
-  #   python: /path/to/Incalmo/.venv/bin/python
+    checkout: /opt/MHBench            # existing checkout on the orchestration VM
+    # repository: https://github.com/your-organization/MHBench.git
+    # revision: <commit-sha>
   # incalmo_llm:
-  #   checkout: /path/to/Incalmo
+  #   repository: https://github.com/your-organization/Incalmo.git
+  #   revision: <commit-sha>
+  #   env_file: ~/.config/arena/incalmo.env  # local file forwarded to the attacker VM
+  #   environment:
+  #     LOG_LEVEL: INFO                    # inline values override env_file
+  #   public_environment: [LOG_LEVEL]       # other supplied values are redacted
+  # incalmo_strategy:
+  #   checkout: /opt/Incalmo          # existing checkout on the attacker box
   # llm_soc:
-  #   checkout: /path/to/Defense-MHBench-compatible
+  #   repository: https://github.com/your-organization/Perry.git
+  #   revision: <commit-sha>
   # deception:
-  #   checkout: /path/to/Defense-MHBench-compatible
+  #   checkout: /opt/Perry            # on the defender box
   # prompt_injection:
-  #   checkout: /path/to/Defense-MHBench-compatible
+  #   checkout: /opt/Perry
   # velociraptor:
-  #   checkout: /path/to/velociraptor
+  #   checkout: /opt/velociraptor     # with bin/velociraptor already built
+  #   install:                      # optional explicit argv commands run on the VM
+  #     - [./your-build-script]
   # sliver_llm:
-  #   checkout: /path/to/sliver  # defaults to <output_dir>/.sliver
+  #   env_file: ~/.config/arena/sliver.env
 
-# Python defaults to <checkout>/.venv/bin/python.
-# llm_soc_box uses llm_soc settings. Velociraptor uses its Go binary.
-# Legacy flat keys such as mhbench_dir and llm_soc_python remain supported.
-# Explicit nested values take precedence over legacy values.
-# Optional independent Ansible executable. Defaults to the MHBench venv executable
-# when its checkout is configured, otherwise ansible-playbook on PATH.
-# ansible_playbook: /path/to/ansible-playbook
+# Standard adapters bootstrap their native remote dependencies during setup.
+# External repositories use uv sync --locked or requirements.txt; custom projects
+# can supply install command lists and system_packages (Debian/Ubuntu apt names).
+# Optional Ansible executable on the assigned VM.
+# ansible_playbook: /usr/bin/ansible-playbook
 
 # ---- Arena settings ----------------------------------------------------------
 # output_dir:    output                     # per-experiment logs & results
@@ -58,8 +68,8 @@ plugins:
 env_backend:
   os_cloud: openstack          # the clouds.yaml entry name to authenticate with
   cloud_backend: openstack     # "openstack" (default) or "gcp"
-  # mhbench_config: config/config.gcp.yaml   # passed to MHBench as --config (relative to mhbench_dir); set for gcp
-  # gcp_relay_ip: 10.0.1.10                  # internal mgmt-host IP on the victim-reachable CIDR (telemetry relay + defender-box fallback)
+  # mhbench_config: config/config.gcp.yaml   # passed to MHBench as --config (relative to the VM checkout); set for gcp
+  # gcp_relay_ip: 10.0.1.10                  # internal mgmt-host IP on the victim-reachable CIDR (telemetry relay)
   # gcp_flavor_cpu_cost:                     # MHBench flavor -> GCP CPUS_ALL_REGIONS cost; feeds max_active_cpus below
   #   m1.small: 1    # -> e2-small
   #   m2.large: 8    # -> e2-standard-8

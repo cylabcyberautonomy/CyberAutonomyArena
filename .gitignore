@@ -27,3 +27,6 @@ submitted_specs/
 
 # Offline scoring/analysis tools — parked locally, not shipped (for now!)
 /scoring/
+
+# User-authored plugin runtime configurations
+/arena/*/plugins/*/config.json
