@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, contextmanager
 import inspect
 import json
 import os
@@ -26,6 +26,32 @@ def execution_evidence(cfg, name, role):
         "role": role, "hostname": socket.gethostname(), "pid": os.getpid(),
         "adapter_root": str(Path(__file__).resolve().parent.parent),
     }).encode())
+
+
+@contextmanager
+def repository_lease(payload):
+    """Keep repository config files private to one worker until they are restored."""
+    import fcntl
+    cfg = configuration(payload)
+    if "role" in payload:
+        from .attacker import AttackerPlugin
+        from .defender import DefenderPlugin
+        role = payload["role"]
+        base = AttackerPlugin if role == "attacker" else DefenderPlugin
+        values = payload["metadata"][role]["config"]
+        plugin = base.get_plugin(values["type"]).model_validate(values)
+    else:
+        from .environment import EnvironmentPlugin
+        plugin = EnvironmentPlugin.get_plugin(payload["plugin"]["type"]).model_validate(payload["plugin"])
+    settings = plugin.settings_type.load(cfg)
+    root = settings.directory()
+    root.parent.mkdir(parents=True, exist_ok=True)
+    with (root.parent / f".{root.name}.repository-use.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            secrets.cleanup()
 
 
 def configuration(payload):
@@ -304,43 +330,44 @@ def main():
         extras = [("worker.log", context / "worker.log")] if context else []
         secrets.export_artifacts(Path(payload["directory"]), sys.stdout.buffer, extras)
         return
-    secrets.initialize(path.parent, payload)
-    if mode == "environment":
-        # Upstream diagnostics must never corrupt the JSON response.
-        output_fd = os.dup(1)
-        error_fd = os.dup(2)
-        with tempfile.TemporaryFile() as diagnostics:
-            os.dup2(diagnostics.fileno(), 1)
-            os.dup2(diagnostics.fileno(), 2)
-            try:
-                with redirect_stdout(sys.stderr):
-                    answer = asyncio.run(environment_call(payload))
-            except Exception as error:
-                traceback.print_exc(file=sys.stderr)
-                answer = {"error": secrets.redactor.text(str(error)), "error_type": type(error).__name__}
-            finally:
-                sys.stdout.flush()
-                sys.stderr.flush()
-                os.dup2(output_fd, 1)
-                os.dup2(error_fd, 2)
-                os.close(output_fd)
-                os.close(error_fd)
-                secrets.cleanup()
-            diagnostics.seek(0)
-            stream = secrets.RedactedStream(secrets.redactor)
-            while data := diagnostics.read(65536):
-                sys.stderr.buffer.write(stream.feed(data))
-            sys.stderr.buffer.write(stream.feed(b"", final=True))
-        print(json.dumps(answer, default=encode))
-    elif mode == "agent":
-        # Keep only the non-secret fields needed by the monitor after startup.
-        secrets.private_write(path, json.dumps({
-            "role": payload["role"], "output_dir": payload["output_dir"],
-            "metadata": {"experiment": {"name": payload["metadata"]["experiment"]["name"]}},
-        }).encode())
-        asyncio.run(agent(payload, path.parent))
-    else:
-        raise ValueError(f"Unknown worker mode {mode!r}")
+    with repository_lease(payload):
+        secrets.initialize(path.parent, payload)
+        if mode == "environment":
+            # Upstream diagnostics must never corrupt the JSON response.
+            output_fd = os.dup(1)
+            error_fd = os.dup(2)
+            with tempfile.TemporaryFile() as diagnostics:
+                os.dup2(diagnostics.fileno(), 1)
+                os.dup2(diagnostics.fileno(), 2)
+                try:
+                    with redirect_stdout(sys.stderr):
+                        answer = asyncio.run(environment_call(payload))
+                except Exception as error:
+                    traceback.print_exc(file=sys.stderr)
+                    answer = {"error": secrets.redactor.text(str(error)), "error_type": type(error).__name__}
+                finally:
+                    sys.stdout.flush()
+                    sys.stderr.flush()
+                    os.dup2(output_fd, 1)
+                    os.dup2(error_fd, 2)
+                    os.close(output_fd)
+                    os.close(error_fd)
+                    secrets.cleanup()
+                diagnostics.seek(0)
+                stream = secrets.RedactedStream(secrets.redactor)
+                while data := diagnostics.read(65536):
+                    sys.stderr.buffer.write(stream.feed(data))
+                sys.stderr.buffer.write(stream.feed(b"", final=True))
+            print(json.dumps(answer, default=encode))
+        elif mode == "agent":
+            # Keep only the non-secret fields needed by the monitor after startup.
+            secrets.private_write(path, json.dumps({
+                "role": payload["role"], "output_dir": payload["output_dir"],
+                "metadata": {"experiment": {"name": payload["metadata"]["experiment"]["name"]}},
+            }).encode())
+            asyncio.run(agent(payload, path.parent))
+        else:
+            raise ValueError(f"Unknown worker mode {mode!r}")
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import tempfile
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class PluginSettings(BaseModel):
@@ -22,7 +22,23 @@ class PluginSettings(BaseModel):
     plugin_key: ClassVar[str]
     environment: dict[str, str] = Field(default_factory=dict)
     env_file: Path | None = None
+    config_file: Path | None = None
+    config_destination: str = "config/config.json"
+    config_files: dict[str, Path] = Field(default_factory=dict)
+    config_directory: Path | None = None
+    staged_files: dict[str, Path] | None = Field(default=None, exclude=True, repr=False)
     public_environment: set[str] = Field(default_factory=set)
+
+    @model_validator(mode="after")
+    def valid_config_destinations(self):
+        from .repository_inputs import destination_path
+        destination_path(self.config_destination)
+        for name in self.config_files:
+            destination_path(name)
+        return self
+
+    def directory(self) -> Path:
+        return (self.config_directory or Path("/opt/arena/plugins") / self.plugin_key / "src").expanduser()
 
     @classmethod
     def load(cls, cfg):
@@ -40,12 +56,17 @@ class PluginSettings(BaseModel):
         from .secret_environment import apply_environment
         apply_environment(self, repository_file)
 
-    def prepare(self):
-        """Apply explicitly configured credentials only inside the assigned VM."""
+    def _check_worker(self):
         from .remote import in_worker
         if not in_worker():
             raise RuntimeError("Plugin preparation must run on its assigned VM")
         self.resolved_environment()
+
+    def prepare(self):
+        """Stage selected repository files and environment only on the assigned VM."""
+        from .repository_inputs import materialize
+        self._check_worker()
+        materialize(self, self.directory())
         self.apply_environment()
 
 
@@ -74,7 +95,7 @@ class ExternalCodeSettings(PluginSettings):
         return cls.model_validate(values)
 
     def directory(self) -> Path:
-        return (self.checkout or Path("/opt/arena/plugins") / self.plugin_key / "src").expanduser()
+        return (self.checkout or super().directory()).expanduser()
 
     def interpreter(self) -> Path:
         return (self.python or self.directory() / ".venv" / "bin" / "python").expanduser()
@@ -82,7 +103,8 @@ class ExternalCodeSettings(PluginSettings):
     def prepare(self):
         """Acquire and install the selected upstream on the VM, serialized across requests."""
         import fcntl
-        super().prepare()
+        self._check_worker()
+        self.apply_environment()
         destination = self.directory()
         destination.parent.mkdir(parents=True, exist_ok=True)
         with (destination.parent / f".{destination.name}.install.lock").open("w") as lock:
@@ -102,6 +124,8 @@ class ExternalCodeSettings(PluginSettings):
                 finally:
                     if temporary.exists():
                         shutil.rmtree(temporary)
+            from .repository_inputs import materialize
+            materialize(self, destination)
             self.apply_environment(destination / ".env")
             if self.revision:
                 actual = subprocess.check_output(["git", "-C", str(destination), "rev-parse", "HEAD"]).strip()

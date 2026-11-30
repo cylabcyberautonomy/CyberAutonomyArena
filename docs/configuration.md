@@ -43,6 +43,47 @@ orchestration VM. The dashboard discovers these paths through `/environment-spec
 
 ## VM installation settings
 
+Every environment, attacker, and defender settings model accepts `config_file` and
+`env_file` as paths on the machine running Arena. `config_file` is the upstream
+repository's complete configuration, separate from Arena's `attacker_config` or
+`defender_config` runtime settings. `config_destination` selects its relative destination
+inside the remote checkout: `config/config.json` by default, or `config/config.yaml`
+for MHBench. Use `config_files` to map additional repository-relative destinations
+to local source files. Native adapters can set `config_directory` to their tool's
+configuration root; otherwise their managed plugin directory is used.
+
+```yaml
+plugins:
+  mhbench:
+    repository: https://github.com/cylabcyberautonomy/MHBench.git
+    revision: <commit-sha>
+    config_file: ~/.config/arena/mhbench-gcp.yaml
+    env_file: ~/.config/arena/mhbench.env
+  incalmo_strategy:
+    repository: https://github.com/cylabcyberautonomy/Incalmo.git
+    revision: <commit-sha>
+    config_file: ~/.config/arena/incalmo-config.json
+    env_file: ~/.config/arena/incalmo.env
+  deception:
+    repository: https://github.com/cylabcyberautonomy/Perry.git
+    revision: <commit-sha>
+    config_file: ~/.config/arena/perry-config.json
+    env_file: ~/.config/arena/perry.env
+```
+
+Arena forwards these inputs only to the selected plugin's VM. Config files are copied
+after cloning and before installation/setup, on every preparation, even when dependencies
+are cached. The env file is also materialized as the repository's `.env`, with inline
+`environment` overrides applied. Actor inputs are snapshotted at submission, so later
+local edits do not change queued runs.
+
+Staged files use owner-only permissions and remain outside adapter bundles and exported
+results. Their values participate in log redaction. Cleanup removes injected files and
+restores pre-existing repository files and permissions. A per-checkout lease prevents
+concurrent workers from replacing or cleaning up one another's configuration. Abrupt VM
+termination can require recovery of staged files; normal failure and stop paths perform
+the same cleanup. Paths inside forwarded configuration files must refer to the remote VM.
+
 `config/config.yaml` configures the orchestration connection and plugin installation.
 
 ```yaml

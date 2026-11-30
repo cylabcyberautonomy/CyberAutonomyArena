@@ -134,18 +134,26 @@ def worker_command(root: str, mode: str, path: str) -> str:
         [f"{root}/.venv/bin/python", "-m", "arena.remote_worker", mode, path])
 
 
-def request(host, payload: dict, environment=None, public_environment=(), excluded_files=()) -> dict:
+def request(host, payload: dict, environment=None, public_environment=(), excluded_files=(), files=None) -> dict:
     from .secret_environment import env_bytes, Redactor
     root = ensure_worker(host, environment=True, excluded_files=excluded_files)
     directory = f"{host.directory}/requests/{uuid.uuid4().hex}"
     path = directory + "/job.json"
     environment = environment or {}
     redactor = Redactor(value for key, value in environment.items() if key not in public_environment)
+    from .repository_inputs import redaction_values
+    files = files or {}
+    staged = {name: f"{directory}/repository-inputs/{index}" for index, name in enumerate(files)}
+    for content in files.values():
+        redactor.add(redaction_values(content))
     for settings in payload["config"].get("plugins", {}).values():
         settings.update({"env_file": directory + "/input.env", "environment": {},
+                         "config_file": None, "config_files": {}, "staged_files": staged,
                          "public_environment": sorted(public_environment)})
     command = f"cd {shlex.quote(root)} && {worker_command(root, 'environment', path)}"
     try:
+        for name, content in files.items():
+            write(host, staged[name], content)
         write(host, directory + "/input.env", env_bytes(environment))
         write(host, path, json.dumps(payload, default=encode).encode())
         result = subprocess.run([*host.ssh_base(), command], capture_output=True, timeout=3600)
@@ -160,6 +168,7 @@ def request(host, payload: dict, environment=None, public_environment=(), exclud
         try:
             files = [directory + "/" + name for name in
                      ("job.json", "input.env", "runtime.env", "redaction.json")]
+            files += list(staged.values())
             run(host, "rm -f " + shlex.join(files))
         except (RuntimeError, subprocess.TimeoutExpired):
             pass

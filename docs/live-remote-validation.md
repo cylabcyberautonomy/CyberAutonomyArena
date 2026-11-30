@@ -9,7 +9,7 @@ processes; it does not establish that cloud provisioning or routing works.
 Use a dedicated test deployment with the migration branch deployed. Keep the manager
 running separately, with an Arena configuration that identifies the orchestration VM,
 cloud backend, plugin installation sources/revisions, and plugin-scoped credentials.
-The selected test profile is OpenStack Equifax Small (instrumented), Incalmo GraphSearch,
+The selected test profile is Google Cloud Equifax Small (instrumented), Incalmo GraphSearch,
 and the deception defender with NaiveDecoyHost. The test requires a newly provisioned, dedicated
 orchestration VM plus the environment-assigned attacker and defender boxes.
 
@@ -59,6 +59,7 @@ alongside the report; do not publish credential files or raw remote job records.
 
 ## Current validation status
 
-Live validation is pending working OpenStack access. The orchestration VM is to be provisioned
-for the test, rather than supplied as an existing deployment. No successful live deployment is
-claimed by the offline tests or this guide.
+The dedicated Google Cloud orchestration VM is created and bootstrapped, and is currently stopped.
+Live validation is pending compute provisioning permissions for its dedicated service account
+and MHBench image preparation. The broader existing service account has not been attached.
+No successful live deployment is claimed by the offline tests or this guide.

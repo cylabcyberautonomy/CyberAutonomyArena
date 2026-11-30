@@ -35,6 +35,10 @@ class Probe({class_name}Plugin, config_type="probe"):
     exit_code: int = 0
     fail_setup: bool = False
     async def setup(self, experiment, cfg, bastion_ip=None, access=None):
+        import json
+        repository = self.settings_type.load(cfg).directory()
+        assert json.loads((repository/'config/config.json').read_text())['repository_token'] == 'REPOSITORY_ONLY_SECRET_93746'
+        assert (repository/'.env').is_file()
         if self.fail_setup:
             raise RuntimeError("fixture setup failure")
         return Prepared{class_name}()
@@ -98,7 +102,9 @@ key = fixture / 'scoped-key'
 key.write_text('fixture-scoped-key')
 env_file=fixture/'plugin.env'
 env_file.write_text('PROBE_TOKEN=file-token\nLOG_LEVEL=INFO\nLITERAL=\"$(no-execution)\"\n')
-cfg.plugins['probe'] = {'key': str(key), 'env_file': str(env_file), 'environment': {'PROBE_TOKEN':'inline-token-secret'}, 'public_environment':['LOG_LEVEL']}
+repository_config=fixture/'upstream-private.json'
+repository_config.write_text(json.dumps({'repository_token':'REPOSITORY_ONLY_SECRET_93746'}))
+cfg.plugins['probe'] = {'config_file': str(repository_config), 'config_directory': str(remote_root/'probe-repository'), 'key': str(key), 'env_file': str(env_file), 'environment': {'PROBE_TOKEN':'inline-token-secret'}, 'public_environment':['LOG_LEVEL']}
 cfg.plugins['unrelated'] = {'environment': {'PRIVATE': 'do-not-forward'}}
 env = build_environment({'environment_plugin':'probe','environment_spec':'remote-topology.json'})
 exp = Experiment('rpc-probe', ExperimentStatus.QUEUED, EnvironmentConfig(environment_plugin='probe',environment_spec='remote-topology.json'), attacker=AttackerPlugin.get_plugin('probe')())
@@ -155,6 +161,7 @@ async def check():
             assert evidence['role']==role and evidence['hostname'] and evidence['adapter_root']
             assert (destination/(role+'_config.json')).is_file()
             assert json.loads((destination/(role+'_config.json')).read_text())['api_key']=='[REDACTED]'
+            assert not (remote_root/'probe-repository/config/config.json').exists()
             for staged in ('input.env','runtime.env','redaction.json'):
                 assert not Path(record['job'],staged).exists(),staged
             for exported in destination.rglob('*'):

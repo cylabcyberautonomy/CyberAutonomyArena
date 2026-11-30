@@ -24,6 +24,9 @@ arena_host_ip: 10.0.0.1
 plugins:
   mhbench:
     checkout: /opt/MHBench            # existing checkout on the orchestration VM
+    # config_file: ~/.config/arena/mhbench.yaml
+    # config_destination: config/config.yaml   # MHBench default; path inside its checkout
+    # env_file: ~/.config/arena/mhbench.env
     # repository: https://github.com/your-organization/MHBench.git
     # revision: <commit-sha>
   # incalmo_llm:
@@ -35,11 +38,18 @@ plugins:
   #   public_environment: [LOG_LEVEL]       # other supplied values are redacted
   # incalmo_strategy:
   #   checkout: /opt/Incalmo          # existing checkout on the attacker box
+  #   config_file: ~/.config/arena/incalmo-config.json
+  #   config_destination: config/config.json   # default for attacker/defender repos
+  #   env_file: ~/.config/arena/incalmo.env
   # llm_soc:
   #   repository: https://github.com/your-organization/Perry.git
   #   revision: <commit-sha>
   # deception:
   #   checkout: /opt/Perry            # on the defender box
+  #   config_file: ~/.config/arena/perry-config.json
+  #   env_file: ~/.config/arena/perry.env
+  #   config_files:                   # optional additional gitignored repository inputs
+  #     config/extra.yaml: ~/.config/arena/perry-extra.yaml
   # prompt_injection:
   #   checkout: /opt/Perry
   # velociraptor:

@@ -49,7 +49,9 @@ class RemoteEnvironment:
             "bastion_ip": getattr(experiment, "_bastion_ip", None),
             "arguments": arguments,
         }
-        response = request(host, payload, environment, selected.public_environment, environment_files(cfg))
+        from ..repository_inputs import source_files
+        response = request(host, payload, environment, selected.public_environment, environment_files(cfg),
+                           files=source_files(selected, environment))
         self._worker_root = response.get("_worker_root")
         if response.get("error"):
             error_type = {

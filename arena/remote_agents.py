@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -20,9 +21,13 @@ def environment_snapshot_path(experiment_name, cfg, role):
 
 
 def snapshot_environment(experiment_name, cfg, role, settings, values=None):
+    from .repository_inputs import source_files
+    environment = settings.resolved_environment() if values is None else values
     snapshot = {
-        "environment": settings.resolved_environment() if values is None else values,
+        "environment": environment,
         "public_environment": sorted(settings.public_environment),
+        "files": {name: base64.b64encode(content).decode("ascii")
+                  for name, content in source_files(settings, environment).items()},
     }
     private_write(environment_snapshot_path(experiment_name, cfg, role),
                   json.dumps(snapshot).encode())
@@ -42,6 +47,9 @@ def experiment_redaction_values(experiment_name, cfg):
             snapshot = json.loads(path.read_text())
             values.extend(value for key, value in snapshot["environment"].items()
                           if key not in snapshot["public_environment"])
+            from .repository_inputs import redaction_values
+            for content in snapshot.get("files", {}).values():
+                values.extend(redaction_values(base64.b64decode(content)))
     return values
 
 
@@ -121,6 +129,7 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
         config["plugins"][selected_settings.plugin_key] = selected_settings.model_dump(mode="json")
         config["plugins"][selected_settings.plugin_key].update({
             "env_file": f"{job}/input.env", "environment": {},
+            "config_file": None, "config_files": {}, "staged_files": {},
             "public_environment": snapshot["public_environment"],
         })
         # Preserve only this role's runtime configuration, never the other role's configuration.
@@ -139,8 +148,15 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
         path = record_path(experiment.experiment_name, cfg, role)
         path.parent.mkdir(parents=True, exist_ok=True)
         record = {"host": host.model_dump(), "root": root, "job": job,
-                  "output": f"{remote_output}/{experiment.experiment_name}/{role}", "keys": key_map}
+                  "output": f"{remote_output}/{experiment.experiment_name}/{role}", "keys": key_map,
+                  "repository_inputs": []}
         private_write(path, json.dumps(record).encode())
+        for index, (destination, encoded) in enumerate(snapshot.get("files", {}).items()):
+            staged = f"{job}/repository-inputs/{index}"
+            record["repository_inputs"].append(staged)
+            private_write(path, json.dumps(record).encode())
+            await asyncio.to_thread(write, host, staged, base64.b64decode(encoded))
+            config["plugins"][selected_settings.plugin_key]["staged_files"][destination] = staged
         await asyncio.to_thread(write, host, f"{job}/input.env", env_bytes(snapshot["environment"]))
         await asyncio.to_thread(write, host, f"{job}/job.json", json.dumps(payload, default=encode).encode())
         command = worker_command(root, "agent", f"{job}/job.json")
@@ -243,6 +259,7 @@ async def stop(experiment_name, cfg, role):
                 host = SSHHost.model_validate(record["host"])
                 files = [record["job"] + "/" + name for name in ("input.env", "runtime.env", "redaction.json")]
                 files += list(record.get("keys", {}).values())
+                files += record.get("repository_inputs", [])
                 await arun(host, "rm -f " + shlex.join(files))
         finally:
             tunnel = _tunnels.pop((experiment_name, role), None)
