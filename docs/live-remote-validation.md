@@ -107,9 +107,64 @@ integrations, Falco/SysFlow telemetry, or dynamic topology actions.
 
 ## Current validation status
 
-The dedicated Google Cloud orchestration VM uses a service account with Compute Admin.
-The previous Equifax attempt failed because the upstream Ansible executable was absent
-from PATH; its scoped teardown completed. The first chain attempt remotely provisioned
-and configured all five range VMs, then exposed an unconstrained Python 3.15 dependency
-build on the defender image. Bootstrap now selects Python 3.12. The fixed chain validation is in progress.
-A passing report is recorded only after all checks, including range teardown, complete.
+The two-host Google Cloud chain passed on December 1, 2026. The
+[recorded report](validation/2026-12-01-remote-chain.json) verifies provisioning,
+configuration, readiness, execution on three distinct VMs, lateral traversal of both
+victims, defender detection/removal of the host1 marker, artifact collection, and teardown.
+The [actor records](validation/2026-12-01-chain-actions.json) include both victim
+hostnames/dataset hashes and the defender's independently recorded removal action.
+The attacker exited with code 0. GCP inventory independently confirmed that all five
+range VMs were removed and the orchestration VM remained running.
+
+The passing run started at 00:52 EST and completed at 01:07 EST. Reproduction inputs:
+
+| Input | Validated value |
+| --- | --- |
+| Arena adapter source | `3eb0abfd235733e6f0ec12add389adb4b9ee0d78` |
+| Adapter bundle digest | `493ded5a2a6bbafb28a5` |
+| MHBench revision | `dc307a8592058dbb68659ec1c5d3fb54590e4fb3` |
+| GCP zone / machine type | `us-west1-a` / `e2-standard-2` |
+| Ubuntu image | `ubuntu-base`, image ID `7897588413825175886` |
+| Kali image | `kali-base`, image ID `4396642648233179531` |
+| Actors | `scripted_chain` / `chain_monitor`, default runtime settings |
+
+The orchestration VM uses a dedicated service account with Compute Admin. Its cloud
+credentials stay on that VM. The run exercises the corrected Ansible PATH, Python 3.12
+worker bootstrap, structured-config redaction, and collection of the final teardown receipt.
+
+### Recovery checks
+
+Run these sequentially in a dedicated test deployment, using a fresh experiment name
+and `teardown: true` for each case:
+
+1. **Cancellation during provisioning:** submit the chain profile, wait for the remote
+   `provision` started receipt, then `DELETE /experiments/{name}`. Require the delete to
+   finish, a subsequent GET to return 404, and the provision completed receipt to precede
+   the teardown started/completed receipts. The attacker must never start.
+2. **Defender setup failure:** submit the profile with
+   `defender: {"type": "chain_monitor", "target_host": "missing-recovery-target"}`.
+   Require `Error`, a missing-scoped-access error from the defender VM, no attacker start,
+   a terminal Error artifact under `failed/{name}_0`, and successful range teardown.
+3. **Manager crash recovery:** submit the normal profile and wait for the remote provision
+   started receipt. Kill only the dedicated test manager with SIGKILL, then restart it
+   with the same configuration, registry, and output directory. Require startup cleanup
+   to recover the tracked range, wait for provisioning to settle, finish teardown, and
+   remove the experiment from the registry before the API becomes available.
+
+All three [live recovery checks](validation/2026-12-01-remote-recovery.json) passed on
+fresh GCP deployments. The failure archive records `Error`, the missing-scoped-access
+cause, no attacker start, and `TornDown`. After SIGKILL, the original remote provision
+completed; the replacement manager then collected logs and finished teardown before
+opening its API. Recovery validation finished at 01:38 EST.
+
+An independent [GCP inventory check](validation/2026-12-01-gcp-cleanup.json) found no
+remaining range VPCs, firewall rules, routers/NATs, VMs, or orphaned disks in the test
+zone. Only the retained orchestration VM and its attached disk remain there. Other
+project zones were outside the test's cleanup scope.
+
+The local regression suite passes 27 tests, including retained ownership after failed
+cleanup and removal of completed ranges after restart. Private rerun configuration,
+SSH access files, collected evidence, exact revisions, and reproduction commands are
+preserved in the workspace's ignored `output/live-validation/2026-12-01/` directory.
+The preserved configuration was checked against the passing adapter digest and used
+successfully to connect to the retained orchestration VM.

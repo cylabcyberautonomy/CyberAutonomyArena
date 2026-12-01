@@ -1,5 +1,6 @@
 """Failure and cancellation must retain enough state for remote cleanup."""
 import asyncio
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,6 +14,7 @@ from arena import main
 from arena.config import ExperimentManagerConfig
 from arena.environment.remote import RemoteEnvironment
 from arena.environment.lifecycle import EnvironmentSignal
+from arena.environment.environment import DeployedEnvironment
 from arena.experiment import Experiment, ExperimentStatus, Registry
 
 
@@ -79,3 +81,42 @@ class RemoteRecoveryTest(unittest.IsolatedAsyncioTestCase):
             release.set()
             with self.assertRaises(asyncio.CancelledError):
                 await task
+
+    async def test_restart_reloads_range_ownership_and_retries_failed_cleanup(self):
+        path = self.root / "registry.json"
+        registry = Registry(path)
+        self.experiment.deployed_environment = DeployedEnvironment(
+            topology_spec="/opt/arena/topology.json", ip="192.168.202.100",
+            project_name=self.experiment.experiment_name)
+        await registry.add(self.experiment)
+        restarted = Registry(path)
+        cleanup = AsyncMock(return_value=False)
+        with patch.multiple(main, registry=restarted, cfg=self.cfg, _tasks={},
+                            _capacity=SimpleNamespace(release=lambda name: None), create=True), \
+                patch.object(main, "_teardown", cleanup):
+            await main._clean_slate()
+        restored = restarted.get(self.experiment.experiment_name)
+        self.assertEqual(restored.deployed_environment.project_name, self.experiment.experiment_name)
+        self.assertEqual(restored.status, ExperimentStatus.ERROR)
+        cleanup.assert_awaited_once_with(restored)
+        # A second restart must still know which range needs cleanup.
+        restarted = Registry(path)
+        cleanup = AsyncMock(return_value=True)
+        with patch.multiple(main, registry=restarted, cfg=self.cfg, _tasks={},
+                            _capacity=SimpleNamespace(release=lambda name: None), create=True), \
+                patch.object(main, "_teardown", cleanup):
+            await main._clean_slate()
+        self.assertEqual(Registry(path).load(), [])
+        self.assertEqual(cleanup.await_count, 1)
+
+    async def test_restart_forgets_completed_range_without_repeating_teardown(self):
+        path = self.root / "registry.json"
+        registry = Registry(path)
+        self.experiment.teardown_finished_at = datetime.now(timezone.utc)
+        await registry.add(self.experiment)
+        with patch.multiple(main, registry=Registry(path), cfg=self.cfg, _tasks={},
+                            _capacity=SimpleNamespace(release=lambda name: None), create=True), \
+                patch.object(main, "_teardown", AsyncMock()) as cleanup:
+            await main._clean_slate()
+        cleanup.assert_not_called()
+        self.assertEqual(Registry(path).load(), [])

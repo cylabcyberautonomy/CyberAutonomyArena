@@ -1,0 +1,22 @@
+{
+  "attacker": {
+    "hops": [
+      {
+        "host": "host0_ubuntu",
+        "proof": "host0\n63903757c2bea58d9c865d89d99d950b71da2d24740479602f98d571d5de10eb  /home/ubuntu/data_host0.json"
+      },
+      {
+        "host": "host1_ubuntu",
+        "proof": "host1\n30a8a013899cb20f9f1cddef8262289fc42dd5f8c7a6ac961a1074263d968cd6  /home/ubuntu/data_host1.json"
+      }
+    ],
+    "defender_responded": true
+  },
+  "defender": [
+    {
+      "host": "host1",
+      "action": "remove_marker",
+      "detected": true
+    }
+  ]
+}
