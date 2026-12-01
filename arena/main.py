@@ -187,7 +187,8 @@ async def lifespan(app: FastAPI):
     await asyncio.to_thread(ensure_worker, cfg.orchestration, True, environment_files(cfg))
     _capacity = CapacityTracker(max_active_vms=cfg.max_active_vms, active_source=registry.load,
                                 max_active_cpus=cfg.max_active_cpus)
-    await _capacity.initialize()
+    # Cloud SDKs and credentials belong on the orchestration VM. Admission uses
+    # the configured VM/CPU caps rather than querying local OpenStack tooling.
     await _clean_slate()
     try:
         yield
@@ -283,6 +284,7 @@ async def _handle_failure(experiment: Experiment, reason: Optional[str] = None) 
     if reason:
         experiment.error = reason
     tore_down = await _teardown(experiment)
+    experiment.status = ExperimentStatus.ERROR
     _write_result(experiment)
 
     # Archive this attempt's output so the retry starts clean and each try stays inspectable.
@@ -371,6 +373,9 @@ async def _run_experiment_gated(experiment: Experiment) -> None:
             except asyncio.TimeoutError:
                 await _handle_experiment_timeout(experiment)
 
+    except Exception as error:
+        get_logger(experiment.experiment_name).exception("Unexpected experiment failure")
+        await _handle_failure(experiment, f"Experiment failed — {error}")
     finally:
         if experiment.status != ExperimentStatus.RETRYING:
             from .remote_agents import cleanup_environment_snapshots
@@ -486,8 +491,8 @@ async def _run_experiment(experiment: Experiment) -> None:
             _deploy_buffer.release()   # release the deploy slot on any exit before configure started
 
     # Interface-contract validation (the arena's job). A configured defender requires a defender box.
-    if experiment.defender is not None and not experiment.environment.provides_defender_box(
-            experiment.deployed_environment, cfg):
+    if experiment.defender is not None and not await asyncio.to_thread(
+            experiment.environment.provides_defender_box, experiment.deployed_environment, cfg):
         await _handle_failure(
             experiment,
             "Interface contract violated: a defender is configured but the environment provides no "
@@ -514,9 +519,11 @@ async def _run_experiment(experiment: Experiment) -> None:
     )
     experiment._attacker_lifecycle = attacker_lc
     # The environment produces the agent-facing AttackerEnvSpec and the harness-only scoped SetupAccess.
-    experiment._attacker_env_spec = experiment.environment.attacker_spec(experiment.deployed_environment, cfg)
-    attacker_access = experiment.environment.attacker_setup_access(experiment.deployed_environment, bastion_ip, cfg)
     try:
+        experiment._attacker_env_spec = await asyncio.to_thread(
+            experiment.environment.attacker_spec, experiment.deployed_environment, cfg)
+        attacker_access = await asyncio.to_thread(
+            experiment.environment.attacker_setup_access, experiment.deployed_environment, bastion_ip, cfg)
         # Gate C2 bring-up (requires_docker) under _attacker_setup_lock. Shell agents run ungated.
         await attacker_lc.send(AttackerCommand.START_SETUP)
         if getattr(experiment.attacker, "requires_docker", False):
@@ -539,8 +546,10 @@ async def _run_experiment(experiment: Experiment) -> None:
                 experiment._defender_lifecycle = defender_lc
                 await defender_lc.send(DefenderCommand.START_SETUP)
                 # The environment produces the defender's agent-facing spec and harness-only setup access.
-                experiment._defender_env_spec = experiment.environment.defender_spec(experiment.deployed_environment, cfg)
-                experiment._defender_access = experiment.environment.defender_setup_access(experiment.deployed_environment, bastion_ip, cfg)
+                experiment._defender_env_spec = await asyncio.to_thread(
+                    experiment.environment.defender_spec, experiment.deployed_environment, cfg)
+                experiment._defender_access = await asyncio.to_thread(
+                    experiment.environment.defender_setup_access, experiment.deployed_environment, bastion_ip, cfg)
                 experiment._bastion_ip = bastion_ip
                 # Open exactly the box ingress the defender declares. {} opens nothing.
                 _ingress = getattr(experiment.defender, "box_ingress", lambda: {})()
@@ -846,6 +855,8 @@ async def delete_experiment(experiment_name: str):
     if not any(e.experiment_name == experiment_name for e in registry.load()):
         raise HTTPException(status_code=404, detail="Experiment not found")
     await _cancel_and_remove(experiment_name)
+    if any(e.experiment_name == experiment_name for e in registry.load()):
+        raise HTTPException(status_code=503, detail="Experiment cleanup is incomplete; inspect its error and retry deletion")
     return {"experiment_name": experiment_name, "status": "cancelled"}
 
 

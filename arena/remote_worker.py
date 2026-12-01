@@ -28,6 +28,15 @@ def execution_evidence(cfg, name, role):
     }).encode())
 
 
+def environment_operation_evidence(cfg, name, operation, state):
+    """Record cloud lifecycle execution on this VM without request data or credentials."""
+    path = Path(cfg.output_dir) / name / "orchestration" / "operations.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as stream:
+        stream.write(json.dumps({"operation": operation, "state": state,
+                                 "hostname": socket.gethostname(), "timestamp": time.time()}) + "\n")
+
+
 @contextmanager
 def repository_lease(payload):
     """Keep repository config files private to one worker until they are restored."""
@@ -119,6 +128,9 @@ async def environment_call(payload):
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         lock = lock_path.open("w")
         fcntl.flock(lock, fcntl.LOCK_EX)
+    tracked = operation in {"provision", "configure", "collect", "teardown"} and "experiment" in arguments
+    if tracked:
+        environment_operation_evidence(cfg, name, operation, "started")
     try:
         result = getattr(plugin, operation)(**arguments)
         if inspect.isawaitable(result):
@@ -141,7 +153,13 @@ async def environment_call(payload):
                         access[field] = access[field].replace(path, resolved)
         if "experiment" in arguments:
             secrets.sanitize_tree(Path(cfg.output_dir) / arguments["experiment"].experiment_name)
+        if tracked:
+            environment_operation_evidence(cfg, name, operation, "completed")
         return {"result": result, "keys": keys}
+    except BaseException:
+        if tracked:
+            environment_operation_evidence(cfg, name, operation, "failed")
+        raise
     finally:
         if lock is not None:
             lock.close()

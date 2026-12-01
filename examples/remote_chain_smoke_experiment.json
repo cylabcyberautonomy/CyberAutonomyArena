@@ -1,0 +1,14 @@
+{
+  "experiment_name": "remote-chain-smoke-replaced-by-validator",
+  "environment": {
+    "environment_plugin": "mhbench",
+    "environment_spec": "environments/arena/chain_2hosts_remote_smoke.json"
+  },
+  "attacker_plugin": "scripted_chain",
+  "attacker_spec": {},
+  "defender": {
+    "type": "chain_monitor"
+  },
+  "teardown": true,
+  "overwrite": false
+}

@@ -147,8 +147,16 @@ class RemoteEnvironment:
             EnvironmentSignal.CONFIGURED, bastion_ip=bastion_ip, c2c_url=c2c_url)
 
     async def teardown(self, experiment, cfg, lc=None):
-        return await self._lifecycle_call(
+        result = await self._lifecycle_call(
             "teardown", cfg, experiment, lc, EnvironmentSignal.TEARING_DOWN, EnvironmentSignal.TORN_DOWN)
+        # The orchestration VM survives range teardown, so collect its final receipt afterward.
+        from ..remote_agents import experiment_redaction_values
+        await collect(cfg.orchestration,
+                      f"{cfg.orchestration.directory}/output/{experiment.experiment_name}/orchestration",
+                      output_root(experiment.experiment_name, cfg) / experiment.experiment_name / "environment" / "orchestration",
+                      self._worker_root,
+                      redaction_values=experiment_redaction_values(experiment.experiment_name, cfg))
+        return result
 
     async def collect(self, experiment, cfg):
         from ..remote_agents import experiment_redaction_values

@@ -78,7 +78,7 @@ are cached. The env file is also materialized as the repository's `.env`, with i
 local edits do not change queued runs.
 
 Staged files use owner-only permissions and remain outside adapter bundles and exported
-results. Their values participate in log redaction. Cleanup removes injected files and
+results. Credential fields and URL passwords participate in log redaction; ordinary configuration values remain readable. Cleanup removes injected files and
 restores pre-existing repository files and permissions. A per-checkout lease prevents
 concurrent workers from replacing or cleaning up one another's configuration. Abrupt VM
 termination can require recovery of staged files; normal failure and stop paths perform
@@ -119,6 +119,9 @@ Sources with `requirements.txt` get a dedicated venv. Other projects can declare
 directory. `system_packages` declares apt package names. Installation is serialized,
 and a completion marker is written only after successful installation. Revisions
 that conflict with an existing checkout cause an error instead of modifying it.
+
+Arena adapter bundles use uv-managed Python 3.12, independently of the image's system
+Python and the selected upstream plugin interpreter.
 
 Supported bootstrap hosts are Linux VMs with SSH and a writable installation directory.
 Missing bootstrap tools are installed through apt when connected as root. Non-root

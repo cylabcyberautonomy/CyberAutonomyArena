@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 
 from arena.remote_worker import execution_evidence
-from scripts.live_remote_smoke import verify_artifacts, verify_milestones
+from scripts.live_remote_smoke import verify_artifacts, verify_milestones, verify_defender_actions
 
 
 class RemoteExecutionTest(unittest.TestCase):
@@ -71,3 +71,20 @@ class RemoteExecutionTest(unittest.TestCase):
         result = subprocess.run([sys.executable, str(fixture)], capture_output=True, text=True, timeout=180)
         self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-4000:])
         self.assertIn("PASS:", result.stdout)
+
+    def test_static_decoy_validation_requires_created_host_and_no_failed_actions(self):
+        payload = {"defender": {"strategy": "NaiveDecoyHost", "arsenal": {"DeployDecoy": 1}}}
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "defender").mkdir()
+            with self.assertRaisesRegex(RuntimeError, "Missing"):
+                verify_defender_actions(root, payload)
+            path = root / "defender/perry_log.log"
+            success = "DeployDecoy -> box       ConfigureDecoy ip=192.168.200.20\n"
+            path.write_text(success)
+            self.assertEqual(verify_defender_actions(root, payload)["created_decoy_addresses"], ["192.168.200.20"])
+            for contents in ("Defender running\n", success + "DeployDecoy setup failed\n",
+                             success + "Action failed: AddFakeData\n"):
+                with self.subTest(contents=contents), self.assertRaises(RuntimeError):
+                    path.write_text(contents)
+                    verify_defender_actions(root, payload)

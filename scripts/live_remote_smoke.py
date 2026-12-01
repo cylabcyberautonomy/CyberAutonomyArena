@@ -8,6 +8,7 @@ import argparse
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 import sys
 import time
 from urllib.error import HTTPError
@@ -75,7 +76,56 @@ def verify_artifacts(root, bundle_digest=None):
     if bundle_digest and Path(execution.get("adapter_root", "")).name != bundle_digest:
         raise RuntimeError("The orchestration VM executed a different adapter bundle")
     evidence["orchestration"] = execution
+    if len({item["hostname"] for item in evidence.values()}) != 3:
+        raise RuntimeError("Orchestration, attacker, and defender must execute on three distinct VMs")
     return evidence
+
+
+def verify_environment_operations(root):
+    path = root / "environment/orchestration/operations.jsonl"
+    records = [json.loads(line) for line in path.read_text().splitlines()]
+    evidence = {}
+    for operation in ("provision", "configure", "collect", "teardown"):
+        events = [row for row in records if row["operation"] == operation]
+        if (len(events) != 2 or [row["state"] for row in events] != ["started", "completed"]
+                or events[0]["timestamp"] > events[1]["timestamp"]):
+            raise RuntimeError(f"Remote environment operation lacks a successful receipt: {operation}")
+        evidence[operation] = events[1]
+    hosts = {row["hostname"] for row in evidence.values()}
+    if len(hosts) != 1 or not next(iter(hosts)):
+        raise RuntimeError("Environment operations did not execute on one identified orchestration VM")
+    return evidence
+
+
+def verify_defender_actions(root, payload):
+    defender = payload.get("defender") or payload.get("defender_spec") or {}
+    if defender.get("type") == "chain_monitor" or payload.get("defender_plugin") == "chain_monitor":
+        chain = json.loads((root / "attacker/chain_report.json").read_text())
+        responses = [json.loads(line) for line in (root / "defender/responses.jsonl").read_text().splitlines()]
+        target = defender.get("target_host", "host1")
+        if len(chain.get("hops", [])) != 2 or not chain.get("defender_responded"):
+            raise RuntimeError("The attacker did not traverse both hosts and observe the defender response")
+        if not any(row.get("host") == target and row.get("detected")
+                   and row.get("action") == "remove_marker" for row in responses):
+            raise RuntimeError("The defender did not record detection and response on the chain target")
+        return {"traversed_hosts": [hop["host"] for hop in chain["hops"]],
+                "defender_response_host": target, "response_observed_by_attacker": True}
+    if defender.get("strategy") != "NaiveDecoyHost":
+        return {}
+    expected = int(defender.get("arsenal", {}).get("DeployDecoy", 0))
+    if expected < 1:
+        raise RuntimeError("The static-decoy smoke profile must request at least one decoy")
+    path = root / "defender" / "perry_log.log"
+    if not path.is_file():
+        raise RuntimeError("Missing static-decoy action log")
+    text = path.read_text()
+    if any(marker in text for marker in ("DeployDecoy rejected", "DeployDecoy setup failed", "Action failed")):
+        raise RuntimeError("The static defender recorded a failed action; inspect perry_log.log")
+    addresses = sorted(set(re.findall(r"DeployDecoy -> box\s+ConfigureDecoy ip=([0-9.]+)", text)))
+    if len(addresses) != expected:
+        raise RuntimeError(f"Expected {expected} created decoys, found {len(addresses)} in the defender action log")
+    return {"expected_decoys": expected, "created_decoy_addresses": addresses,
+            "action_log": "defender/perry_log.log"}
 
 
 def main():
@@ -127,6 +177,8 @@ def main():
             if state in {"Finished", "Error", "TimedOut", "ExperimentTimedOut", "Blocked"}:
                 report["checks"]["milestones"] = verify_milestones(experiment)
                 report["checks"]["execution_hosts"] = verify_artifacts(root, bundle_digest)
+                report["checks"]["environment_operations"] = verify_environment_operations(root)
+                report["checks"]["defender_actions"] = verify_defender_actions(root, payload)
                 report["validation"] = "passed"
                 exit_code = 0
                 break
@@ -137,8 +189,10 @@ def main():
         report["error"] = str(error) or type(error).__name__
         if submitted:
             try:
-                api(args.api_url, "DELETE", "/experiments/" + quote(name, safe=""))
+                api(args.api_url, "DELETE", "/experiments/" + quote(name, safe=""), timeout=1800)
                 report["cleanup_requested"] = True
+                # DELETE acknowledges only after the manager has removed the tracked range.
+                report["cleanup_completed"] = True
             except Exception as cleanup_error:
                 report["cleanup_error"] = str(cleanup_error)
     finally:

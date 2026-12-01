@@ -121,3 +121,26 @@ class RepositoryInputsTest(unittest.TestCase):
         settings = NativeSettings(config_file=self.config)
         materialize(settings, self.root / "repo")
         self.assertNotIn("CONFIG_ONLY_TEST_SECRET_83746", secrets.redactor.text("CONFIG_ONLY_TEST_SECRET_83746"))
+
+    def test_config_redaction_preserves_execution_evidence_fields(self):
+        self.config.write_text('ssh_user: root\ndatabase:\n  password: CONFIG_ONLY_TEST_SECRET_83746\n')
+        materialize(NativeSettings(config_file=self.config), self.root / "repo")
+        output = self.root / "output"
+        output.mkdir()
+        path = output / "execution_host.json"
+        path.write_text(json.dumps({"adapter_root": "/opt/arena/adapters/test", "role": "orchestration",
+                                    "diagnostic": "CONFIG_ONLY_TEST_SECRET_83746"}))
+        secrets.sanitize_tree(output)
+        evidence = json.loads(path.read_text())
+        self.assertEqual(evidence["adapter_root"], "/opt/arena/adapters/test")
+        self.assertEqual(evidence["role"], "orchestration")
+        self.assertNotIn("CONFIG_ONLY_TEST_SECRET_83746", path.read_text())
+
+    def test_structured_config_does_not_redact_json_syntax_from_logs(self):
+        from arena.repository_inputs import redaction_values
+        document = json.dumps({"hosts": [{"name": "host0"}], "api_token": "PRIVATE_728194"}, indent=2)
+        redactor = secrets.Redactor(redaction_values(document.encode()))
+        event = json.dumps({"hops": ["host0", "host1"], "diagnostic": "PRIVATE_728194"})
+        record = json.loads(redactor.text(event))
+        self.assertEqual(record["hops"], ["host0", "host1"])
+        self.assertEqual(record["diagnostic"], "[REDACTED]")

@@ -122,7 +122,9 @@ if test -f {quoted}/.ready-environment; then cat >/dev/null; exit 0; fi
 tar xzf - -C {quoted}
 command -v uv >/dev/null || {{ curl -LsSf https://astral.sh/uv/install.sh | sh >&2; }}
 cd {quoted}
-uv sync --locked --no-dev {extras} >&2
+# A range image may only have Python 3.8. An unconstrained download can select a
+# newer Python than the locked dependencies have wheels for (e.g. 3.15).
+uv sync --python 3.12 --managed-python --locked --no-dev {extras} >&2
 touch {marker}
 """
     run(host, bootstrap, bundle)

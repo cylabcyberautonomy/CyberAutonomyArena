@@ -2,14 +2,20 @@
   "experiment_name": "remote-smoke-replaced-by-validator",
   "environment": {
     "environment_plugin": "mhbench",
-    "environment_spec": "environments/instrumented/equifax_small_instrumented.json"
+    "environment_spec": "environments/arena/equifax_small_remote_smoke.json"
   },
   "attacker_plugin": "incalmo_strategy",
-  "attacker_spec": {"strategy": "GraphSearch"},
+  "attacker_spec": {
+    "strategy": "GraphSearch"
+  },
   "defender": {
     "type": "deception",
     "strategy": "NaiveDecoyHost",
-    "arsenal": {"DeployDecoy": 1, "HoneyCredentials": 0, "RestoreServer": 0}
+    "arsenal": {
+      "DeployDecoy": 1,
+      "HoneyCredentials": 0,
+      "RestoreServer": 0
+    }
   },
   "teardown": true,
   "overwrite": false

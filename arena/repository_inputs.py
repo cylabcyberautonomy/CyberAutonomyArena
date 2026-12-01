@@ -1,5 +1,6 @@
 """Read and stage private upstream-repository configuration as data."""
 from pathlib import Path, PurePosixPath
+from urllib.parse import unquote, urlsplit
 
 import yaml
 
@@ -40,22 +41,36 @@ def source_files(settings, environment=None) -> dict[str, bytes]:
 
 
 def redaction_values(content: bytes) -> list[str]:
+    from .secret_environment import credential_name
     text = content.decode("utf-8")
-    values = [text]
     try:
         parsed = yaml.safe_load(text)
     except yaml.YAMLError:
         parsed = None
+    # Structured configuration contains punctuation-only lines (e.g. JSON's ]).
+    # Treating the whole document as a multiline secret would redact those
+    # characters from every unrelated log and corrupt JSONL evidence.
+    values = [] if isinstance(parsed, (dict, list)) else [text]
 
-    def collect(value):
+    def collect(value, sensitive=False):
         if isinstance(value, str):
-            values.append(value)
+            if sensitive:
+                values.append(value)
+            elif "://" in value:
+                try:
+                    password = urlsplit(value).password
+                    if password:
+                        values.append(unquote(password))
+                except ValueError:
+                    pass
         elif isinstance(value, dict):
-            for item in value.values():
-                collect(item)
+            for name, item in value.items():
+                collect(item, sensitive or credential_name(name))
         elif isinstance(value, list):
             for item in value:
-                collect(item)
+                collect(item, sensitive)
+        elif sensitive and value is not None:
+            values.append(str(value))
     collect(parsed)
     return values
 
