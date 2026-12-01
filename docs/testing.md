@@ -18,7 +18,11 @@ cloud credentials, plugin checkouts, or LLM API keys.
 | --- | --- | --- |
 | `scripts/tests/test_plugin_layout.py` | Adding or reorganizing plugin packages | A plugin lacks `plugin.py`, `config.py`, or `example_config.json`, or its example is not a JSON object |
 | `scripts/tests/test_plugin_boundaries.py` | Plugin imports, registration access, and lifecycle calls | Framework code imports a concrete plugin or bypasses the remote lifecycle wrappers |
-| `scripts/tests/test_experiment_orchestration.py` | Changes to submission, API routes, manager state, scheduling, execution, retries, and cleanup | An attacker starts before the defender is ready, deletion leaves a task running, or provisioning failure loses a concurrency slot |
+| `scripts/tests/test_experiment_orchestration.py` | Changes to submission, API routes, manager state, scheduling, execution, retries, and cleanup | An attacker starts before the defender is ready, deletion hides incomplete remote cleanup, submission loses credential snapshots, or provisioning failure loses a concurrency slot |
+| `scripts/tests/test_remote_execution.py` | Worker protocol, artifact collection, and live-run verification | A worker loses runtime configuration or exports unredacted credentials |
+| `scripts/tests/test_remote_recovery.py` | Failure, cancellation, persisted range ownership, and restart cleanup | Restart forgets a range whose teardown failed or repeats teardown of a completed range |
+| `scripts/tests/test_repository_inputs.py` | Private configuration staging and redaction | A fresh clone loses private configuration or cleanup overwrites an original file |
+| `scripts/tests/test_chain_smoke.py` | Deterministic chain validation and environment receipts | A live-run verifier accepts missing lateral movement or defender response |
 
 The orchestration tests use the real Arena manager and lifecycle driver with fake
 environment and actor implementations. For example, a fake defender announces

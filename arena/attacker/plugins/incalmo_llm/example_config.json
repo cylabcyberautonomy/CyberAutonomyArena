@@ -1,3 +1,5 @@
 {
-  "checkout": "/path/to/incalmo_llm"
+  "planning_llm": "claude-sonnet-4-6",
+  "execution_llm": "",
+  "abstraction": "incalmo"
 }

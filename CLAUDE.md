@@ -42,10 +42,10 @@ startup. The test suite enforces the entry filename.
 }
 ```
 - **attacker** — a `(plugin, spec)` pair: `attacker_plugin` + `attacker_spec` (an inline dict **or** a
-  path to a JSON/YAML file). This is the only attacker form.
+  path to a JSON/YAML file). The preferred form is `attacker_plugin` plus an optional `attacker_config` file path. Without a path, Arena loads the plugin package's `config.json`. The existing spec form remains supported.
 - **environment** — the explicit `{environment_plugin, environment_spec}` (`environment_plugin` names a
   registered plugin, `environment_spec` is a path; no bare-string shorthand).
-- **defender** — the embedded `{type, ...}` form.
+- **defender** — `defender_plugin` with an optional `defender_config` path. The embedded `{type, ...}` form remains supported.
 
 **Two invariants every plugin must respect** (full rationale in `docs/security-model.md`):
 1. **No god key.** The environment issues a scoped credential per system — the attacker key opens its
@@ -75,8 +75,8 @@ used by a *subset* is **copied into each** plugin (not put on the base, which wo
 that don't use it, and not shared via a cross-plugin helper module). The one exception is code shared by
 standalone *runner scripts* (which can't inherit a base) — that stays a module, labelled as such.
 
-**Plugin configuration.** Each external-tool integration owns a `config.py` settings model.
-The manager stores the raw `plugins` mapping. Plugin settings name their own section and legacy
+**Plugin configuration.** Each plugin owns a `config.py` with runtime `RunConfig` and VM installation `Settings` models.
+The manager stores the raw `plugins` installation mapping. Runtime file configurations are validated and snapshotted at submission. Environment code executes on the orchestration VM, and actor lifecycles execute on their assigned boxes. Plugin settings name their own section and legacy
 flat keys. See `docs/configuration.md` for formats and precedence.
 Incalmo loads its checkout environment during its own setup.
 

@@ -18,6 +18,11 @@ class PluginBoundariesTest(unittest.TestCase):
             tree = ast.parse(path.read_text(), filename=str(relative))
             for node in ast.walk(tree):
                 location = f"{relative}:{getattr(node, 'lineno', 1)}"
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and isinstance(node.func.value, ast.Attribute)
+                        and node.func.value.attr in ("attacker", "defender")
+                        and node.func.attr in ("setup", "start", "stop", "teardown", "collect_logs", "run")):
+                    problems.append(f"{location} use lifecycle wrappers to preserve remote execution")
                 if isinstance(node, ast.Attribute) and node.attr == "_registry":
                     if relative.as_posix() not in bases:
                         problems.append(f"{location} use the public registry methods")

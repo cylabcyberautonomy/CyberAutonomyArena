@@ -57,6 +57,8 @@ class DefenderSetupAccess(BaseModel):
     port: int = 22
     ssh_key: Optional[str] = None
     ssh_common_args: str = ""
+    # Routing from the assigned box to this host; the default is direct range connectivity.
+    box_ssh_common_args: str = ""
 
     def ssh_base(self) -> list[str]:
         """An ssh command prefix that runs a remote command on this box using its env-provided routing."""

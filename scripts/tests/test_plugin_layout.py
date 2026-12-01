@@ -1,6 +1,7 @@
 """Check the plugin filename convention without importing arena plugins."""
 
 import json
+import ast
 import pkgutil
 import unittest
 from pathlib import Path
@@ -23,10 +24,22 @@ class PluginLayoutTest(unittest.TestCase):
                 example = package / "example_config.json"
                 if example.is_file():
                     with self.subTest(plugin=module.name):
+                        values = json.loads(example.read_text())
                         self.assertIsInstance(
-                            json.loads(example.read_text()), dict,
+                            values, dict,
                             f"{example.relative_to(repo_root)} must contain a JSON object",
                         )
+                        config = package / "config.py"
+                        if config.is_file():
+                            classes = {node.name: node for node in ast.parse(config.read_text()).body
+                                       if isinstance(node, ast.ClassDef)}
+                            self.assertIn("Settings", classes, f"{config} must expose Settings")
+                            self.assertIn("RunConfig", classes, f"{config} must expose RunConfig")
+                            required = {node.target.id for node in classes["RunConfig"].body
+                                        if isinstance(node, ast.AnnAssign)
+                                        and isinstance(node.target, ast.Name) and node.value is None}
+                            self.assertFalse(required - values.keys(),
+                                             f"{example} omits required runtime settings {required - values.keys()}")
 
         self.assertFalse(missing, "Plugin packages must provide these entry files:\n" + "\n".join(missing))
 

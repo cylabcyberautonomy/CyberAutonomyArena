@@ -8,7 +8,7 @@ one section per system (environment / attacker / defender).
 
 Create a package under the system's `plugins/` directory. Put its entry point in `plugin.py` and import
 the plugin class from the package's `__init__.py`. Include `config.py` exposing a
-`Settings` model and `example_config.json` containing an example host settings object. The class subclasses the system's base and passes
+`Settings` model and `example_config.json` containing an example runtime settings object. The class subclasses the system's base and passes
 a `config_type`:
 
 ```python
@@ -80,3 +80,11 @@ Changing the snapshot leaves the registry intact. Subclassing with `config_type`
 `scripts/tests/test_plugin_boundaries.py` checks source imports and registry access.
 Registry storage is confined to the three plugin bases. Code outside a system's plugin
 infrastructure uses its public exports.
+
+## Remote lifecycle
+
+Framework lifecycle wrappers dispatch setup, start, stop, and log collection to the
+assigned box. Installation settings describe VM paths and source acquisition.
+Runtime fields are inherited from the plugin's `config.RunConfig` model. Environment
+calls execute on the orchestration VM through the same adapter bundle protocol.
+See [configuration and remote execution](configuration.md) for the contract.

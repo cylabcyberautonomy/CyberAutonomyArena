@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ....tooling import ansible_playbook
 
-from .config import Settings
+from .config import Settings, RunConfig
 
 import asyncio
 import os
@@ -20,7 +20,6 @@ from ....ui_schema import PluginUISchema
 from ..base import DefenderPlugin, PreparedDefender
 from . import deploy
 
-_MGMT_ADVERTISE_IP = "10.0.1.10"
 
 
 def _ansible_playbook_bin(cfg: ExperimentManagerConfig) -> Path:
@@ -31,20 +30,17 @@ def _defender_out(experiment_name: str, cfg: ExperimentManagerConfig) -> Path:
     return output_root(experiment_name, cfg) / experiment_name / "defender"
 
 
-class VelociraptorDefenderPlugin(DefenderPlugin, config_type="velociraptor"):
+class VelociraptorDefenderPlugin(RunConfig, DefenderPlugin, config_type="velociraptor"):
     """Velociraptor endpoint DFIR/EDR defender: detection + active response."""
 
     type: Literal["velociraptor"]
-    REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "response_mode"})
-    settings_type: ClassVar[type] = Settings
-    response_mode: str = "kill"
-    poll_interval: float = 15.0
-    planted_data_paths: list[str] = []
-
     _server_ip: Optional[str] = PrivateAttr(default=None)
     _expected_clients: int = PrivateAttr(default=0)
     _ssh_key: Optional[str] = PrivateAttr(default=None)
     _server_proxy: Optional[str] = PrivateAttr(default=None)
+    REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "response_mode"})
+    settings_type: ClassVar[type] = Settings
+
 
     async def provision_box(
         self,
@@ -81,7 +77,7 @@ class VelociraptorDefenderPlugin(DefenderPlugin, config_type="velociraptor"):
 
         loop = asyncio.get_event_loop()
         cfgs = await loop.run_in_executor(
-            None, lambda: deploy.generate_configs(velo_dir, _MGMT_ADVERTISE_IP, out / "velociraptor_cfg")
+            None, lambda: deploy.generate_configs(velo_dir, box_ip, out / "velociraptor_cfg")
         )
         await loop.run_in_executor(
             None,

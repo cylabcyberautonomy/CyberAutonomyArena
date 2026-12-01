@@ -11,6 +11,8 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from arena import main
+from arena.remote_agents import environment_snapshot_path
+from arena.remote import SSHHost
 from arena.config import ExperimentManagerConfig
 from arena.experiment import Experiment, ExperimentStatus, Registry
 from arena.experiment import cleanup, execution, scheduling
@@ -92,6 +94,65 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
             status, data = await request(self.app, "GET", "/experiments")
             self.assertEqual((status, len(data)), (200, 1))
 
+    async def test_submission_snapshots_credentials_and_persists_output_provenance(self):
+        self.cfg.plugins["openshell"] = {"environment": {"API_TOKEN": "submission-fixture"}}
+        config_path = self.root / "openshell.json"
+        config_path.write_text("{}")
+        output_dir = self.root / "custom-output"
+        submission = self.submission(attacker_config=str(config_path), output_dir=str(output_dir))
+        submission.pop("attacker_spec")
+        self.manager.registry = Registry(self.cfg.registry_path)
+        with patch.object(manager_module, "run_experiment_gated", side_effect=self.idle):
+            status, _ = await request(self.app, "POST", "/experiments", submission)
+        self.assertEqual(status, 201)
+        snapshot = environment_snapshot_path("submitted", self.cfg, "attacker")
+        self.assertEqual(json.loads(snapshot.read_text())["environment"], {"API_TOKEN": "submission-fixture"})
+        self.assertEqual(snapshot.stat().st_mode & 0o777, 0o600)
+        restored = Registry(self.cfg.registry_path).get("submitted")
+        self.assertEqual(restored.attacker_config, str(config_path.resolve()))
+        self.assertEqual(restored.metadata["experiment"]["output_dir"], str(output_dir.resolve()))
+
+    async def test_invalid_installation_returns_422_before_registration(self):
+        with patch("arena.remote_agents.validate_installation", side_effect=ValueError("missing installation")):
+            status, data = await request(self.app, "POST", "/experiments", self.submission())
+        self.assertEqual((status, data["detail"]), (422, "missing installation"))
+        self.assertEqual(self.registry.load(), [])
+        self.assertEqual(self.tasks, {})
+
+    async def test_snapshot_failure_rolls_back_registration_and_private_files(self):
+        from arena.remote_agents import snapshot_environment
+
+        def fail_after_snapshot(*args):
+            snapshot_environment(*args)
+            raise ValueError("cannot stage configuration")
+
+        with patch("arena.remote_agents.snapshot_environment", side_effect=fail_after_snapshot):
+            status, data = await request(self.app, "POST", "/experiments", self.submission())
+        self.assertEqual(status, 409)
+        self.assertIn("cannot stage configuration", data["detail"])
+        self.assertFalse(environment_snapshot_path("submitted", self.cfg, "attacker").exists())
+        self.assertEqual(self.registry.load(), [])
+        self.assertEqual(self.tasks, {})
+
+    async def test_environment_specs_uses_application_manager(self):
+        with patch("arena.api.plugins.build_environment", return_value=SimpleNamespace(
+                list_specs=Mock(return_value=["chain_2hosts"]))):
+            status, data = await request(self.app, "GET", "/environment-specs")
+        self.assertEqual((status, data), (200, ["chain_2hosts"]))
+        with patch("arena.api.plugins.build_environment", side_effect=ValueError("unknown environment")):
+            status, data = await request(self.app, "GET", "/environment-specs")
+        self.assertEqual((status, data["detail"]), (422, "unknown environment"))
+
+    async def test_delete_reports_incomplete_remote_cleanup(self):
+        experiment = self.experiment()
+        await self.registry.add(experiment)
+        with patch.object(cleanup, "teardown", return_value=False):
+            status, data = await request(self.app, "DELETE", "/experiments/run")
+        self.assertEqual(status, 503)
+        self.assertIn("cleanup is incomplete", data["detail"])
+        self.assertIs(self.registry.get("run"), experiment)
+        self.assertEqual(experiment.status, ExperimentStatus.ERROR)
+
     async def test_overwrite_archives_existing_results(self):
         previous = self.root / "submitted" / "experiment"
         previous.mkdir(parents=True)
@@ -141,11 +202,13 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         task = self.tasks["run"] = asyncio.create_task(running())
         await asyncio.sleep(0)
 
-        async def destroy(*args, **kwargs):
+        async def destroy(actual_experiment, actual_cfg, *, lc):
+            self.assertIs(actual_experiment, experiment)
+            self.assertIs(actual_cfg, self.cfg)
             self.assertTrue(stopped.is_set())
 
-        with patch("arena.experiment.cleanup.asyncio.create_subprocess_exec", return_value=SimpleNamespace(wait=AsyncMock())), \
-             patch("arena.experiment.models.build_environment", return_value=SimpleNamespace(teardown=AsyncMock(side_effect=destroy))):
+        with patch("arena.experiment.models.build_environment", return_value=SimpleNamespace(
+                collect=AsyncMock(), teardown=AsyncMock(side_effect=destroy))):
             status, data = await request(self.app, "DELETE", "/experiments/run")
         self.assertEqual((status, data["status"]), (200, "cancelled"))
         self.assertTrue(stopped.is_set())
@@ -162,9 +225,9 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
                     raise RuntimeError("collection failed")
             return AsyncMock(side_effect=call)
 
-        attacker = SimpleNamespace(teardown=action("attacker teardown"),
+        attacker = SimpleNamespace(run_teardown=action("attacker teardown"),
                                    run_collect_logs=action("attacker logs"))
-        defender = SimpleNamespace(teardown=action("defender teardown"),
+        defender = SimpleNamespace(run_teardown=action("defender teardown"),
                                    run_collect_logs=action("defender logs"))
         environment = SimpleNamespace(collect=action("host logs", fail=True),
                                       teardown=action("environment teardown"))
@@ -173,18 +236,18 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         with patch("arena.experiment.models.build_environment", return_value=environment):
             with self.assertLogs("experiment.run", level="ERROR"):
                 self.assertTrue(await cleanup.teardown(self.manager, experiment))
-        self.assertEqual(events, ["attacker teardown", "host logs", "attacker logs",
-                                  "defender logs", "defender teardown", "environment teardown"])
+        self.assertEqual(events, ["attacker teardown", "defender teardown", "host logs", "attacker logs",
+                                  "defender logs", "environment teardown"])
         self.assertIsNotNone(experiment.teardown_finished_at)
         self.capacity.release.assert_called_with("run")
 
-    async def test_preserved_range_skips_teardown_and_collection(self):
+    async def test_preserved_range_collects_logs_without_destroying_range(self):
         environment = SimpleNamespace(collect=AsyncMock(), teardown=AsyncMock())
         experiment = self.experiment(teardown=False)
         await self.registry.add(experiment)
         with patch("arena.experiment.models.build_environment", return_value=environment):
             self.assertFalse(await cleanup.teardown(self.manager, experiment))
-        environment.collect.assert_not_awaited()
+        environment.collect.assert_awaited_once()
         environment.teardown.assert_not_awaited()
         self.assertIsNone(experiment.teardown_finished_at)
 
@@ -297,10 +360,10 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
             return defender_process
 
         attacker = SimpleNamespace(run_setup=AsyncMock(side_effect=attacker_setup),
-                                   run_stop=action("attacker stop"), teardown=action("attacker teardown"),
+                                   run_stop=action("attacker stop"), run_teardown=action("attacker teardown"),
                                    run_collect_logs=action("attacker logs"))
         defender = SimpleNamespace(run_setup=AsyncMock(side_effect=defender_setup),
-                                   run_stop=action("defender stop"), teardown=action("defender teardown"),
+                                   run_stop=action("defender stop"), run_teardown=action("defender teardown"),
                                    run_collect_logs=action("defender logs"))
         environment = SimpleNamespace(
             resolve_spec=Mock(return_value="test.json"), capacity=AsyncMock(return_value=[(1, 512, 10)]),
@@ -359,23 +422,22 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
             for _ in range(self.cfg.max_deployed):
                 await self.manager.deploy_buffer.acquire()
 
-    async def test_manager_start_cleans_up_before_initializing_capacity(self):
+    async def test_manager_start_prepares_worker_before_cleanup_without_local_cloud_probe(self):
         events = []
+        self.cfg.orchestration = SSHHost(host="orchestration.invalid")
         with patch.object(self.manager, "clean_slate", new=AsyncMock(side_effect=lambda: events.append("cleanup"))), \
-             patch.object(self.capacity, "initialize", new=AsyncMock(side_effect=lambda: events.append("capacity"))):
+             patch("arena.remote.ensure_worker", side_effect=lambda *args: events.append("worker")), \
+             patch("arena.secret_environment.environment_files", return_value={}), \
+             patch.object(self.capacity, "initialize", new=AsyncMock()) as initialize:
             await self.manager.start()
-        self.assertEqual(events, ["cleanup", "capacity"])
+        self.assertEqual(events, ["worker", "cleanup"])
+        initialize.assert_not_awaited()
 
-    async def test_docker_preflight_failure_prevents_provisioning(self):
-        experiment = self.experiment(attacker=SimpleNamespace(requires_docker=True))
-        await self.registry.add(experiment)
-        with patch.object(execution, "docker_preflight", return_value="Docker unavailable"), \
-             patch.object(execution, "init_logger", return_value=logging.getLogger("experiment.run")), \
-             self.assertLogs("experiment.run", level="ERROR"):
-            await execution.run_experiment(self.manager, experiment)
-        self.assertEqual(experiment.status, ExperimentStatus.ERROR)
-        self.assertEqual(experiment.error, "Docker unavailable")
-        self.assertIsNone(experiment.environment_deploy_started_at)
+    async def test_manager_start_requires_orchestration_host(self):
+        with patch.object(self.manager, "clean_slate", new=AsyncMock()) as clean:
+            with self.assertRaisesRegex(ValueError, "orchestration.host"):
+                await self.manager.start()
+        clean.assert_not_awaited()
 
     async def test_cancelling_execution_releases_active_slot(self):
         experiment = self.experiment()

@@ -31,17 +31,6 @@ def _load_config() -> dict:
         return yaml.safe_load(f) or {}
 
 _cfg = _load_config()
-# Normalize nested plugin paths for the existing dashboard credential and inventory readers.
-for _plugin, _settings in (_cfg.get("plugins") or {}).items():
-    if "checkout" in _settings:
-        _cfg[_plugin + "_dir"] = _settings["checkout"]
-    if "python" in _settings:
-        _cfg[_plugin + "_python"] = _settings["python"]
-MHBENCH_ENVIRONMENTS_DIR = (
-    Path(_cfg["mhbench_dir"]) / "environments"
-    if "mhbench_dir" in _cfg
-    else Path("/tmp/missing-mhbench")
-)
 if _cfg.get("output_dir"):
     OUTPUT_ROOT = Path(_cfg["output_dir"])
 
@@ -298,17 +287,17 @@ def load_experiments():
     return sorted(experiments, key=_parse_sort_ts, reverse=True)
 
 def load_environments():
-    """Return dict of group_name → sorted list of stems (subdirs are groups, root JSON goes under 'misc')."""
+    """Read topology identifiers from the environment plugin on the orchestration VM."""
+    plugin = urllib.parse.quote(_cfg.get("environment_plugin", "mhbench"))
+    url = EXPERIMENT_SERVER.rsplit("/", 1)[0] + "/environment-specs?environment_plugin=" + plugin
+    with urllib.request.urlopen(url, timeout=120) as response:
+        specs = json.load(response)
     groups = {}
-    root = MHBENCH_ENVIRONMENTS_DIR
-    if not root.exists():
-        return groups
-    for subdir in sorted(p for p in root.iterdir() if p.is_dir()):
-        groups[subdir.name] = sorted(f.stem for f in subdir.glob("*.json"))
-    misc = sorted(f.stem for f in root.glob("*.json"))
-    if misc:
-        groups["misc"] = misc
-    return groups
+    for spec in specs:
+        relative = Path(spec).relative_to("environments")
+        group = relative.parent.as_posix() if relative.parent != Path(".") else "misc"
+        groups.setdefault(group, []).append(relative.stem)
+    return {group: sorted(names) for group, names in sorted(groups.items())}
 
 ENV_NICKNAMES = {
     "non-generated/chain": "chain",
@@ -415,6 +404,8 @@ def _topology_spec(spec: str) -> str:
     """Normalize the env picker's <group>/<stem> value to environments/<group>/<stem>.json unless already a path."""
     if spec.startswith("/") or (spec.startswith("environments/") and spec.endswith(".json")):
         return spec
+    if spec.startswith("misc/"):
+        spec = spec[len("misc/"):]
     return f"environments/{spec}.json"
 
 

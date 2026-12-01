@@ -1,14 +1,15 @@
 import json
+import inspect
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Optional, Union
 
 import yaml
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, TypeAdapter, field_validator, model_validator
 
 from ..attacker import AttackerConfig
-from ..defender import DefenderConfig
+from ..defender import DefenderConfig, DefenderPlugin
 from ..environment import build_environment
 from ..environment.environment import EnvironmentConfig
 
@@ -37,6 +38,16 @@ def _resolve_plugin(registry, plugin_name: str, spec: Union[dict, str, None]):
     return cls.model_validate({**fields, "type": plugin_name})
 
 
+def _plugin_config_file(registry, plugin_name, path):
+    plugin = registry.get_plugin(plugin_name)
+    if plugin is None:
+        raise ValueError(f"Unknown plugin {plugin_name!r}")
+    source = Path(path).expanduser() if path else Path(inspect.getfile(plugin)).with_name("config.json")
+    if not source.is_file():
+        raise ValueError(f"Plugin config missing: {source}. Copy example_config.json and edit its runtime settings.")
+    return str(source.resolve())
+
+
 class ExperimentStatus(str, Enum):
     QUEUED = "Queued"
     DEPLOYING = "Deploying"
@@ -56,15 +67,25 @@ class ExperimentSpecs(BaseModel):
     experiment_name: str
     environment: EnvironmentConfig
     attacker_plugin: Optional[str] = None
+    attacker_config: Optional[str] = None
     attacker_spec: Optional[Union[dict, str]] = None
     attacker: Optional[AttackerConfig] = None
     defender: Optional[DefenderConfig] = None
+    defender_plugin: Optional[str] = None
+    defender_config: Optional[str] = None
     c2c_server: Optional[str] = None
     trial: int = 0
     output_dir: Optional[str] = None
     teardown: bool = True
     overwrite: bool = False
     priority: int = 0
+
+    @field_validator("experiment_name")
+    @classmethod
+    def _valid_experiment_directory(cls, value):
+        if not value or value in (".", "..") or "/" in value or "\\" in value:
+            raise ValueError("experiment_name must be one nonempty directory name")
+        return value
 
     @field_validator("environment", mode="before")
     @classmethod
@@ -87,7 +108,22 @@ class ExperimentSpecs(BaseModel):
             raise ValueError("an experiment requires attacker_plugin: the attacker is selected by a "
                              "plugin name plus its spec (attacker_spec, an inline dict or a file path).")
         from ..attacker import AttackerPlugin
-        self.attacker = _resolve_plugin(AttackerPlugin, self.attacker_plugin, self.attacker_spec)
+        if self.attacker_config is not None and self.attacker_spec is not None:
+            raise ValueError("Use one attacker configuration source")
+        source = self.attacker_spec
+        if source is None:
+            self.attacker_config = _plugin_config_file(
+                AttackerPlugin, self.attacker_plugin, self.attacker_config)
+            source = self.attacker_config
+        self.attacker = _resolve_plugin(AttackerPlugin, self.attacker_plugin, source)
+        if self.defender_plugin:
+            if self.defender is not None:
+                raise ValueError("Use defender_plugin with its configuration file, or the legacy defender block")
+            self.defender_config = _plugin_config_file(
+                DefenderPlugin, self.defender_plugin, self.defender_config)
+            self.defender = _resolve_plugin(DefenderPlugin, self.defender_plugin, self.defender_config)
+        elif self.defender_config:
+            raise ValueError("defender_config requires defender_plugin")
         return self
 
 
@@ -100,10 +136,10 @@ def _json_default(o):
 
 
 _CONFIG_KEYS = {
-    "experiment": ("name", "trial", "teardown", "priority"),
+    "experiment": ("name", "trial", "teardown", "priority", "output_dir"),
     "environment": ("config", "spec"),
-    "attacker": ("config", "plugin", "spec_path"),
-    "defender": ("config",),
+    "attacker": ("config", "plugin", "spec_path", "config_path"),
+    "defender": ("config", "config_path"),
 }
 
 
@@ -151,6 +187,8 @@ class Experiment:
     attacker = _Field("attacker", "config")
     attacker_plugin = _Field("attacker", "plugin")
     attacker_spec = _Field("attacker", "spec_path")
+    attacker_config = _Field("attacker", "config_path")
+    defender_config = _Field("defender", "config_path")
     pid = _Field("attacker", "pid")
     attacker_started_at = _Field("attacker", "started_at")
     attacker_finished_at = _Field("attacker", "finished_at")
@@ -177,6 +215,7 @@ class Experiment:
         self.metadata = {
             "experiment": {
                 "name": experiment_name, "trial": trial, "status": status, "error": None,
+                "output_dir": None,
                 "retry_count": 0, "base_name": "", "teardown": teardown, "priority": priority,
                 "created_at": created_at, "updated_at": updated_at or created_at,
             },
@@ -189,13 +228,13 @@ class Experiment:
                 "teardown_started_at": None, "teardown_finished_at": None,
             },
             "attacker": {
-                "config": attacker, "plugin": None, "spec_path": None, "pid": None,
+                "config": attacker, "plugin": None, "spec_path": None, "config_path": None, "pid": None,
                 "started_at": None, "finished_at": None,
                 "lifecycle_status": None, "last_command": None, "setup_started_at": None,
                 "ready_at": None, "stopping_at": None, "stopped_at": None,
             },
             "defender": {
-                "config": defender, "pid": None, "started_at": None, "finished_at": None,
+                "config": defender, "config_path": None, "pid": None, "started_at": None, "finished_at": None,
                 "lifecycle_status": None, "setup_started_at": None, "ready_at": None,
                 "stopping_at": None, "stopped_at": None,
             },
@@ -205,6 +244,28 @@ class Experiment:
     def environment(self):
         """The executable environment plugin built from the stored EnvironmentConfig."""
         return build_environment(self.environment_config)
+
+    @classmethod
+    def from_metadata(cls, metadata):
+        """Restore a snapshot without re-reading mutable configuration files."""
+        from ..environment import EnvironmentConfig, DeployedEnvironment
+        experiment = cls.__new__(cls)
+        experiment.metadata = metadata
+        metadata["environment"]["config"] = EnvironmentConfig.model_validate(metadata["environment"]["config"])
+        if metadata["environment"].get("deployed"):
+            metadata["environment"]["deployed"] = DeployedEnvironment.model_validate(metadata["environment"]["deployed"])
+        for role, schema in (("attacker", AttackerConfig), ("defender", DefenderConfig)):
+            metadata[role].setdefault("config_path", None)
+            if metadata[role].get("config"):
+                metadata[role]["config"] = TypeAdapter(schema).validate_python(metadata[role]["config"])
+        metadata["experiment"].setdefault("output_dir", None)
+        metadata["experiment"]["status"] = ExperimentStatus(metadata["experiment"]["status"])
+        for group in metadata.values():
+            for key, value in group.items():
+                if key.endswith("_at") and value is not None:
+                    group[key] = (datetime.fromtimestamp(value, timezone.utc) if isinstance(value, (int, float))
+                                  else datetime.fromisoformat(value))
+        return experiment
 
     def flat(self) -> dict:
         """The flat shape for the REST API."""

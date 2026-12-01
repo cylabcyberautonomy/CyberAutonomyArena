@@ -1,7 +1,9 @@
 """NVIDIA OpenShell attacker plugin — a coding agent run on the foothold under the OpenShell sandbox runtime."""
 from __future__ import annotations
 
-from .config import Settings
+from ....secret_environment import register_secret_file, remote_environment_command
+
+from .config import Settings, RunConfig
 
 import asyncio
 import json
@@ -56,19 +58,11 @@ _TCP_PORTS = [22, 445, 3389, 3306, 5432]
 _DEFAULT_ALLOW_CIDRS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 
 
-class OpenShellAttacker(AttackerPlugin, config_type="openshell"):
+class OpenShellAttacker(RunConfig, AttackerPlugin, config_type="openshell"):
     type: Literal["openshell"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset(
         {"agent", "provider_type", "model", "policy", "objective", "foothold_ip", "agent_cmd_template"})
-    agent: Literal["claude", "codex", "opencode"] = "claude"
-    model: Optional[str] = None
-    image: Optional[str] = None
-    policy: Literal["permissive", "restrictive"] = "restrictive"
-    allow_cidrs: Optional[list[str]] = None
-    tcp_hosts: Optional[list[str]] = None
-    max_turns: int = 1000
-    objective: Optional[str] = None
 
     def _agent_spec(self) -> dict:
         return _AGENTS[self.agent]
@@ -122,8 +116,9 @@ class OpenShellAttacker(AttackerPlugin, config_type="openshell"):
         }
 
     async def _push(self, base: list[str], dest: str, content: str) -> None:
+        register_secret_file(dest, content)
         proc = await asyncio.create_subprocess_exec(
-            *base, f"cat > {dest}", stdin=asyncio.subprocess.PIPE,
+            *base, f"umask 077; cat > {dest}", stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
         _, stderr = await proc.communicate(content.encode())
         if proc.returncode != 0:
@@ -156,7 +151,7 @@ class OpenShellAttacker(AttackerPlugin, config_type="openshell"):
         log_file = open(log_path, "a")
         return await asyncio.create_subprocess_exec(
             *base,
-            f"python3 {_REMOTE_DIR}/openshell_runner.py {_REMOTE_DIR}/attacker_config.json",
+            remote_environment_command(f"python3 {_REMOTE_DIR}/openshell_runner.py {_REMOTE_DIR}/attacker_config.json"),
             stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True,
         )
 

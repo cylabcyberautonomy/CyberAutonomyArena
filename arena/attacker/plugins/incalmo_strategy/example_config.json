@@ -1,3 +1,4 @@
 {
-  "checkout": "/path/to/incalmo_strategy"
+  "strategy": "GraphSearch",
+  "script_path": null
 }

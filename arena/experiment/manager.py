@@ -8,7 +8,7 @@ from ..config import ExperimentManagerConfig
 from ..environment.capacity import CapacityTracker
 from ..experiment_log import output_root, register_output_root
 from .cleanup import cancel_and_remove, clean_slate
-from .errors import ExperimentConflict, ExperimentNotFound, OutputArchiveError
+from .errors import ExperimentConflict, ExperimentNotFound, InvalidExperiment, OutputArchiveError
 from .gates import PriorityLock
 from .models import Experiment, ExperimentSpecs, ExperimentStatus
 from .registry import Registry
@@ -35,9 +35,13 @@ class ExperimentManager:
                                         max_active_cpus=cfg.max_active_cpus)
 
     async def start(self) -> None:
-        """Reclaim stale resources, then initialize capacity tracking."""
+        """Prepare the orchestration worker and reclaim tracked stale ranges."""
+        if self.cfg.orchestration is None:
+            raise ValueError("Configure orchestration.host for the environment provisioning VM")
+        from ..remote import ensure_worker
+        from ..secret_environment import environment_files
+        await asyncio.to_thread(ensure_worker, self.cfg.orchestration, True, environment_files(self.cfg))
         await self.clean_slate()
-        await self.capacity.initialize()
 
     async def clean_slate(self) -> None:
         await clean_slate(self)
@@ -76,6 +80,15 @@ class ExperimentManager:
     async def submit(self, data: ExperimentSpecs) -> Experiment:
         """Preserve prior output, register a validated submission, and enqueue it."""
         cfg = self.cfg
+        from ..remote_agents import validate_installation, snapshot_environment, cleanup_environment_snapshots
+        environments = {}
+        try:
+            for role, plugin in (("attacker", data.attacker), ("defender", data.defender)):
+                if plugin is not None:
+                    settings = validate_installation(plugin, cfg)
+                    environments[role] = (settings, settings.resolved_environment())
+        except ValueError as error:
+            raise InvalidExperiment(str(error)) from error
         now = datetime.now(timezone.utc)
         name = data.experiment_name
         register_output_root(name, data.output_dir)
@@ -105,8 +118,18 @@ class ExperimentManager:
         )
         experiment.attacker_plugin = data.attacker_plugin
         experiment.attacker_spec = data.attacker_spec
+        experiment.metadata["experiment"]["output_dir"] = str(output_root(name, cfg).resolve())
+        experiment.attacker_config = data.attacker_config
+        experiment.defender_config = data.defender_config
         try:
             await self.registry.add(experiment)
+            try:
+                for role, (settings, values) in environments.items():
+                    snapshot_environment(name, cfg, role, settings, values)
+            except BaseException:
+                cleanup_environment_snapshots(name, cfg)
+                await self.registry.remove(name)
+                raise
         except ValueError as error:
             raise ExperimentConflict(str(error)) from error
         self.schedule(experiment)

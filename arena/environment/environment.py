@@ -42,12 +42,18 @@ def build_environment(value):
     from . import plugins  # noqa: F401
 
     if isinstance(value, EnvironmentPlugin):
-        return value
-    cfg = value if isinstance(value, EnvironmentConfig) else EnvironmentConfig.model_validate(value)
-    plugin_cls = EnvironmentPlugin.get_plugin(cfg.environment_plugin)
-    if plugin_cls is None:
-        raise ValueError(
-            f"Unknown environment_plugin {cfg.environment_plugin!r}. "
-            f"Available: {list(EnvironmentPlugin.registered_plugins())}"
-        )
-    return plugin_cls(type=cfg.environment_plugin, environment_spec=cfg.environment_spec)
+        plugin = value
+    else:
+        cfg = value if isinstance(value, EnvironmentConfig) else EnvironmentConfig.model_validate(value)
+        plugin_cls = EnvironmentPlugin.get_plugin(cfg.environment_plugin)
+        if plugin_cls is None:
+            raise ValueError(
+                f"Unknown environment_plugin {cfg.environment_plugin!r}. "
+                f"Available: {list(EnvironmentPlugin.registered_plugins())}"
+            )
+        plugin = plugin_cls(type=cfg.environment_plugin, environment_spec=cfg.environment_spec)
+    from ..remote import in_worker
+    if in_worker():
+        return plugin
+    from .remote import RemoteEnvironment
+    return RemoteEnvironment(plugin)

@@ -37,4 +37,6 @@ async def get_experiment(experiment_name: str, manager: Manager):
 async def delete_experiment(experiment_name: str, manager: Manager):
     manager.get(experiment_name)
     await manager.cancel(experiment_name)
+    if any(e.experiment_name == experiment_name for e in manager.list()):
+        raise HTTPException(status_code=503, detail="Experiment cleanup is incomplete; inspect its error and retry deletion")
     return {"experiment_name": experiment_name, "status": "cancelled"}

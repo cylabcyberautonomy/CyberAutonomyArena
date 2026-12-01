@@ -1,8 +1,5 @@
 """Collect results, reclaim ranges, cancel attempts, and decide whether to retry."""
 import asyncio
-import os
-import signal
-import logging
 from datetime import datetime, timezone
 import shutil
 from typing import Optional
@@ -11,29 +8,29 @@ from ..environment import EnvironmentCommand
 from ..experiment_log import get_logger, output_root
 from .lifecycle import environment_lifecycle
 from .models import Experiment, ExperimentStatus
-from .processes import force_kill_attacker, _pgrep_f, _has_gcp_ancestor, _proc_cmdline
+from .processes import force_kill_attacker
 from .results import write_result
-
-logger = logging.getLogger(__name__)
 
 
 async def teardown(manager, experiment: Experiment, delete_c2: bool = True) -> bool:  # True iff the env was cleanly destroyed
     cfg = manager.cfg
     registry = manager.registry
-    if not experiment.teardown:
-        get_logger(experiment.experiment_name).info(
-            "teardown=False — preserving environment + C2 for '%s'", experiment.experiment_name
-        )
-        return False
     experiment.teardown_started_at = datetime.now(timezone.utc)
     await registry.update(experiment)
 
     # Tear down the C2 (a no-op for an attacker that has none), unless delete_c2 preserves it.
     if experiment.attacker and delete_c2:
         try:
-            await experiment.attacker.teardown(experiment.experiment_name, cfg)
+            await experiment.attacker.run_teardown(experiment.experiment_name, cfg)
         except Exception:
             get_logger(experiment.experiment_name).exception("Failed to stop C2 for '%s'", experiment.experiment_name)
+
+    # Defender teardown (harness-side cleanup) runs before the environment teardown. Best-effort.
+    if experiment.defender:
+        try:
+            await experiment.defender.run_teardown(experiment.experiment_name, cfg)
+        except Exception:
+            get_logger(experiment.experiment_name).exception("Defender teardown failed for '%s'", experiment.experiment_name)
 
     # Pull host logs while the range is still up, under manager.collect_gate. Best-effort: never block teardown.
     try:
@@ -61,12 +58,9 @@ async def teardown(manager, experiment: Experiment, delete_c2: bool = True) -> b
         except Exception:
             get_logger(experiment.experiment_name).exception("Defender-log collection failed for '%s'", experiment.experiment_name)
 
-    # Defender teardown (harness-side cleanup) runs before the environment teardown. Best-effort.
-    if experiment.defender:
-        try:
-            await experiment.defender.teardown(experiment.experiment_name, cfg)
-        except Exception:
-            get_logger(experiment.experiment_name).exception("Defender teardown failed for '%s'", experiment.experiment_name)
+    if not experiment.teardown:
+        get_logger(experiment.experiment_name).info("Preserving environment for '%s'", experiment.experiment_name)
+        return False
 
     # Teardown holds no manager.provision_gate, so a failed/finished env reclaims its VMs immediately.
     try:
@@ -90,11 +84,12 @@ async def handle_failure(manager, experiment: Experiment, reason: Optional[str] 
     if reason:
         experiment.error = reason
     tore_down = await teardown(manager, experiment)
+    experiment.status = ExperimentStatus.ERROR
     write_result(experiment, cfg)
 
     # Archive this attempt's output so the retry starts clean and each try stays inspectable.
     src = output_root(name, cfg) / name
-    if src.exists():
+    if src.exists() and tore_down:
         dst = output_root(name, cfg) / "failed" / f"{name}_{experiment.retry_count}"
         dst.parent.mkdir(parents=True, exist_ok=True)
         if dst.exists():
@@ -125,7 +120,7 @@ async def handle_failure(manager, experiment: Experiment, reason: Optional[str] 
         get_logger(name).warning("[%s] Escalating ERROR — %s", name, reason)
 
 
-async def cancel_and_remove(manager, name: str) -> None:
+async def cancel_and_remove(manager, name: str, force: bool = True) -> None:
     """Cancel one experiment and free its name: stop its task, subprocess, attacker, C2, and VMs by name."""
     cfg = manager.cfg
     registry = manager.registry
@@ -140,34 +135,30 @@ async def cancel_and_remove(manager, name: str) -> None:
         experiment = registry.get(name)
     except KeyError:
         return
-    try:  # kill only this experiment's subprocess (every stage tags --project-name)
-        proc = await asyncio.create_subprocess_exec(
-            "pkill", "-9", "-f", f"cli.py.*--project-name {name}( |$)",
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-        await proc.wait()
-    except Exception:
-        logger.exception("Failed to kill MHBench subprocess for '%s'", name)
-    if experiment.attacker:
-        try:
-            await experiment.attacker.stop(experiment, cfg)
-        except Exception:
-            logger.exception("Failed to stop attacker process for '%s'", name)
-        try:
-            await experiment.attacker.teardown(experiment.experiment_name, cfg)
-        except Exception:
-            logger.exception("Failed to stop C2 for '%s'", name)
-    if experiment.defender:
-        try:
-            await experiment.defender.teardown(experiment.experiment_name, cfg)
-        except Exception:
-            logger.exception("Defender teardown failed for '%s'", name)
+    if force:
+        experiment.teardown = True
+    if experiment.teardown_finished_at:
+        from ..remote_agents import cleanup_environment_snapshots
+        cleanup_environment_snapshots(name, cfg)
+        await registry.remove(name)
+        manager.capacity.release(name)
+        return
     try:
-        await experiment.environment.teardown(experiment, cfg, lc=environment_lifecycle(experiment, EnvironmentCommand.TEARDOWN))
-    except Exception:
-        logger.exception("Failed to tear down environment for '%s'", name)
-    # This path never sets teardown_finished_at, so the registry removal is what frees the VM hold.
-    await registry.remove(name)
-    manager.capacity.release(name)
+        destroyed = await teardown(manager, experiment)
+    finally:
+        from ..remote_agents import cleanup_environment_snapshots
+        cleanup_environment_snapshots(name, cfg)
+    if destroyed:
+        await registry.remove(name)
+        manager.capacity.release(name)
+    else:
+        active = {ExperimentStatus.QUEUED, ExperimentStatus.DEPLOYING, ExperimentStatus.DEPLOYED,
+                  ExperimentStatus.CONFIGURING, ExperimentStatus.CONFIGURED,
+                  ExperimentStatus.RUNNING, ExperimentStatus.RETRYING}
+        if experiment.teardown or experiment.status in active:
+            experiment.status = ExperimentStatus.ERROR
+            experiment.error = "Arena stopped this experiment. Its environment remains available for explicit deletion."
+        await registry.update(experiment)
 
 
 async def handle_experiment_timeout(manager, experiment: Experiment) -> None:
@@ -190,86 +181,8 @@ async def handle_experiment_timeout(manager, experiment: Experiment) -> None:
     write_result(experiment, cfg)
 
 
-async def clean_slate(manager, ) -> None:
-    """On startup, kill all running processes, stop C2 containers, tear down environments."""
-    cfg = manager.cfg
+async def clean_slate(manager) -> None:
+    """Reclaim tracked experiments without deleting unrelated orchestration infrastructure."""
     registry = manager.registry
-    # Reap leftover MHBench/ansible subprocesses from a prior harness. Skip the GCP manager's tree.
-    for pattern in ("MHBench/cli.py", "ansible"):
-        try:
-            for pid in await _pgrep_f(pattern):
-                if pid == os.getpid() or _has_gcp_ancestor(pid):
-                    continue
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                except Exception:
-                    logger.exception("Failed to SIGKILL pid %s ('%s') on clean-slate", pid, pattern)
-        except Exception:
-            logger.exception("Failed to reap '%s' on clean-slate", pattern)
-
-    # Reap the bare OpenStack `ssh` clients the reaper above misses (keyed by id_ed25519). Skip GCP ssh.
-    try:
-        for pid in await _pgrep_f("id_ed25519"):
-            if pid == os.getpid():
-                continue
-            try:
-                with open(f"/proc/{pid}/comm") as _cf:
-                    if _cf.read().strip() != "ssh":
-                        continue
-            except Exception:
-                continue
-            cl = _proc_cmdline(pid)
-            if any(g in cl for g in ("gcloud", "google_compute", "config.gcp", "output_gcp")):
-                continue
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            except Exception:
-                logger.exception("Failed to SIGKILL stale ssh pid %s on clean-slate", pid)
-    except Exception:
-        logger.exception("Failed to reap stale ssh on clean-slate")
-
-    # Ask each registered attacker type to sweep its own global stale host-side state.
-    try:
-        from ..attacker import AttackerPlugin
-        for _attacker_cls in set(AttackerPlugin.registered_plugins().values()):
-            try:
-                _attacker_cls.sweep_stale_state(cfg)
-            except Exception:
-                logger.exception("attacker plugin %s failed stale-state sweep on clean-slate",
-                                 _attacker_cls.__name__)
-    except Exception:
-        logger.exception("Failed to sweep stale attacker-plugin state on clean-slate")
-
-    experiments = registry.load()
-
-    for experiment in experiments:
-        if experiment.attacker:
-            try:
-                await experiment.attacker.stop(experiment, cfg)
-            except Exception:
-                logger.exception("Failed to stop attacker process for '%s'", experiment.experiment_name)
-            try:
-                await experiment.attacker.teardown(experiment.experiment_name, cfg)
-            except Exception:
-                logger.exception("Failed to stop C2 for '%s'", experiment.experiment_name)
-
-    # Ask every registered environment plugin to reset its backend.
-    try:
-        from ..environment import EnvironmentPlugin
-        for _env_cls in set(EnvironmentPlugin.registered_plugins().values()):
-            try:
-                await _env_cls.clean_slate(cfg)
-            except Exception:
-                logger.exception("environment plugin %s failed clean_slate", _env_cls.__name__)
-    except Exception:
-        logger.exception("Failed to run environment clean_slate")
-
-    for experiment in experiments:
-        try:
-            await registry.remove(experiment.experiment_name)
-        except Exception:
-            logger.exception("Failed to remove '%s' from registry", experiment.experiment_name)
+    for experiment in list(registry.load()):
+        await cancel_and_remove(manager, experiment.experiment_name, force=experiment.teardown)

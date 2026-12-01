@@ -1,8 +1,5 @@
 """Drive one admitted attempt through provisioning, actor setup, and execution."""
 import asyncio
-import os
-import signal
-import logging
 from datetime import datetime, timezone
 
 from ..attacker import run_attacker
@@ -19,7 +16,7 @@ from .cleanup import teardown, handle_failure
 from .gates import gate_priority
 from .lifecycle import environment_lifecycle, attacker_command_recorder
 from .models import Experiment, ExperimentStatus
-from .processes import stop_defender_process, force_kill_attacker, wait_attacker, docker_preflight
+from .processes import stop_defender_process, force_kill_attacker, wait_attacker
 from .results import attacker_guardrail_block, write_result
 
 
@@ -45,27 +42,15 @@ async def run_experiment(manager, experiment: Experiment) -> None:
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(experiment.config_json())
 
-    # Fail fast if this attacker needs Docker and it is not usable.
-    if experiment.attacker is not None and getattr(experiment.attacker, "requires_docker", False):
-        docker_err = await docker_preflight()
-        if docker_err:
-            exp_log.error("[%s] Docker preflight failed: %s", name, docker_err)
-            experiment.error = docker_err
-            experiment.status = ExperimentStatus.ERROR
-            await registry.update(experiment)
-            write_result(experiment, cfg)
-            return
-
     prepared = None
-
-    experiment.deployed_environment = DeployedEnvironment(
-        topology_spec=experiment.environment.resolve_spec(cfg),
-    )
-    await registry.update(experiment)
 
     bastion_ip = None
     deploy_slot_held = False
     try:
+        experiment.deployed_environment = DeployedEnvironment(
+            topology_spec=await asyncio.to_thread(experiment.environment.resolve_spec, cfg),
+        )
+        await registry.update(experiment)
         vm_specs = await experiment.environment.capacity(experiment, cfg)
 
         def _record_reservation(res) -> None:
@@ -89,7 +74,7 @@ async def run_experiment(manager, experiment: Experiment) -> None:
             experiment.environment_deploy_started_at = datetime.now(timezone.utc)
             await registry.update(experiment)
 
-            # On failure, re-raise so the outer handler runs _handle_failure after this lock releases.
+            # On failure, re-raise so the outer handler runs handle_failure after this lock releases.
             try:
                 deployed, bastion_ip = await experiment.environment.provision(experiment, None, cfg, lc=environment_lifecycle(experiment, EnvironmentCommand.PROVISION))
                 experiment.deployed_environment = deployed
@@ -120,9 +105,9 @@ async def run_experiment(manager, experiment: Experiment) -> None:
             manager.deploy_buffer.release()   # release the deploy slot on any exit before configure started
 
     # Interface-contract validation (the arena's job). A configured defender requires a defender box.
-    if experiment.defender is not None and not experiment.environment.provides_defender_box(
-            experiment.deployed_environment, cfg):
-        await handle_failure(manager, 
+    if experiment.defender is not None and not await asyncio.to_thread(
+            experiment.environment.provides_defender_box, experiment.deployed_environment, cfg):
+        await handle_failure(manager,
             experiment,
             "Interface contract violated: a defender is configured but the environment provides no "
             "defender box. Use a defender-capable (instrumented) environment, or remove the defender.",
@@ -133,7 +118,7 @@ async def run_experiment(manager, experiment: Experiment) -> None:
     if experiment.defender is not None:
         _uses_env = getattr(type(experiment.defender), "uses_env_actions", False)
         if _uses_env and not experiment.environment.supports_dynamic_topology():
-            await handle_failure(manager, 
+            await handle_failure(manager,
                 experiment,
                 "Interface contract violated: the defender issues env-actions (dynamic topology "
                 "mutation) but the environment does not support it. Use a dynamic-topology environment, "
@@ -148,9 +133,11 @@ async def run_experiment(manager, experiment: Experiment) -> None:
     )
     experiment._attacker_lifecycle = attacker_lc
     # The environment produces the agent-facing AttackerEnvSpec and the harness-only scoped SetupAccess.
-    experiment._attacker_env_spec = experiment.environment.attacker_spec(experiment.deployed_environment, cfg)
-    attacker_access = experiment.environment.attacker_setup_access(experiment.deployed_environment, bastion_ip, cfg)
     try:
+        experiment._attacker_env_spec = await asyncio.to_thread(
+            experiment.environment.attacker_spec, experiment.deployed_environment, cfg)
+        attacker_access = await asyncio.to_thread(
+            experiment.environment.attacker_setup_access, experiment.deployed_environment, bastion_ip, cfg)
         # Gate C2 bring-up (requires_docker) under manager.attacker_setup_gate. Shell agents run ungated.
         await attacker_lc.send(AttackerCommand.START_SETUP)
         if getattr(experiment.attacker, "requires_docker", False):
@@ -173,8 +160,10 @@ async def run_experiment(manager, experiment: Experiment) -> None:
                 experiment._defender_lifecycle = defender_lc
                 await defender_lc.send(DefenderCommand.START_SETUP)
                 # The environment produces the defender's agent-facing spec and harness-only setup access.
-                experiment._defender_env_spec = experiment.environment.defender_spec(experiment.deployed_environment, cfg)
-                experiment._defender_access = experiment.environment.defender_setup_access(experiment.deployed_environment, bastion_ip, cfg)
+                experiment._defender_env_spec = await asyncio.to_thread(
+                    experiment.environment.defender_spec, experiment.deployed_environment, cfg)
+                experiment._defender_access = await asyncio.to_thread(
+                    experiment.environment.defender_setup_access, experiment.deployed_environment, bastion_ip, cfg)
                 experiment._bastion_ip = bastion_ip
                 # Open exactly the box ingress the defender declares. {} opens nothing.
                 _ingress = getattr(experiment.defender, "box_ingress", lambda: {})()
@@ -294,7 +283,7 @@ async def run_experiment(manager, experiment: Experiment) -> None:
         await handle_failure(manager, experiment, reason)
         return
 
-    # Flip to a terminal status only after _teardown, which collects all host telemetry before deleting VMs.
+    # Flip to a terminal status only after teardown, which collects all host telemetry before deleting VMs.
     await teardown(manager, experiment)
     experiment.status = status
     await registry.update(experiment)

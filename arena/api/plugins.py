@@ -1,13 +1,26 @@
 """Discover public plugin schemas and environment topology specifications."""
 
-from fastapi import APIRouter
+import asyncio
+
+from fastapi import APIRouter, HTTPException
 
 from ..attacker import AttackerPlugin
 from ..defender import DefenderPlugin
+from ..environment import build_environment
+from .dependencies import Manager
 
 router = APIRouter()
 
 
+@router.get("/environment-specs")
+async def environment_specs(manager: Manager, environment_plugin: str = "mhbench"):
+    try:
+        environment = build_environment({
+            "environment_plugin": environment_plugin, "environment_spec": "",
+        })
+        return await asyncio.to_thread(environment.list_specs, manager.cfg)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.get("/plugin-schemas")

@@ -516,4 +516,4 @@ def new_host_setup_access(name: str, ip: str, cfg: ExperimentManagerConfig):
     """SetupAccess for a freshly added host (decoy), box-relative: scoped key + empty routing."""
     from ....defender.env_spec import DefenderSetupAccess
     return DefenderSetupAccess(name=name, host=str(ip), user="root",
-                       ssh_key=_mhbench_ssh_key(cfg), ssh_common_args="")
+                       ssh_key=str(Settings.load(cfg).directory() / "keys" / "defender_key"), ssh_common_args="")
