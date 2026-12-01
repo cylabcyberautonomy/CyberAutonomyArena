@@ -5,6 +5,7 @@ from typing import Optional
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
+from .remote import SSHHost
 
 _HERE = Path(__file__).parent.parent
 _DEFAULT_CONFIG_PATH = _HERE / "config" / "config.yaml"
@@ -30,6 +31,7 @@ def _default_config_path() -> Path:
 class ExperimentManagerConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
     plugins: dict[str, dict] = Field(default_factory=dict)
+    orchestration: Optional[SSHHost] = None
     ansible_playbook: Optional[Path] = None
     arena_host_ip: str
     output_dir: Path = _HERE / "output"

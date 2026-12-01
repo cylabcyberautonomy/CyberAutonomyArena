@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .config import Settings
+from .config import Settings, RunConfig
 
 import asyncio
 import json
@@ -82,7 +82,7 @@ class IncalmoPreparedC2(PreparedAttacker):
 _MSF_STRATEGIES = {"MsfBindTestStrategy"}
 
 
-class IncalmoStrategyAttacker(AttackerPlugin, config_type="incalmo_strategy"):
+class IncalmoStrategyAttacker(RunConfig, AttackerPlugin, config_type="incalmo_strategy"):
     type: Literal["incalmo_strategy"]
 
     requires_docker: ClassVar[bool] = True
@@ -90,8 +90,6 @@ class IncalmoStrategyAttacker(AttackerPlugin, config_type="incalmo_strategy"):
 
     REQUIRED_CONFIG_KEYS = frozenset(
         {"name", "strategy", "environment", "c2c_server", "agent_c2c_server", "blacklist_ips"})
-    strategy: str
-    script_path: Optional[str] = None
 
     @field_validator("strategy", mode="before")
     @classmethod
@@ -214,7 +212,6 @@ class IncalmoStrategyAttacker(AttackerPlugin, config_type="incalmo_strategy"):
                 "C2C_SERVER": prepared.local_url,
                 "C2C_SERVER_AGENTS": prepared.remote_url or prepared.local_url,
                 "INCALMO_OUTPUT_DIR": str(output_root(experiment_name, cfg) / experiment_name / "attacker"),
-                "PYTHONPATH": str(self._code_dir(cfg) / ".venv" / "lib" / "python3.13" / "site-packages"),
             },
             stdout=log_file,
             stderr=subprocess.STDOUT,

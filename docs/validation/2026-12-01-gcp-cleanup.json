@@ -1,0 +1,22 @@
+{
+  "checked_at": "2026-12-01 15:00:30 UTC",
+  "project": "cylab-cyber-autonomy-arena",
+  "zone": "us-west1-a",
+  "instances": [
+    {
+      "name": "caa-remote-smoke-orch",
+      "status": "RUNNING"
+    }
+  ],
+  "range_networks": [],
+  "range_firewall_rules": [],
+  "range_routers": [],
+  "disks": [
+    {
+      "name": "caa-remote-smoke-orch",
+      "users": [
+        "https://www.googleapis.com/compute/v1/projects/cylab-cyber-autonomy-arena/zones/us-west1-a/instances/caa-remote-smoke-orch"
+      ]
+    }
+  ]
+}

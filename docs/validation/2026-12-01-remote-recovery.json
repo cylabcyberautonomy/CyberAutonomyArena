@@ -1,0 +1,122 @@
+{
+  "validation": "passed",
+  "cases": {
+    "cancellation": {
+      "experiment": "remote-cancel-20261201T060727Z",
+      "provider_settled_before_teardown": true,
+      "operations": [
+        {
+          "operation": "provision",
+          "state": "started",
+          "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+          "timestamp": 1796105282.0572917
+        },
+        {
+          "operation": "provision",
+          "state": "completed",
+          "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+          "timestamp": 1796105408.109606
+        },
+        {
+          "operation": "collect",
+          "state": "started",
+          "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+          "timestamp": 1796105419.9672055
+        },
+        {
+          "operation": "collect",
+          "state": "completed",
+          "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+          "timestamp": 1796105478.8330634
+        },
+        {
+          "operation": "teardown",
+          "state": "started",
+          "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+          "timestamp": 1796105495.8184946
+        },
+        {
+          "operation": "teardown",
+          "state": "completed",
+          "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+          "timestamp": 1796105726.8259606
+        }
+      ]
+    },
+    "setup_failure": {
+      "experiment": "remote-failure-20261201T061534Z",
+      "error": "Failed to start defender \u2014 Remote plugin stopped before readiness: Missing scoped access to missing-recovery-target",
+      "attacker_never_started": true,
+      "teardown_finished_at": "2026-12-01T06:29:39.201262+00:00",
+      "environment_operations": {
+        "provision": {
+          "operation": "provision",
+          "state": "completed",
+          "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+          "timestamp": 1796105887.1017852
+        },
+        "configure": {
+          "operation": "configure",
+          "state": "completed",
+          "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+          "timestamp": 1796105964.7990642
+        },
+        "collect": {
+          "operation": "collect",
+          "state": "completed",
+          "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+          "timestamp": 1796106191.3837957
+        },
+        "teardown": {
+          "operation": "teardown",
+          "state": "completed",
+          "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+          "timestamp": 1796106572.8545723
+        }
+      }
+    },
+    "restart_recovery": {
+      "experiment": "remote-restart-20261201T062941Z",
+      "provider_settled_before_teardown": true,
+      "operations": [
+        {
+          "operation": "provision",
+          "state": "started",
+          "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+          "timestamp": 1796106616.8930142
+        },
+        {
+          "operation": "provision",
+          "state": "completed",
+          "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+          "timestamp": 1796106781.1078517
+        },
+        {
+          "operation": "collect",
+          "state": "started",
+          "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+          "timestamp": 1796106781.2715251
+        },
+        {
+          "operation": "collect",
+          "state": "completed",
+          "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+          "timestamp": 1796106849.5122366
+        },
+        {
+          "operation": "teardown",
+          "state": "started",
+          "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+          "timestamp": 1796106866.6632226
+        },
+        {
+          "operation": "teardown",
+          "state": "completed",
+          "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+          "timestamp": 1796107107.9313014
+        }
+      ]
+    }
+  },
+  "finished_at": "2026-12-01T06:38:37.201384+00:00"
+}

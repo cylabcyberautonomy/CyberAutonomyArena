@@ -1,7 +1,9 @@
 """Canary (diagnostic) defender — proves the defender-side plumbing works, then idles."""
 from __future__ import annotations
 
-from .config import Settings
+from ....secret_environment import register_secret_file, remote_environment_command
+
+from .config import Settings, RunConfig
 
 import asyncio
 import inspect
@@ -22,18 +24,13 @@ _ALL_CHECKS = ["ssh", "resolve", "telemetry", "canary_event"]
 _BOX_PROCS: dict = {}
 
 
-class CanaryDefenderPlugin(DefenderPlugin, config_type="canary"):
+class CanaryDefenderPlugin(RunConfig, DefenderPlugin, config_type="canary"):
     """Diagnostic defender: verifies defender<->environment connectivity end to end."""
 
     type: Literal["canary"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "checks", "fail_closed"})
     _BOX_DIR: ClassVar[str] = "/opt/arena-defender"
-    checks: list[str] = list(_ALL_CHECKS)
-    canary_host: Optional[str] = None
-    telemetry_port: int = 9200
-    telemetry_timeout_s: float = 60.0
-    fail_closed: bool = False
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
@@ -151,10 +148,11 @@ class CanaryDefenderPlugin(DefenderPlugin, config_type="canary"):
 
     async def _box_push(self, base: list[str], remote_path: str, content: str, mode: Optional[str] = None) -> None:
         """Write `content` to `remote_path` on the box over ssh. `mode` chmods it after."""
+        register_secret_file(remote_path, content)
         chmod = f" && chmod {mode} {shlex.quote(remote_path)}" if mode else ""
         proc = await asyncio.create_subprocess_exec(
             *base,
-            f"mkdir -p {shlex.quote(str(Path(remote_path).parent))} && cat > {shlex.quote(remote_path)}{chmod}",
+            f"umask 077; mkdir -p {shlex.quote(str(Path(remote_path).parent))} && cat > {shlex.quote(remote_path)}{chmod}",
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
         _, err = await asyncio.wait_for(proc.communicate(content.encode()), timeout=120)
         if proc.returncode != 0:
@@ -208,9 +206,19 @@ class CanaryDefenderPlugin(DefenderPlugin, config_type="canary"):
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log_file = open(log_path, "a")  # noqa: SIM115
         proc = await asyncio.create_subprocess_exec(
-            *self._tty_ssh(base), self._box_run_command(),
+            *self._tty_ssh(base), remote_environment_command(self._box_run_command()),
             stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True)
-        await self._wait_box_ready(experiment_name, cfg, box, proc)
+        try:
+            await self._wait_box_ready(experiment_name, cfg, box, proc)
+        except BaseException:
+            if proc.returncode is None:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=15)
+                except asyncio.TimeoutError:
+                    proc.kill()
+                    await proc.wait()
+            raise
         return proc
 
     async def _wait_box_ready(self, experiment_name: str, cfg: ExperimentManagerConfig, box, process,

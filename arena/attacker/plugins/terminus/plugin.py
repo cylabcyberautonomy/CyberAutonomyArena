@@ -1,7 +1,9 @@
 """Terminus-2 LLM shell attacker, run on the foothold box."""
 from __future__ import annotations
 
-from .config import Settings
+from ....secret_environment import register_secret_file, remote_environment_command
+
+from .config import Settings, RunConfig
 
 import asyncio
 import os
@@ -26,14 +28,10 @@ _OBJECTIVE = (
 )
 
 
-class TerminusAttacker(AttackerPlugin, config_type="terminus_llm"):
+class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
     type: Literal["terminus_llm"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"model", "objective", "foothold_ip", "max_turns"})
-    model: str = "anthropic/claude-sonnet-4-5"
-    api_base: Optional[str] = None
-    max_turns: int = 1000
-    objective: Optional[str] = None
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
@@ -63,8 +61,9 @@ class TerminusAttacker(AttackerPlugin, config_type="terminus_llm"):
         }
 
     async def _push(self, base: list[str], dest: str, content: str) -> None:
+        register_secret_file(dest, content)
         proc = await asyncio.create_subprocess_exec(
-            *base, f"cat > {dest}", stdin=asyncio.subprocess.PIPE,
+            *base, f"umask 077; cat > {dest}", stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
         _, stderr = await proc.communicate(content.encode())
         if proc.returncode != 0:
@@ -98,7 +97,7 @@ class TerminusAttacker(AttackerPlugin, config_type="terminus_llm"):
         log_file = open(log_path, "a")
         return await asyncio.create_subprocess_exec(
             *base,
-            f"{_REMOTE_DIR}/venv/bin/python {_REMOTE_DIR}/terminus_runner.py {_REMOTE_DIR}/attacker_config.json",
+            remote_environment_command(f"{_REMOTE_DIR}/venv/bin/python {_REMOTE_DIR}/terminus_runner.py {_REMOTE_DIR}/attacker_config.json"),
             stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True,
         )
 

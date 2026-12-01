@@ -18,6 +18,7 @@ class EnvironmentPlugin(BaseModel):
     """Base for environment deployers. Subclass with ``config_type="..."`` to register a selectable plugin."""
 
     _registry: ClassVar[dict[str, type["EnvironmentPlugin"]]] = {}
+    settings_type: ClassVar[type | None] = None
 
     @classmethod
     def get_plugin(cls, name: str) -> Optional[type["EnvironmentPlugin"]]:
@@ -42,6 +43,10 @@ class EnvironmentPlugin(BaseModel):
     def resolve_spec(self, cfg: ExperimentManagerConfig) -> str:
         """The resolved, canonical identifier of the environment to deploy. Default: the raw environment_spec."""
         return getattr(self, "environment_spec", "")
+
+    def list_specs(self, cfg: ExperimentManagerConfig) -> list[str]:
+        """Topology identifiers available on the orchestration VM."""
+        return []
 
     # -- lifecycle ---------------------------------------------------------
     async def capacity(

@@ -1,7 +1,7 @@
 """MHBench environment plugin: deploys an MHBench topology (named by ``environment_spec``) as the experiment's network."""
 from __future__ import annotations
 
-from .config import Settings
+from .config import Settings, RunConfig
 from ...config import env_backend  # env-layer backend settings
 
 from pathlib import Path
@@ -17,12 +17,11 @@ if TYPE_CHECKING:
     from ....experiment import Experiment
 
 
-class MHBenchEnvironment(EnvironmentPlugin, config_type="mhbench"):
+class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
     """Deploys an MHBench topology by name (environments/<environment_spec>.json)."""
 
     type: Literal["mhbench"] = "mhbench"
     settings_type: ClassVar[type] = Settings
-    environment_spec: str  # PATH to a topology JSON (abs, or relative to mhbench_dir)
 
     @property
     def spec(self) -> str:
@@ -33,6 +32,11 @@ class MHBenchEnvironment(EnvironmentPlugin, config_type="mhbench"):
         """The resolved, canonical deploy identifier: MHBench's absolute topology path."""
         from .deployer import resolve_topology_path
         return str(resolve_topology_path(self.environment_spec, cfg))
+
+    def list_specs(self, cfg: ExperimentManagerConfig) -> list[str]:
+        checkout = Settings.load(cfg).directory()
+        return sorted(path.relative_to(checkout).as_posix()
+                      for path in (checkout / "environments").rglob("*.json"))
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
@@ -50,8 +54,12 @@ class MHBenchEnvironment(EnvironmentPlugin, config_type="mhbench"):
         self, experiment: "Experiment", cfg: ExperimentManagerConfig
     ) -> list[tuple[int, int, int]]:
         from .capacity import count_vm_specs
-        from .deployer import resolve_topology_path
+        from .deployer import resolve_topology_path, _kali_ip_from_spec, _defender_box_host
         topology_path = resolve_topology_path(self.environment_spec, cfg)
+        if experiment.attacker is not None and not _kali_ip_from_spec(topology_path):
+            raise ValueError("The environment topology must provide an attacker box")
+        if experiment.defender is not None and not _defender_box_host(topology_path):
+            raise ValueError("The environment topology must provide a defender box")
         return await count_vm_specs(topology_path, Settings.load(cfg).directory(),
                                     flavor_cpu_cost=(env_backend(cfg).gcp_flavor_cpu_cost or None))
 
@@ -128,20 +136,13 @@ class MHBenchEnvironment(EnvironmentPlugin, config_type="mhbench"):
         return spec
 
     def defender_setup_access(self, deployed, bastion_ip, cfg: ExperimentManagerConfig):
-        from .deployer import defender_setup_access, _defender_box_host, _bastion_proxy_args
+        from .deployer import defender_setup_access, _bastion_proxy_args
         from ....defender.env_spec import DefenderSetupAccess
         cred = self.defender_credential(deployed, cfg)
         # Both hops use the scoped defender key. No management key enters SetupAccess.
         proxy = _bastion_proxy_args(bastion_ip, cred)
         access = [a.model_copy(update={"ssh_key": cred, "ssh_common_args": proxy})
                   for a in defender_setup_access(deployed, bastion_ip, cfg)]
-        # Fall back to the mgmt-host placeholder only for older topologies without an isolated box.
-        topo = deployed.topology_spec if deployed else None
-        has_real_box = bool(topo and Path(topo).exists() and _defender_box_host(topo))
-        if not has_real_box and bastion_ip:
-            box = self.defender_box(deployed, cfg)
-            access.append(DefenderSetupAccess(name=box.name, host=bastion_ip, user="root",
-                                      ssh_key=cred, ssh_common_args=""))
         return access
 
     # -- per-system credential issuance -----------------------------------------------------------
@@ -160,12 +161,7 @@ class MHBenchEnvironment(EnvironmentPlugin, config_type="mhbench"):
     def defender_box(self, deployed, cfg: ExperimentManagerConfig):
         from .deployer import defender_box_spec
         from ....defender.env_spec import DefenderBox
-        # Real, isolated box from the topology's defender_subnet.
-        box = defender_box_spec(deployed, cfg)
-        if box:
-            return box
-        # Fallback for topologies without a defender_subnet: co-locate on the mgmt host.
-        return DefenderBox(name="defender_box", ip=self._mgmt_internal_ip(cfg), subnet="management")
+        return defender_box_spec(deployed, cfg)
 
     def provides_defender_box(self, deployed, cfg: ExperimentManagerConfig) -> bool:
         """Whether a real, isolated defender box exists (the topology declared a defender_subnet)."""

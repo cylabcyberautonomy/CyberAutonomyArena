@@ -1,0 +1,74 @@
+{
+  "experiment_name": "remote-smoke-20261201T055217Z-3ec7f483",
+  "adapter_bundle_digest": "493ded5a2a6bbafb28a5",
+  "validation": "passed",
+  "checks": {
+    "milestones": {
+      "environment_deploy_finished_at": "2026-12-01T05:56:21.788741+00:00",
+      "attacker_ready_at": "2026-12-01T05:58:30.486737+00:00",
+      "defender_ready_at": "2026-12-01T05:59:39.008598+00:00",
+      "defender_started_at": "2026-12-01T05:59:45.361486+00:00",
+      "attacker_started_at": "2026-12-01T05:59:51.204823+00:00",
+      "attacker_finished_at": "2026-12-01T06:00:05.421868+00:00",
+      "defender_finished_at": "2026-12-01T06:00:05.421866+00:00",
+      "teardown_finished_at": "2026-12-01T06:07:10.401506+00:00"
+    },
+    "execution_hosts": {
+      "attacker": {
+        "role": "attacker",
+        "hostname": "kali",
+        "pid": 3469,
+        "adapter_root": "/opt/arena/adapters/493ded5a2a6bbafb28a5",
+        "assigned_host": "192.168.202.100"
+      },
+      "defender": {
+        "role": "defender",
+        "hostname": "defender",
+        "pid": 2310,
+        "adapter_root": "/opt/arena/adapters/493ded5a2a6bbafb28a5",
+        "assigned_host": "192.168.250.10"
+      },
+      "orchestration": {
+        "role": "orchestration",
+        "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+        "pid": 20594,
+        "adapter_root": "/opt/arena/adapters/493ded5a2a6bbafb28a5"
+      }
+    },
+    "environment_operations": {
+      "provision": {
+        "operation": "provision",
+        "state": "completed",
+        "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+        "timestamp": 1796104500.5827024
+      },
+      "configure": {
+        "operation": "configure",
+        "state": "completed",
+        "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+        "timestamp": 1796104580.0942044
+      },
+      "collect": {
+        "operation": "collect",
+        "state": "completed",
+        "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+        "timestamp": 1796104849.826933
+      },
+      "teardown": {
+        "operation": "teardown",
+        "state": "completed",
+        "hostname": "caa-remote-smoke-orch.c.cylab-cyber-autonomy-arena.internal",
+        "timestamp": 1796105223.1021926
+      }
+    },
+    "defender_actions": {
+      "traversed_hosts": [
+        "host0_ubuntu",
+        "host1_ubuntu"
+      ],
+      "defender_response_host": "host1",
+      "response_observed_by_attacker": true
+    }
+  },
+  "finished_at": "2026-12-01T06:07:13.871367+00:00"
+}

@@ -1,1 +1,10 @@
-{}
+{
+  "agent": "claude",
+  "model": null,
+  "image": null,
+  "policy": "restrictive",
+  "allow_cidrs": null,
+  "tcp_hosts": null,
+  "max_turns": 1000,
+  "objective": null
+}

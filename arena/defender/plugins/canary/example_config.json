@@ -1,1 +1,12 @@
-{}
+{
+  "checks": [
+    "ssh",
+    "resolve",
+    "telemetry",
+    "canary_event"
+  ],
+  "canary_host": null,
+  "telemetry_port": 9200,
+  "telemetry_timeout_s": 60.0,
+  "fail_closed": false
+}

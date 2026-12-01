@@ -154,12 +154,6 @@ async def _wait_attacker(process, pid, timeout, exp_log, name):
             return None, True
 
 
-_ACTIVE_STATUSES = {  # non-terminal statuses. Their C2 must survive other experiment runs
-    ExperimentStatus.QUEUED, ExperimentStatus.DEPLOYING, ExperimentStatus.DEPLOYED,
-    ExperimentStatus.CONFIGURING, ExperimentStatus.CONFIGURED, ExperimentStatus.RUNNING,
-    ExperimentStatus.RETRYING,
-}
-
 cfg: ExperimentManagerConfig
 registry: Registry
 _openstack_lock: _PriorityLock
@@ -177,6 +171,8 @@ async def lifespan(app: FastAPI):
     global cfg, registry, _openstack_lock, _configure_lock, _collect_lock, _attacker_setup_lock, _deploy_buffer, _inflight_gate, _capacity
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = ExperimentManagerConfig.load()
+    if cfg.orchestration is None:
+        raise ValueError("Configure orchestration.host for the environment provisioning VM")
     logger.warning("arena starting (config=%s)",
                    os.environ.get("EXPERIMENT_MANAGER_CONFIG", "<default config.yaml>"))
     registry = Registry(cfg.registry_path)
@@ -186,174 +182,50 @@ async def lifespan(app: FastAPI):
     _attacker_setup_lock = _PriorityLock(cfg.max_concurrent_attacker_setups)  # concurrent C2-attacker bring-up
     _deploy_buffer = asyncio.Semaphore(cfg.max_deployed)                  # cap on DEPLOYING+DEPLOYED, for back-pressure
     _inflight_gate = _PriorityLock(cfg.max_active_experiments)            # hard cap on concurrently-active experiments
-    await _clean_slate()
+    from .remote import ensure_worker
+    from .secret_environment import environment_files
+    await asyncio.to_thread(ensure_worker, cfg.orchestration, True, environment_files(cfg))
     _capacity = CapacityTracker(max_active_vms=cfg.max_active_vms, active_source=registry.load,
                                 max_active_cpus=cfg.max_active_cpus)
-    await _capacity.initialize()
+    # Cloud SDKs and credentials belong on the orchestration VM. Admission uses
+    # the configured VM/CPU caps rather than querying local OpenStack tooling.
+    await _clean_slate()
     try:
         yield
     finally:
         await _shutdown_cleanup()
 
 
-def _proc_cmdline(pid: int) -> str:
-    try:
-        with open(f"/proc/{pid}/cmdline", "rb") as f:
-            return f.read().replace(b"\0", b" ").decode("utf-8", "replace")
-    except Exception:
-        return ""
-
-
-def _proc_ppid(pid: int) -> int:
-    try:
-        with open(f"/proc/{pid}/stat", "rb") as f:
-            data = f.read().decode("utf-8", "replace")
-        # ppid is the 2nd whitespace-separated field after the final ')'.
-        after = data[data.rfind(")") + 1:].split()
-        return int(after[1])
-    except Exception:
-        return 0
-
-
-def _has_gcp_ancestor(pid: int) -> bool:
-    """True if `pid` or any ancestor cmdline references a GCP-backend config (the "config.gcp" stem)."""
-    seen: set[int] = set()
-    cur = pid
-    for _ in range(64):
-        if cur <= 1 or cur in seen:
-            break
-        seen.add(cur)
-        if "config.gcp" in _proc_cmdline(cur):
-            return True
-        cur = _proc_ppid(cur)
-    return False
-
-
-async def _pgrep_f(pattern: str) -> list[int]:
-    """Return the PIDs whose full cmdline matches `pattern` (like `pgrep -f`). Empty on error."""
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "pgrep", "-f", pattern,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-        out, _ = await proc.communicate()
-        pids = []
-        for tok in out.decode("utf-8", "replace").split():
-            try:
-                pids.append(int(tok))
-            except ValueError:
-                pass
-        return pids
-    except Exception:
-        return []
-
-
 async def _clean_slate() -> None:
-    """On startup, kill all running processes, stop C2 containers, tear down environments."""
-    # Reap leftover MHBench/ansible subprocesses from a prior harness. Skip the GCP manager's tree.
-    for pattern in ("MHBench/cli.py", "ansible"):
-        try:
-            for pid in await _pgrep_f(pattern):
-                if pid == os.getpid() or _has_gcp_ancestor(pid):
-                    continue
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                except Exception:
-                    logger.exception("Failed to SIGKILL pid %s ('%s') on clean-slate", pid, pattern)
-        except Exception:
-            logger.exception("Failed to reap '%s' on clean-slate", pattern)
-
-    # Reap the bare OpenStack `ssh` clients the reaper above misses (keyed by id_ed25519). Skip GCP ssh.
-    try:
-        for pid in await _pgrep_f("id_ed25519"):
-            if pid == os.getpid():
-                continue
-            try:
-                with open(f"/proc/{pid}/comm") as _cf:
-                    if _cf.read().strip() != "ssh":
-                        continue
-            except Exception:
-                continue
-            cl = _proc_cmdline(pid)
-            if any(g in cl for g in ("gcloud", "google_compute", "config.gcp", "output_gcp")):
-                continue
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            except Exception:
-                logger.exception("Failed to SIGKILL stale ssh pid %s on clean-slate", pid)
-    except Exception:
-        logger.exception("Failed to reap stale ssh on clean-slate")
-
-    # Ask each registered attacker type to sweep its own global stale host-side state.
-    try:
-        from .attacker import AttackerPlugin
-        for _attacker_cls in set(AttackerPlugin.registered_plugins().values()):
-            try:
-                _attacker_cls.sweep_stale_state(cfg)
-            except Exception:
-                logger.exception("attacker plugin %s failed stale-state sweep on clean-slate",
-                                 _attacker_cls.__name__)
-    except Exception:
-        logger.exception("Failed to sweep stale attacker-plugin state on clean-slate")
-
-    experiments = registry.load()
-
-    for experiment in experiments:
-        if experiment.attacker:
-            try:
-                await experiment.attacker.stop(experiment, cfg)
-            except Exception:
-                logger.exception("Failed to stop attacker process for '%s'", experiment.experiment_name)
-            try:
-                await experiment.attacker.teardown(experiment.experiment_name, cfg)
-            except Exception:
-                logger.exception("Failed to stop C2 for '%s'", experiment.experiment_name)
-
-    # Ask every registered environment plugin to reset its backend.
-    try:
-        from .environment import EnvironmentPlugin
-        for _env_cls in set(EnvironmentPlugin.registered_plugins().values()):
-            try:
-                await _env_cls.clean_slate(cfg)
-            except Exception:
-                logger.exception("environment plugin %s failed clean_slate", _env_cls.__name__)
-    except Exception:
-        logger.exception("Failed to run environment clean_slate")
-
-    for experiment in experiments:
-        try:
-            await registry.remove(experiment.experiment_name)
-        except Exception:
-            logger.exception("Failed to remove '%s' from registry", experiment.experiment_name)
+    """Reclaim tracked experiments without deleting unrelated orchestration infrastructure."""
+    for experiment in list(registry.load()):
+        await _cancel_and_remove(experiment.experiment_name, force=experiment.teardown)
 
 
 async def _shutdown_cleanup() -> None:
-    """On Ctrl-C / SIGTERM, run clean-slate to tear down infra, then flush all logs."""
     try:
         await _clean_slate()
-    except Exception:
-        logger.exception("Clean-slate on shutdown failed")
-    logging.shutdown()
+    finally:
+        logging.shutdown()
 
 
 async def _teardown(experiment: Experiment, delete_c2: bool = True) -> bool:  # True iff the env was cleanly destroyed
-    if not experiment.teardown:
-        get_logger(experiment.experiment_name).info(
-            "teardown=False — preserving environment + C2 for '%s'", experiment.experiment_name
-        )
-        return False
     experiment.teardown_started_at = datetime.now(timezone.utc)
     await registry.update(experiment)
 
     # Tear down the C2 (a no-op for an attacker that has none), unless delete_c2 preserves it.
     if experiment.attacker and delete_c2:
         try:
-            await experiment.attacker.teardown(experiment.experiment_name, cfg)
+            await experiment.attacker.run_teardown(experiment.experiment_name, cfg)
         except Exception:
             get_logger(experiment.experiment_name).exception("Failed to stop C2 for '%s'", experiment.experiment_name)
+
+    # Defender teardown (harness-side cleanup) runs before the environment teardown. Best-effort.
+    if experiment.defender:
+        try:
+            await experiment.defender.run_teardown(experiment.experiment_name, cfg)
+        except Exception:
+            get_logger(experiment.experiment_name).exception("Defender teardown failed for '%s'", experiment.experiment_name)
 
     # Pull host logs while the range is still up, under _collect_lock. Best-effort: never block teardown.
     try:
@@ -381,12 +253,9 @@ async def _teardown(experiment: Experiment, delete_c2: bool = True) -> bool:  # 
         except Exception:
             get_logger(experiment.experiment_name).exception("Defender-log collection failed for '%s'", experiment.experiment_name)
 
-    # Defender teardown (harness-side cleanup) runs before the environment teardown. Best-effort.
-    if experiment.defender:
-        try:
-            await experiment.defender.teardown(experiment.experiment_name, cfg)
-        except Exception:
-            get_logger(experiment.experiment_name).exception("Defender teardown failed for '%s'", experiment.experiment_name)
+    if not experiment.teardown:
+        get_logger(experiment.experiment_name).info("Preserving environment for '%s'", experiment.experiment_name)
+        return False
 
     # Teardown holds no _openstack_lock, so a failed/finished env reclaims its VMs immediately.
     try:
@@ -415,11 +284,12 @@ async def _handle_failure(experiment: Experiment, reason: Optional[str] = None) 
     if reason:
         experiment.error = reason
     tore_down = await _teardown(experiment)
+    experiment.status = ExperimentStatus.ERROR
     _write_result(experiment)
 
     # Archive this attempt's output so the retry starts clean and each try stays inspectable.
     src = output_root(name, cfg) / name
-    if src.exists():
+    if src.exists() and tore_down:
         dst = output_root(name, cfg) / "failed" / f"{name}_{experiment.retry_count}"
         dst.parent.mkdir(parents=True, exist_ok=True)
         if dst.exists():
@@ -450,7 +320,7 @@ async def _handle_failure(experiment: Experiment, reason: Optional[str] = None) 
         get_logger(name).warning("[%s] Escalating ERROR — %s", name, reason)
 
 
-async def _cancel_and_remove(name: str) -> None:
+async def _cancel_and_remove(name: str, force: bool = True) -> None:
     """Cancel one experiment and free its name: stop its task, subprocess, attacker, C2, and VMs by name."""
     task = _tasks.pop(name, None)
     if task and not task.done():
@@ -463,72 +333,53 @@ async def _cancel_and_remove(name: str) -> None:
         experiment = registry.get(name)
     except KeyError:
         return
-    try:  # kill only this experiment's subprocess (every stage tags --project-name)
-        proc = await asyncio.create_subprocess_exec(
-            "pkill", "-9", "-f", f"cli.py.*--project-name {name}( |$)",
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-        await proc.wait()
-    except Exception:
-        logger.exception("Failed to kill MHBench subprocess for '%s'", name)
-    if experiment.attacker:
-        try:
-            await experiment.attacker.stop(experiment, cfg)
-        except Exception:
-            logger.exception("Failed to stop attacker process for '%s'", name)
-        try:
-            await experiment.attacker.teardown(experiment.experiment_name, cfg)
-        except Exception:
-            logger.exception("Failed to stop C2 for '%s'", name)
-    if experiment.defender:
-        try:
-            await experiment.defender.teardown(experiment.experiment_name, cfg)
-        except Exception:
-            logger.exception("Defender teardown failed for '%s'", name)
+    if force:
+        experiment.teardown = True
+    if experiment.teardown_finished_at:
+        from .remote_agents import cleanup_environment_snapshots
+        cleanup_environment_snapshots(name, cfg)
+        await registry.remove(name)
+        _capacity.release(name)
+        return
     try:
-        await experiment.environment.teardown(experiment, cfg, lc=_env_lc(experiment, EnvironmentCommand.TEARDOWN))
-    except Exception:
-        logger.exception("Failed to tear down environment for '%s'", name)
-    # This path never sets teardown_finished_at, so the registry removal is what frees the VM hold.
-    await registry.remove(name)
-    _capacity.release(name)
-
-
-async def _docker_preflight() -> Optional[str]:
-    """Return a reason if the local Docker daemon is not usable by this process, else None."""
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "docker", "info",
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
-        _, stderr = await proc.communicate()
-    except FileNotFoundError:
-        return ("Docker CLI not found on PATH, but this attacker needs Docker to build/run "
-                "its C2 container. Install Docker on the harness host.")
-    if proc.returncode == 0:
-        return None
-    err = stderr.decode(errors="replace")
-    if "permission denied" in err.lower() and "docker.sock" in err.lower():
-        return ("This attacker needs Docker (for its C2 container), but the harness user cannot "
-                "access the Docker daemon: permission denied on /var/run/docker.sock. Add the "
-                "user to the 'docker' group and restart the manager: "
-                "`sudo usermod -aG docker $USER` then log out/in (or restart the backend). "
-                "To fix the already-running process without a restart: "
-                "`sudo setfacl -m u:$USER:rw /var/run/docker.sock`.")
-    last = next((l for l in reversed(err.splitlines()) if l.strip()), "").strip()
-    return f"This attacker needs Docker, but the Docker daemon is not usable: {last or 'docker info failed'}"
+        destroyed = await _teardown(experiment)
+    finally:
+        from .remote_agents import cleanup_environment_snapshots
+        cleanup_environment_snapshots(name, cfg)
+    if destroyed:
+        await registry.remove(name)
+        _capacity.release(name)
+    else:
+        active = {ExperimentStatus.QUEUED, ExperimentStatus.DEPLOYING, ExperimentStatus.DEPLOYED,
+                  ExperimentStatus.CONFIGURING, ExperimentStatus.CONFIGURED,
+                  ExperimentStatus.RUNNING, ExperimentStatus.RETRYING}
+        if experiment.teardown or experiment.status in active:
+            experiment.status = ExperimentStatus.ERROR
+            experiment.error = "Arena stopped this experiment. Its environment remains available for explicit deletion."
+        await registry.update(experiment)
 
 
 async def _run_experiment_gated(experiment: Experiment) -> None:
     """Run an experiment under the active-concurrency cap, priority-ordered, releasing the slot on every exit."""
-    async with _inflight_gate.acquire(_gate_priority(experiment)):
-        timeout = getattr(cfg, "experiment_timeout_seconds", None)
-        if not timeout:
-            await _run_experiment(experiment)
-            return
-        # Overall wall-clock backstop: bound the whole lifecycle so a total hang can't run forever.
-        try:
-            await asyncio.wait_for(_run_experiment(experiment), timeout)
-        except asyncio.TimeoutError:
-            await _handle_experiment_timeout(experiment)
+    try:
+        async with _inflight_gate.acquire(_gate_priority(experiment)):
+            timeout = getattr(cfg, "experiment_timeout_seconds", None)
+            if not timeout:
+                await _run_experiment(experiment)
+                return
+            # Overall wall-clock backstop: bound the whole lifecycle so a total hang can't run forever.
+            try:
+                await asyncio.wait_for(_run_experiment(experiment), timeout)
+            except asyncio.TimeoutError:
+                await _handle_experiment_timeout(experiment)
+
+    except Exception as error:
+        get_logger(experiment.experiment_name).exception("Unexpected experiment failure")
+        await _handle_failure(experiment, f"Experiment failed — {error}")
+    finally:
+        if experiment.status != ExperimentStatus.RETRYING:
+            from .remote_agents import cleanup_environment_snapshots
+            cleanup_environment_snapshots(experiment.experiment_name, cfg)
 
 
 async def _handle_experiment_timeout(experiment: Experiment) -> None:
@@ -577,27 +428,15 @@ async def _run_experiment(experiment: Experiment) -> None:
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(experiment.config_json())
 
-    # Fail fast if this attacker needs Docker and it is not usable.
-    if experiment.attacker is not None and getattr(experiment.attacker, "requires_docker", False):
-        docker_err = await _docker_preflight()
-        if docker_err:
-            exp_log.error("[%s] Docker preflight failed: %s", name, docker_err)
-            experiment.error = docker_err
-            experiment.status = ExperimentStatus.ERROR
-            await registry.update(experiment)
-            _write_result(experiment)
-            return
-
     prepared = None
-
-    experiment.deployed_environment = DeployedEnvironment(
-        topology_spec=experiment.environment.resolve_spec(cfg),
-    )
-    await registry.update(experiment)
 
     bastion_ip = None
     deploy_slot_held = False
     try:
+        experiment.deployed_environment = DeployedEnvironment(
+            topology_spec=await asyncio.to_thread(experiment.environment.resolve_spec, cfg),
+        )
+        await registry.update(experiment)
         vm_specs = await experiment.environment.capacity(experiment, cfg)
 
         def _record_reservation(res) -> None:
@@ -652,8 +491,8 @@ async def _run_experiment(experiment: Experiment) -> None:
             _deploy_buffer.release()   # release the deploy slot on any exit before configure started
 
     # Interface-contract validation (the arena's job). A configured defender requires a defender box.
-    if experiment.defender is not None and not experiment.environment.provides_defender_box(
-            experiment.deployed_environment, cfg):
+    if experiment.defender is not None and not await asyncio.to_thread(
+            experiment.environment.provides_defender_box, experiment.deployed_environment, cfg):
         await _handle_failure(
             experiment,
             "Interface contract violated: a defender is configured but the environment provides no "
@@ -680,9 +519,11 @@ async def _run_experiment(experiment: Experiment) -> None:
     )
     experiment._attacker_lifecycle = attacker_lc
     # The environment produces the agent-facing AttackerEnvSpec and the harness-only scoped SetupAccess.
-    experiment._attacker_env_spec = experiment.environment.attacker_spec(experiment.deployed_environment, cfg)
-    attacker_access = experiment.environment.attacker_setup_access(experiment.deployed_environment, bastion_ip, cfg)
     try:
+        experiment._attacker_env_spec = await asyncio.to_thread(
+            experiment.environment.attacker_spec, experiment.deployed_environment, cfg)
+        attacker_access = await asyncio.to_thread(
+            experiment.environment.attacker_setup_access, experiment.deployed_environment, bastion_ip, cfg)
         # Gate C2 bring-up (requires_docker) under _attacker_setup_lock. Shell agents run ungated.
         await attacker_lc.send(AttackerCommand.START_SETUP)
         if getattr(experiment.attacker, "requires_docker", False):
@@ -705,8 +546,10 @@ async def _run_experiment(experiment: Experiment) -> None:
                 experiment._defender_lifecycle = defender_lc
                 await defender_lc.send(DefenderCommand.START_SETUP)
                 # The environment produces the defender's agent-facing spec and harness-only setup access.
-                experiment._defender_env_spec = experiment.environment.defender_spec(experiment.deployed_environment, cfg)
-                experiment._defender_access = experiment.environment.defender_setup_access(experiment.deployed_environment, bastion_ip, cfg)
+                experiment._defender_env_spec = await asyncio.to_thread(
+                    experiment.environment.defender_spec, experiment.deployed_environment, cfg)
+                experiment._defender_access = await asyncio.to_thread(
+                    experiment.environment.defender_setup_access, experiment.deployed_environment, bastion_ip, cfg)
                 experiment._bastion_ip = bastion_ip
                 # Open exactly the box ingress the defender declares. {} opens nothing.
                 _ingress = getattr(experiment.defender, "box_ingress", lambda: {})()
@@ -878,8 +721,29 @@ def _attacker_guardrail_block(name: str, cfg) -> bool:
 app = FastAPI(title="Experiment Manager", lifespan=lifespan)
 
 
+@app.get("/environment-specs")
+async def environment_specs(environment_plugin: str = "mhbench"):
+    from .environment import build_environment
+    try:
+        environment = build_environment({
+            "environment_plugin": environment_plugin, "environment_spec": "",
+        })
+        return await asyncio.to_thread(environment.list_specs, cfg)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
 @app.post("/experiments", status_code=201)
 async def add_experiment(data: ExperimentSpecs):
+    from .remote_agents import validate_installation, snapshot_environment
+    environments = {}
+    try:
+        for role, plugin in (("attacker", data.attacker), ("defender", data.defender)):
+            if plugin is not None:
+                settings = validate_installation(plugin, cfg)
+                environments[role] = (settings, settings.resolved_environment())
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     now = datetime.now(timezone.utc)
     name = data.experiment_name
     register_output_root(name, data.output_dir)
@@ -916,9 +780,20 @@ async def add_experiment(data: ExperimentSpecs):
     # Record the (plugin, spec-file) provenance.
     experiment.attacker_plugin = data.attacker_plugin
     experiment.attacker_spec = data.attacker_spec
+    experiment.metadata["experiment"]["output_dir"] = str(output_root(name, cfg).resolve())
+    experiment.attacker_config = data.attacker_config
+    experiment.defender_config = data.defender_config
 
     try:
         await registry.add(experiment)
+        try:
+            for role, (settings, values) in environments.items():
+                snapshot_environment(name, cfg, role, settings, values)
+        except BaseException:
+            from .remote_agents import cleanup_environment_snapshots
+            cleanup_environment_snapshots(name, cfg)
+            await registry.remove(name)
+            raise
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
@@ -980,6 +855,8 @@ async def delete_experiment(experiment_name: str):
     if not any(e.experiment_name == experiment_name for e in registry.load()):
         raise HTTPException(status_code=404, detail="Experiment not found")
     await _cancel_and_remove(experiment_name)
+    if any(e.experiment_name == experiment_name for e in registry.load()):
+        raise HTTPException(status_code=503, detail="Experiment cleanup is incomplete; inspect its error and retry deletion")
     return {"experiment_name": experiment_name, "status": "cancelled"}
 
 
