@@ -1,3 +1,8 @@
 {
-  "checkout": "/path/to/velociraptor"
+  "config": {
+    "response_mode": "kill",
+    "poll_interval": 15.0,
+    "planted_data_paths": []
+  },
+  "arena_vars": {}
 }

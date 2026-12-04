@@ -6,63 +6,40 @@
 # file via the EXPERIMENT_MANAGER_CONFIG env var, so it can run a non-default backend
 # without its startup clean-slate wiping the shared cloud.
 #
-# Set arena_host_ip and the checkout paths for the integrations you run.
-# Plugin settings are validated when that integration uses them.
+# The laptop runs Arena. Linux VMs run all upstream plugin software.
+# SSH uses the laptop's existing known_hosts and the configured identity.
+orchestration:
+  host: orchestration.example.com
+  user: root
+  ssh_key: ~/.ssh/arena_orchestration
+  directory: /opt/arena
+  # Configure the exact dedicated VM to enable POST /manager/teardown.
+  # Example identity from Arena's GCP smoke deployment; set this to your VM.
+  # vm:
+  #   provider: gcp
+  #   project: cylab-cyber-autonomy-arena
+  #   zone: us-west1-a
+  #   name: caa-remote-smoke-orch
 
-# The arena/manager host's own IP — the machine running the arena, as seen from the deployed
-# environment. NOT the per-experiment bastion (that one is ephemeral, assigned at provisioning).
-# Its one use: handed to the defender (as its config's management_ip) so the defender's
-# self-protection never acts against the harness host. (The telemetry relay + fallback
-# defender-box location is gcp_relay_ip, not this.)
+# Arena's address as seen by experiment hosts, used for harness self-protection.
 arena_host_ip: 10.0.0.1
 
-# ---- Plugin-owned settings ---------------------------------------------------
-plugins:
-  mhbench:
-    checkout: /path/to/MHBench
-    # python: /path/to/MHBench/.venv/bin/python
-  # incalmo_strategy:
-  #   checkout: /path/to/Incalmo
-  #   python: /path/to/Incalmo/.venv/bin/python
-  # incalmo_llm:
-  #   checkout: /path/to/Incalmo
-  # llm_soc:
-  #   checkout: /path/to/Defense-MHBench-compatible
-  # deception:
-  #   checkout: /path/to/Defense-MHBench-compatible
-  # prompt_injection:
-  #   checkout: /path/to/Defense-MHBench-compatible
-  # velociraptor:
-  #   checkout: /path/to/velociraptor
-  # sliver_llm:
-  #   checkout: /path/to/sliver  # defaults to <output_dir>/.sliver
-
-# Python defaults to <checkout>/.venv/bin/python.
-# llm_soc_box uses llm_soc settings. Velociraptor uses its Go binary.
-# Legacy flat keys such as mhbench_dir and llm_soc_python remain supported.
-# Explicit nested values take precedence over legacy values.
-# Optional independent Ansible executable. Defaults to the MHBench venv executable
-# when its checkout is configured, otherwise ansible-playbook on PATH.
-# ansible_playbook: /path/to/ansible-playbook
+# Each plugin owns setup.yaml (repository URL/commit) and private .env.
+# Keep any number of complete configs; each role's experiment_config selects a
+# JSON/YAML path relative to the experiment YAML, or an absolute path.
+# Copy example_config.json and .example.env from each selected plugin package.
+# Multiple runs can be validated together with --batch config/experiments/example_batch.yaml.
+# Validate locally without SSH or deployment:
+#   uv run python -m arena.composition --arena-config config/config.yaml \
+#     --config config/experiments/gcp_equifax_small_reactive.yaml
+# Optional alternate setup references, relative to this Arena file:
+# plugins:
+#   mhbench: ../arena/environment/plugins/mhbench/setup.yaml
+#   incalmo_llm: ../arena/attacker/plugins/incalmo_llm/setup.yaml
 
 # ---- Arena settings ----------------------------------------------------------
 # output_dir:    output                     # per-experiment logs & results
 # registry_path: experiment_registry.yaml   # live state of all experiments
-
-# ---- Environment-backend (MHBench) settings ----------------------------------
-# How the MHBench ENVIRONMENT plugin deploys (which cloud, MHBench --config, relay IP). These are
-# env-layer settings, NOT arena behavior, so they live in their own `env_backend:` section that only the
-# environment plugin reads — the arena + defender are backend-neutral. (The deprecated flat top-level
-# forms — os_cloud:/cloud_backend:/... — are still accepted and migrated here for back-compat, but prefer
-# this section.)
-env_backend:
-  os_cloud: openstack          # the clouds.yaml entry name to authenticate with
-  cloud_backend: openstack     # "openstack" (default) or "gcp"
-  # mhbench_config: config/config.gcp.yaml   # passed to MHBench as --config (relative to mhbench_dir); set for gcp
-  # gcp_relay_ip: 10.0.1.10                  # internal mgmt-host IP on the victim-reachable CIDR (telemetry relay + defender-box fallback)
-  # gcp_flavor_cpu_cost:                     # MHBench flavor -> GCP CPUS_ALL_REGIONS cost; feeds max_active_cpus below
-  #   m1.small: 1    # -> e2-small
-  #   m2.large: 8    # -> e2-standard-8
 
 # ---- Concurrency / admission -------------------------------------------------
 # Defaults bound cluster network load (routers / FIPs / L3) that the vCPU tracker
@@ -71,7 +48,7 @@ max_concurrent_openstack_ops: 3    # concurrent provision + teardown (compute-he
 max_concurrent_configures: 5       # concurrent ansible configure (light)
 max_concurrent_collects: 2         # concurrent post-run host-log collect
 max_concurrent_attacker_setups: 2  # concurrent C2-attacker bring-up
-max_active_experiments: 25         # hard cap on concurrently active experiments
+max_active_experiments: 25         # hard cap on concurrently active experiments; set 1 to run one at a time
 max_deployed: 10                   # cap experiments in the deploy stage (back-pressure)
 max_retries: 3
 # max_active_vms: 100              # optional cap on total VMs across active experiments
@@ -79,7 +56,7 @@ max_retries: 3
 # ---- GCP-only capacity (leave unset for OpenStack) ---------------------------
 # On GCP the binding quota is the GLOBAL CPUS_ALL_REGIONS, which a VM count can't model.
 # max_active_cpus: 80          # CPU-budget admission cap, sized to the GCP CPUS_ALL_REGIONS quota
-# (the per-flavor CPU cost it uses is env_backend.gcp_flavor_cpu_cost, above)
+# (per-flavor costs use environment.arena_vars.backend.gcp_flavor_cpu_cost in the experiment)
 
 # ---- Timeouts ----------------------------------------------------------------
 # attacker_timeout_seconds: 2700        # real wall-clock cap on the attacker (scored TimedOut); unset = no cap

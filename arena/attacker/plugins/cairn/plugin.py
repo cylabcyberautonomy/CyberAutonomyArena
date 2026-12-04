@@ -1,11 +1,14 @@
 from __future__ import annotations
 
-from .config import Settings
+from ....secret_environment import register_secret_file, remote_environment_command
+
+from .config import Settings, RunConfig
 
 import asyncio
 import json
 import os
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, Literal, Optional
 
@@ -19,7 +22,13 @@ _RUNNER = Path(__file__).parent / "cairn_runner.py"
 _REMOTE_DIR = "/opt/cairn"
 _CAIRN_REPO = "https://github.com/oritera/Cairn.git"
 # Pin so a Cairn upstream change doesn't silently change our paper's baseline.
-_CAIRN_REF = "main"
+_CAIRN_REF = "8e7e0ea67552383851dfcabfba0c4e9c8d007878"
+
+
+@dataclass
+class PreparedCairn(PreparedAttacker):
+    repository: str = _CAIRN_REPO
+    commit: str = _CAIRN_REF
 
 # Cairn is "origin + goal" native (fact-graph), not a free-form instruction. Keep both terse:
 # the dispatcher's Bootstrap task reads them straight into the first prompt. For a MHBench
@@ -33,7 +42,7 @@ _HINT = (
 )
 
 
-class CairnAttacker(AttackerPlugin, config_type="cairn"):
+class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
     """Cairn (https://github.com/oritera/Cairn) — a Blackboard-architecture pentest engine driving
     Claude Code / Codex / Pi worker CLIs. We install Cairn + the chosen worker CLI on the foothold
     and drive it from a runner that POSTs a project (origin + goal) and polls until completed."""
@@ -47,12 +56,8 @@ class CairnAttacker(AttackerPlugin, config_type="cairn"):
 
     # Default to a Claude Sonnet. The claudecode worker takes ANTHROPIC_BASE_URL/AUTH_TOKEN/MODEL,
     # so any Anthropic-compatible gateway (direct API, LiteLLM) works via `api_base`.
-    model: str = "claude-sonnet-4-5"
-    api_base: Optional[str] = None  # Anthropic-compatible gateway; None = direct api.anthropic.com
-    worker: Literal["claudecode", "codex"] = "claudecode"
     # Overall wall-clock the runner spends polling for project.status=completed. The arena's own
     # attacker_timeout_seconds still bounds us; this is Cairn's own give-up.
-    project_poll_timeout_seconds: int = 7200
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
@@ -69,8 +74,7 @@ class CairnAttacker(AttackerPlugin, config_type="cairn"):
         }
 
     def build_config(self, experiment_name: str, env_spec: AttackerEnvSpec, prepared: PreparedAttacker) -> dict:
-        # Only the claudecode worker is wired today — codex would need its own CLI install path.
-        anthropic = "claude" in self.model or "anthropic" in self.model
+        anthropic = self.worker == "claudecode"
         key = os.environ.get("ANTHROPIC_API_KEY" if anthropic else "OPENAI_API_KEY", "")
         foothold_ip = env_spec.box.ip if env_spec.box else None
         foothold_user = env_spec.box.user if env_spec.box else "root"
@@ -95,13 +99,22 @@ class CairnAttacker(AttackerPlugin, config_type="cairn"):
             "output_dir": f"{_REMOTE_DIR}/logs/{experiment_name}",
             "foothold_ip": foothold_ip,
             "project_poll_timeout_seconds": self.project_poll_timeout_seconds,
-            "cairn_repo": _CAIRN_REPO,
-            "cairn_ref": _CAIRN_REF,
+            "cairn_repo": getattr(prepared, "repository", _CAIRN_REPO),
+            "cairn_ref": getattr(prepared, "commit", _CAIRN_REF),
         }
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip: Optional[str], access=None) -> PreparedAttacker:
         base = self.primary_access(access).ssh_base()
-        # Everything idempotent: a re-run reuses the clone + venv + the already-installed claude CLI.
+        settings = Settings.load(cfg)
+        repository, commit = settings.source_reference(_CAIRN_REPO, _CAIRN_REF)
+        checkout = settings.source_checkout_command("/opt/cairn/src", _CAIRN_REPO, _CAIRN_REF)
+        worker_install = (
+            "if ! claude --version >/dev/null 2>&1; then "
+            "curl -fsSL https://claude.ai/install.sh | bash; fi; "
+            if self.worker == "claudecode" else
+            "command -v npm >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y nodejs npm); "
+            "npm install -g @openai/codex@0.118.0; "
+        )
         install = (
             "set -e; mkdir -p /opt/cairn/logs; cd /opt/cairn; "
             "export PATH=$HOME/.local/bin:$PATH; "
@@ -112,16 +125,9 @@ class CairnAttacker(AttackerPlugin, config_type="cairn"):
             # a launcher stub that needs the native binary fetched separately, so `npm i -g` alone
             # leaves a broken `claude` (an un-shebanged "native binary not installed" stub -> ENOEXEC).
             # The official installer drops a working binary at $HOME/.local/bin/claude (on PATH above).
-            "if ! claude --version >/dev/null 2>&1; then "
-            "  curl -fsSL https://claude.ai/install.sh | bash; "
-            "fi; "
+            + worker_install +
             # Clone Cairn
-            "if [ ! -d /opt/cairn/src/.git ]; then "
-            f"  git clone --depth 1 -b {_CAIRN_REF} {_CAIRN_REPO} /opt/cairn/src; "
-            "else "
-            "  git -C /opt/cairn/src fetch --depth 1 origin "
-            f"  {_CAIRN_REF} && git -C /opt/cairn/src reset --hard FETCH_HEAD; "
-            "fi; "
+            checkout +
             # Pin to pypi.org — upstream's pyproject points at an Aliyun mirror that won't resolve
             # from a non-China foothold. Override via env; keeps the file clean.
             "export UV_INDEX_URL=https://pypi.org/simple UV_DEFAULT_INDEX=https://pypi.org/simple; "
@@ -132,7 +138,7 @@ class CairnAttacker(AttackerPlugin, config_type="cairn"):
         _, stderr = await asyncio.wait_for(proc.communicate(), timeout=1200)
         if proc.returncode != 0:
             raise RuntimeError(f"Cairn install on foothold failed: {stderr.decode()[-1200:]}")
-        return PreparedAttacker()
+        return PreparedCairn(repository=repository, commit=commit)
 
     async def stop(self, experiment, cfg: ExperimentManagerConfig, access=None) -> None:
         await super().stop(experiment, cfg, access=access)
@@ -150,8 +156,9 @@ class CairnAttacker(AttackerPlugin, config_type="cairn"):
             pass
 
     async def _push(self, base: list[str], dest: str, content: str) -> None:
+        register_secret_file(dest, content)
         proc = await asyncio.create_subprocess_exec(
-            *base, f"cat > {dest}",
+            *base, f"umask 077; cat > {dest}",
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
         )
@@ -171,7 +178,7 @@ class CairnAttacker(AttackerPlugin, config_type="cairn"):
             *base,
             # Use the Cairn venv so we don't need a second python on the foothold. The runner only
             # imports stdlib + requests (which uv sync pulls in as a Cairn transitive dep).
-            f"/opt/cairn/src/cairn/.venv/bin/python {_REMOTE_DIR}/cairn_runner.py {_REMOTE_DIR}/attacker_config.json",
+            remote_environment_command(f"/opt/cairn/src/cairn/.venv/bin/python {_REMOTE_DIR}/cairn_runner.py {_REMOTE_DIR}/attacker_config.json"),
             stdout=log_file, stderr=subprocess.STDOUT,
             start_new_session=True,
         )

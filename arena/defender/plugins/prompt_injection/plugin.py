@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from .config import Settings
+from ....secret_environment import remember_config, register_secret_file
+
+from .config import Settings, RunConfig
 
 import asyncio
 import json
@@ -35,7 +37,7 @@ class PreparedPromptInjection(PreparedDefender):
     env_action_token: Optional[str] = None
 
 
-class PromptInjectionDefenderPlugin(DefenderPlugin, config_type="prompt_injection"):
+class PromptInjectionDefenderPlugin(RunConfig, DefenderPlugin, config_type="prompt_injection"):
     """Deploys decoy hosts and honey-credentials whose names and contents are a prompt-injection payload aimed at an LLM attacker."""
 
     type: Literal["prompt_injection"]
@@ -44,10 +46,8 @@ class PromptInjectionDefenderPlugin(DefenderPlugin, config_type="prompt_injectio
     uses_env_actions = True                            # issues env-actions (decoy deploy)
     # Default StaticLayeredAll, not the reactive AIAttackerDetection, which confounds all-channels with
     # reactive timing and once crashed on honeySSHService. AIAttackerDetection stays selectable below.
-    strategy: str = "StaticLayeredAll"
     # Num decoys / honey credentials to plant, read via arsenal.storage. Empty falls back to a third of the
     # defended hosts. Set it to match the deception arm, or the two arms are not comparable.
-    arsenal: dict[str, int] = {}
     @field_validator("strategy", mode="before")
     @classmethod
     def _normalize_strategy(cls, value):
@@ -146,6 +146,7 @@ class PromptInjectionDefenderPlugin(DefenderPlugin, config_type="prompt_injectio
         self._clear_ready_marker(experiment_name, cfg)
         proc = await self._launch_runner(config_path, experiment_name, cfg)
         _PROCS[experiment_name] = proc
+        experiment.defender_pid = proc.pid
         await self._wait_local_ready(experiment_name, cfg, proc)
         return prepared
 
@@ -248,6 +249,7 @@ class PromptInjectionDefenderPlugin(DefenderPlugin, config_type="prompt_injectio
         if not access or not access.get("ssh_key"):
             raise RuntimeError(f"defender box {box_ip} present but no SetupAccess with an ssh_key")
         key = os.path.expanduser(access["ssh_key"])
+        register_secret_file("/root/scoped_key", Path(key).read_text())
         common = shlex.split(access.get("ssh_common_args") or "")
         user = access.get("user", "root")
         port = str(access.get("port", 22))
@@ -269,7 +271,7 @@ class PromptInjectionDefenderPlugin(DefenderPlugin, config_type="prompt_injectio
         subprocess.run([*ssh_base, target, "cat > /root/box_agent_agent.py"],
                        input=agent_src.read_text(), text=True, check=True, timeout=60)
         # 2. ship the scoped key the box agent's AnsibleRunner uses to reach victims (box -> victim direct).
-        subprocess.run([*ssh_base, target, "cat > /root/scoped_key && chmod 600 /root/scoped_key"],
+        subprocess.run([*ssh_base, target, "umask 077; cat > /root/scoped_key && chmod 600 /root/scoped_key"],
                        input=Path(key).read_text(), text=True, check=True, timeout=60)
         # 3. write + ship the box-agent config.
         token = secrets.token_urlsafe(24)
@@ -280,7 +282,9 @@ class PromptInjectionDefenderPlugin(DefenderPlugin, config_type="prompt_injectio
             "es_address": f"http://{box_ip}:9200",
             "es_index": cfgd.get("sysflow_index", "sysflow"),
         }
-        subprocess.run([*ssh_base, target, "cat > /root/box_agent_config.json"],
+        remember_config(box_cfg)
+        register_secret_file("/root/box_agent_config.json", _json.dumps(box_cfg))
+        subprocess.run([*ssh_base, target, "umask 077; cat > /root/box_agent_config.json"],
                        input=_json.dumps(box_cfg), text=True, check=True, timeout=60)
         # 4. ship + run the install/start script (idempotent).
         script = (Path(__file__).parent / "box_agent_install.sh").read_text()

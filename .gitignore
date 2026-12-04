@@ -27,3 +27,20 @@ submitted_specs/
 
 # Offline scoring/analysis tools — parked locally, not shipped (for now!)
 /scoring/
+
+# User-authored plugin runtime configurations
+/arena/*/plugins/*/config.json
+
+# Plugin-owned repository and experiment configuration inputs
+# Keep all local config files private, including files whose names fail lint.
+/arena/*/plugins/*/*.json
+/arena/*/plugins/*/*.yaml
+/arena/*/plugins/*/*.yml
+!/arena/*/plugins/*/example_*.json
+!/arena/*/plugins/*/example_*.yaml
+!/arena/*/plugins/*/example_*.yml
+/arena/*/plugins/*/repository-config.*
+.env
+*.env
+!example.env
+!.example.env

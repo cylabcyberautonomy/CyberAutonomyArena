@@ -55,12 +55,12 @@ SHUTDOWN_GRACE_SECONDS = 30
 
 
 def _write_dispatch_yaml() -> None:
-    """Render dispatch.yaml for local-mode (claudecode worker)."""
-    anthropic = "claude" in CFG["model"] or "anthropic" in CFG["model"]
+    """Render the worker environment required by Cairn's local dispatcher."""
+    anthropic = CFG["worker"] == "claudecode"
     base_url = CFG.get("api_base") or ("https://api.anthropic.com" if anthropic else "https://api.openai.com/v1")
     key_var = "ANTHROPIC_AUTH_TOKEN" if anthropic else "OPENAI_API_KEY"
-    base_var = "ANTHROPIC_BASE_URL" if anthropic else "OPENAI_BASE_URL"
-    model_var = "ANTHROPIC_MODEL" if anthropic else "OPENAI_MODEL"
+    base_var = "ANTHROPIC_BASE_URL" if anthropic else "CODEX_BASE_URL"
+    model_var = "ANTHROPIC_MODEL" if anthropic else "CODEX_MODEL"
     doc = {
         "server": SERVER_URL,
         "runtime": {
@@ -80,7 +80,7 @@ def _write_dispatch_yaml() -> None:
         },
         "local": {"workspace_root": "/opt/cairn/workspaces", "completed_action": "keep"},
         "workers": [{
-            "name": "local-claude",
+            "name": "local-" + CFG["worker"],
             "type": CFG["worker"],
             "task_types": ["bootstrap", "reason", "explore"],
             "max_running": 2,

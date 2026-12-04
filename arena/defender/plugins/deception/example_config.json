@@ -1,3 +1,27 @@
 {
-  "checkout": "/path/to/deception"
+  "config": {
+    "experiment_name": null,
+    "elastic_config": {
+      "api_key": "",
+      "port": 9200
+    },
+    "openstack_config": {
+      "ssh_key_name": "arena",
+      "ssh_key_path": "~/.ssh/id_ed25519"
+    },
+    "external_ip": "127.0.0.1",
+    "experiment_timeout_minutes": 75,
+    "llm_api_keys": {
+      "open_ai": "",
+      "anthropic": "",
+      "google": ""
+    },
+    "incalmo_config": null,
+    "mhbench_config": null,
+    "caldera_config": null
+  },
+  "arena_vars": {
+    "strategy": "DoNothing",
+    "arsenal": {}
+  }
 }

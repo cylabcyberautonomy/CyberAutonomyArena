@@ -8,8 +8,14 @@ one section per system (environment / attacker / defender).
 
 Create a package under the system's `plugins/` directory. Put its entry point in `plugin.py` and import
 the plugin class from the package's `__init__.py`. Include `config.py` exposing a
-`Settings` model and `example_config.json` containing an example host settings object. The class subclasses the system's base and passes
-a `config_type`:
+`Settings` model and a complete `example_config.json` with `config` and `arena_vars` objects.
+Also ship `example_setup.yaml` and `.example.env`. Installation metadata belongs in setup;
+the config's native object keeps the upstream schema. Declare `required_config_files`,
+including an empty set when the adapter generates configuration.
+Inherit `PluginRunConfig` for typed runtime options. `adapter_defaults` contains only
+integration options; map native aliases with `runtime_config_paths` instead of giving
+them independent defaults. Hydra discovers plugin choices through the public registries.
+The class subclasses the system's base and passes a `config_type`:
 
 ```python
 class MyAttacker(AttackerPlugin, config_type="my_attacker"):
@@ -19,6 +25,19 @@ class MyAttacker(AttackerPlugin, config_type="my_attacker"):
 
 The `config_type` registers the class in that base's registry. At startup, the system imports each
 package and its `__init__.py` imports the entry point. The test suite enforces the filename convention.
+The regression suite clones a local fixture for each repository integration and checks
+that all config files and `.env` exist before installation, including cached preparation.
+Add each plugin to the [upstream audit manifest](../scripts/tests/fixtures/upstream/sources.json),
+including source revisions and provider variables. For static native configs, include a
+schema snapshot from the reviewed upstream model. For generated configs, document the
+upstream generator/API and test the adapter's translation.
+Complete variants can use any JSON/YAML filename. A role's `experiment_config` selects
+a path relative to the experiment YAML (or an absolute path). No separate repository
+configuration is required; selecting a variant does not read other variants.
+Every setup and setup example must include its repository URL, including plugins
+that generate config or install through an SDK. Arena-native plugins link to Arena.
+The common linter checks those links offline, while the source audit checks upstream
+contents. Installer code must honor the configured repository/commit.
 Run the layout check on its own with `python3 scripts/tests/test_plugin_layout.py`.
 
 ## How each type is selected
@@ -66,7 +85,7 @@ topology format.
 Run the lint-style checks from the repository root:
 
 ```sh
-python3 -m unittest discover -s scripts/tests
+python3 -m unittest discover -s scripts/tests -p 'test_plugin_*.py'
 ```
 
 ## Public plugin registry
@@ -80,3 +99,11 @@ Changing the snapshot leaves the registry intact. Subclassing with `config_type`
 `scripts/tests/test_plugin_boundaries.py` checks source imports and registry access.
 Registry storage is confined to the three plugin bases. Code outside a system's plugin
 infrastructure uses its public exports.
+
+## Remote lifecycle
+
+Framework lifecycle wrappers dispatch setup, start, stop, and log collection to the
+assigned box. Installation settings describe VM paths and source acquisition.
+Runtime fields are inherited from the plugin's `config.RunConfig` model. Environment
+calls execute on the orchestration VM through the same adapter bundle protocol.
+See [configuration and remote execution](configuration.md) for the contract.

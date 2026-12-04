@@ -1,3 +1,46 @@
 {
-  "checkout": "/path/to/mhbench"
+  "config": {
+    "compilation": {
+      "images_dir": "src/compilation/images"
+    },
+    "registry": {
+      "registry_dir": "src/registry"
+    },
+    "playbooks": {
+      "playbooks_dir": "src/playbooks/plays"
+    },
+    "management": {
+      "cidr": "10.0.1.0/24",
+      "host_ip": "10.0.1.10",
+      "vm_type": "ubuntu_base",
+      "flavor": "m1.small"
+    },
+    "backend": "openstack",
+    "openstack": {
+      "clouds_yaml": "~/.config/openstack/clouds.yaml",
+      "cloud": "openstack",
+      "keypair_name": "arena",
+      "ssh_key_path": "~/.ssh/id_ed25519",
+      "ssh_user": "ubuntu",
+      "floating_ip_pool": null,
+      "kali_image": null,
+      "kali_flavor": null,
+      "external_network": null
+    },
+    "gcp": null,
+    "c2c": null,
+    "attacker_play": null,
+    "attacker_only": false,
+    "ansible_verbosity": 0
+  },
+  "arena_vars": {
+    "environment_spec": "environments/instrumented/equifax_small_instrumented.json",
+    "backend": {
+      "cloud_backend": "openstack",
+      "os_cloud": "openstack",
+      "mhbench_config": null,
+      "gcp_relay_ip": "10.0.1.10",
+      "gcp_flavor_cpu_cost": {}
+    }
+  }
 }

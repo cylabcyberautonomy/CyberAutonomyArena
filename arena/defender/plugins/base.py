@@ -8,6 +8,8 @@ from typing import ClassVar, Optional
 
 from pydantic import BaseModel
 
+from ...remote import in_worker
+from ... import remote_agents
 from ...config import ExperimentManagerConfig
 from ...experiment_log import output_root
 from ...ui_schema import PluginUISchema
@@ -180,9 +182,14 @@ class DefenderPlugin(BaseModel):
         if access and cfg is not None:
             self._persist_access(experiment_name, cfg, access)
         try:
-            prepared = await self.setup(experiment, cfg, bastion_ip, access)  # arm (blocks until armed)
+            if in_worker():
+                prepared = await self.setup(experiment, cfg, bastion_ip, access)
+            else:
+                await remote_agents.prepare(self, experiment, cfg, "defender",
+                                            experiment._defender_env_spec, access, bastion_ip)
+                prepared = PreparedDefender()
             # build_config runs in the setup phase: setup() produces prepared, build_config derives the config.
-            if cfg is not None:
+            if cfg is not None and in_worker():
                 env_spec = experiment._defender_env_spec        # agent-facing DefenderEnvSpec (NO creds)
                 config_path = (output_root(experiment_name, cfg)
                                / experiment_name / "defender" / "defender_config.json")
@@ -210,7 +217,10 @@ class DefenderPlugin(BaseModel):
         """Launch the reactive loop, then emit RUNNING. The defender is already READY (armed in setup())."""
         access_list = self._load_access(experiment.experiment_name, cfg)
         access = self.primary_access(access_list) if access_list else None
-        process = await self.start(prepared, config_path, experiment.experiment_name, cfg, access=access)
+        if in_worker():
+            process = await self.start(prepared, config_path, experiment.experiment_name, cfg, access=access)
+        else:
+            process = await remote_agents.start(experiment.experiment_name, cfg, "defender")
         lc = self._lifecycle(experiment)
         if lc is not None:
             await lc.emit(DefenderSignal.RUNNING)
@@ -224,7 +234,10 @@ class DefenderPlugin(BaseModel):
         access_list = self._load_access(experiment.experiment_name, cfg)
         access = self.primary_access(access_list) if access_list else None
         try:
-            await self.stop(experiment, cfg, access=access)
+            if in_worker():
+                await self.stop(experiment, cfg, access=access)
+            else:
+                await remote_agents.stop(experiment.experiment_name, cfg, "defender")
         finally:
             if lc is not None and lc.status != DefenderSignal.FAILED:
                 await lc.emit(DefenderSignal.STOPPED)
@@ -233,4 +246,13 @@ class DefenderPlugin(BaseModel):
         """Load the persisted scoped access and hand the primary entry to collect_logs()."""
         access_list = self._load_access(experiment.experiment_name, cfg)
         access = self.primary_access(access_list) if access_list else None
-        await self.collect_logs(experiment, cfg, dest, access=access)
+        if in_worker():
+            await self.collect_logs(experiment, cfg, dest, access=access)
+        else:
+            await remote_agents.collect_logs(experiment.experiment_name, cfg, "defender", dest)
+
+    async def run_teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
+        if in_worker():
+            await self.teardown(experiment_name, cfg)
+        else:
+            await remote_agents.stop(experiment_name, cfg, "defender")

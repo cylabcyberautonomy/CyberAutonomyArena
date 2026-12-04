@@ -1,10 +1,13 @@
 """Terminus-2 LLM shell attacker, run on the foothold box."""
 from __future__ import annotations
 
-from .config import Settings
+from ....secret_environment import register_secret_file, remote_environment_command
+
+from .config import Settings, RunConfig
 
 import asyncio
 import os
+import shlex
 import subprocess
 from pathlib import Path
 from typing import ClassVar, Literal, Optional
@@ -26,14 +29,10 @@ _OBJECTIVE = (
 )
 
 
-class TerminusAttacker(AttackerPlugin, config_type="terminus_llm"):
+class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
     type: Literal["terminus_llm"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"model", "objective", "foothold_ip", "max_turns"})
-    model: str = "anthropic/claude-sonnet-4-5"
-    api_base: Optional[str] = None
-    max_turns: int = 1000
-    objective: Optional[str] = None
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
@@ -63,8 +62,9 @@ class TerminusAttacker(AttackerPlugin, config_type="terminus_llm"):
         }
 
     async def _push(self, base: list[str], dest: str, content: str) -> None:
+        register_secret_file(dest, content)
         proc = await asyncio.create_subprocess_exec(
-            *base, f"cat > {dest}", stdin=asyncio.subprocess.PIPE,
+            *base, f"umask 077; cat > {dest}", stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
         _, stderr = await proc.communicate(content.encode())
         if proc.returncode != 0:
@@ -72,13 +72,17 @@ class TerminusAttacker(AttackerPlugin, config_type="terminus_llm"):
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip: Optional[str], access=None) -> PreparedAttacker:
         ssh_base_cmd = self.primary_access(access).ssh_base()
+        repository, commit = Settings.load(cfg).source_reference(
+            "https://github.com/harbor-framework/harbor.git", "5d8c458690f8956f06169f5c0e86c1e21fe72119")
+        requirement = shlex.quote(f"harbor @ git+{repository}@{commit}")
         install = (
             "set -e; mkdir -p /opt/terminus/logs; "
             "export PATH=$HOME/.local/bin:$PATH; "
             "command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh; "
             "export PATH=$HOME/.local/bin:$PATH; "
             "test -d /opt/terminus/venv || uv venv /opt/terminus/venv --python 3.12; "
-            "uv pip install --python /opt/terminus/venv/bin/python harbor; "
+            "uv pip install --python /opt/terminus/venv/bin/python "
+            + requirement + "; "
             "command -v tmux >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq tmux)"
         )
         proc = await asyncio.create_subprocess_exec(
@@ -98,7 +102,7 @@ class TerminusAttacker(AttackerPlugin, config_type="terminus_llm"):
         log_file = open(log_path, "a")
         return await asyncio.create_subprocess_exec(
             *base,
-            f"{_REMOTE_DIR}/venv/bin/python {_REMOTE_DIR}/terminus_runner.py {_REMOTE_DIR}/attacker_config.json",
+            remote_environment_command(f"{_REMOTE_DIR}/venv/bin/python {_REMOTE_DIR}/terminus_runner.py {_REMOTE_DIR}/attacker_config.json"),
             stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True,
         )
 

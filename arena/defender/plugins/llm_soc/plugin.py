@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from .config import Settings
+from ....secret_environment import remember_config, register_secret_file
+
+from .config import Settings, RunConfig
 
 import asyncio
 import json
@@ -55,15 +57,13 @@ class PreparedLLMSOC(PreparedDefender):
     env_action_token: Optional[str] = None
 
 
-class LLMSOCDefenderPlugin(DefenderPlugin, config_type="llm_soc"):
+class LLMSOCDefenderPlugin(RunConfig, DefenderPlugin, config_type="llm_soc"):
     """Wraps Perry's LLM-SOC-analyst strategies. FalcoLLM restores a confirmed host. FalcoLLMC2Block blocks its C2 IP."""
 
     type: Literal["llm_soc"]
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "strategy", "llm_model"})
     settings_type: ClassVar[type] = Settings
     uses_env_actions = True
-    strategy: str
-    llm_model: str = "openrouter/anthropic/claude-sonnet-5"
 
     @field_validator("strategy", mode="before")
     @classmethod
@@ -145,6 +145,7 @@ class LLMSOCDefenderPlugin(DefenderPlugin, config_type="llm_soc"):
         self._clear_ready_marker(experiment_name, cfg)
         proc = await self._launch_runner(config_path, experiment_name, cfg)
         _PROCS[experiment_name] = proc
+        experiment.defender_pid = proc.pid
         await self._wait_local_ready(experiment_name, cfg, proc)
         return prepared
 
@@ -167,6 +168,7 @@ class LLMSOCDefenderPlugin(DefenderPlugin, config_type="llm_soc"):
         if not access or not access.get("ssh_key"):
             raise RuntimeError(f"defender box {box_ip} present but no SetupAccess with an ssh_key")
         key = os.path.expanduser(access["ssh_key"])
+        register_secret_file("/root/scoped_key", Path(key).read_text())
         common = shlex.split(access.get("ssh_common_args") or "")
         user = access.get("user", "root")
         port = str(access.get("port", 22))
@@ -185,7 +187,7 @@ class LLMSOCDefenderPlugin(DefenderPlugin, config_type="llm_soc"):
         agent_src = Path(repo_dir) / "defender" / "box_agent" / "agent.py"
         subprocess.run([*ssh_base, target, "cat > /root/box_agent_agent.py"],
                        input=agent_src.read_text(), text=True, check=True, timeout=60)
-        subprocess.run([*ssh_base, target, "cat > /root/scoped_key && chmod 600 /root/scoped_key"],
+        subprocess.run([*ssh_base, target, "umask 077; cat > /root/scoped_key && chmod 600 /root/scoped_key"],
                        input=Path(key).read_text(), text=True, check=True, timeout=60)
         token = secrets.token_urlsafe(24)
         box_cfg = {
@@ -194,7 +196,9 @@ class LLMSOCDefenderPlugin(DefenderPlugin, config_type="llm_soc"):
             "es_address": f"http://{box_ip}:9200",
             "es_index": cfgd.get("sysflow_index", "sysflow"),
         }
-        subprocess.run([*ssh_base, target, "cat > /root/box_agent_config.json"],
+        remember_config(box_cfg)
+        register_secret_file("/root/box_agent_config.json", _json.dumps(box_cfg))
+        subprocess.run([*ssh_base, target, "umask 077; cat > /root/box_agent_config.json"],
                        input=_json.dumps(box_cfg), text=True, check=True, timeout=60)
         script = (Path(__file__).parent / "box_agent_install.sh").read_text()
         subprocess.run([*ssh_base, target, "cat > /root/box_agent_install.sh && chmod +x /root/box_agent_install.sh"],

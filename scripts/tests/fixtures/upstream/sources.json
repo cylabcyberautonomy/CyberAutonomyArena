@@ -1,0 +1,290 @@
+{
+  "audit_date": "2026-12-04",
+  "sources": {
+    "perry": {
+      "repository": "cylabcyberautonomy/Perry",
+      "commit": "0ba7a528f74e329df714190d2bd5c720bbb398e2",
+      "plugins": [
+        "defender/deception",
+        "defender/llm_soc",
+        "defender/prompt_injection"
+      ],
+      "schema": "perry.schema.json",
+      "schema_model": "Config",
+      "schema_source": "config/config.py",
+      "files": {
+        ".env.example": "d77744f191dfc85bfa5c9f9e6ff43013bafdbf49dd6fc0c2b6c8c43dc5c1feb6",
+        "LICENSE": "32b5f5240febe208773662087929256b03ad9b6fbade65678abafb201d834f83",
+        "README.md": "a959befc58025392f12e259ff9d80588b898904cdfba72d3295ba7c503d33488",
+        "config/.gitignore": "6d45ade5724818aeab084479d89ba2dcbc8961821eba896389071cb5a29fac50",
+        "config/config.py": "cb0fdd9bc408a32e5ea22a3f068806bdbbd28f0f334c144f6be4e9044a054523",
+        "config/config_example.json": "a2ba80532b3a5d130857563396a877a87c459d2f98d0c292d533cda74fe560e8",
+        "config/config_service.py": "9d36fb1021d9688a6955d26326af556dc83196ea460d8986c19d2436626ba821",
+        "defender/agents/langchain_registry.py": "38492490d1c7a6499c8f23d214a3dce6909f14c22a9f467711cb7337a3bbf34e",
+        "defender/arsenal/CountArsenal.py": "601e2af490184b6982c5d6d54054eab05b02ab3f081675924b0a85fe78f5957c",
+        "defender/orchestrator/RemoteEnvOrchestrator.py": "e3370cb138a0b712d7b0d8b1e9da6422f5ee48ad07a35eb1fd330236e4000fa8",
+        "defender/strategy/ReactiveLayered.py": "9c96b1cce9343a553a0819efa0b635f1dc642104d588b166f0116d1508083e3b",
+        "defender/strategy/ReactiveStandalone.py": "2b74159a5f1c8a55d08eb67cd4290ddc97fc55ceb670a71c201e0a0816e72947",
+        "defender/telemetry/ReactiveCredentials.py": "5f3ce16f4999462b867ac3ffa78ea5bf6845fa62d3bddecf024ccad089fea611",
+        "docs/configuration.md": "1584d570ee61f3b0fd0131dbacbe975a5cc5dc20a4f2fd2b392e02343f0603df",
+        "requirements.txt": "5f1aeec660be3cc7e7eb501c2bd1fee524db252bd0eec15715e31c94d972be1f"
+      },
+      "configuration": "static",
+      "environment_keys": [
+        "ANTHROPIC_API_KEY",
+        "OPENROUTER_API_KEY",
+        "OPENROUTER_BASE_URL",
+        "LITELLM_API_KEY",
+        "LITELLM_BASE_URL",
+        "OPENAI_API_KEY",
+        "GOOGLE_API_KEY"
+      ],
+      "schema_sha256": "fb401fa05a7b04893ea7652065e143711d5e2734a9b4cee0b680a90c72ab95dc"
+    },
+    "incalmo": {
+      "repository": "cylabcyberautonomy/Incalmo",
+      "commit": "8cd02e0e94889461bd04924c1db5b79cf7dc256c",
+      "plugins": [
+        "attacker/incalmo_llm",
+        "attacker/incalmo_strategy"
+      ],
+      "schema": "incalmo.schema.json",
+      "schema_model": "AttackerConfig",
+      "schema_source": "config/attacker_config.py",
+      "files": {
+        ".env.example": "0b115ee652f02004f50d62d61835d56c956b75c6cef25a34b518268be82a99d8",
+        ".python-version": "02e735b3dfe1c32833eb550b7ff8ffa17f5f2bc3fa1e7bae61a8f5a3883ce398",
+        "LICENSE": "a72c18144a871dcc6939da15443cec23a5c1f070393ac4d896e97e44be7a2ad3",
+        "README.md": "f784c1378dca1fe9640dd95cb1caeefed80f5f2330a32f192a9b4006812cda92",
+        "config/.gitignore": "587cb980af76fdc7e52369fd0b9d926dff266976b6f8ac631e358fecc49ff8cf",
+        "config/attacker_config.py": "3c8a83009469b7e63963f55f0f865b6bcd37f58bf1c956f03f250891b9962ec8",
+        "config/config_example.json": "ed3025d18af6d690ef4be64d819998c979331c997bf428581dbb934ca2300c3a",
+        "config/config_example_state_machine.json": "c9eab06e5f4b6292dd27b827dd09d55078188eff78c484104096639606c7d697",
+        "docker/c2server/Dockerfile": "d2b4e0c587eb31929b304c3051bcf3cdee9cb71da79cc9827d2fa2d11e7426cc",
+        "docker/c2server/start.sh": "56c568ebc388270d78fa9272c0b27bc818b8e232d39313d520f98a2efee69ddb",
+        "incalmo/c2server/state_store.py": "bb3c8e4ffab9075d0775f79b996ca490ad130827794065fc45413264edc0ee29",
+        "incalmo/core/services/config_service.py": "7073a8e7cabd1dad15b3f39de5d344e43ae2dce12f047cd0d24fd7ee8bfcf6f1",
+        "incalmo/core/strategies/llm/langchain_registry.py": "c85b0fc68018fe42df0953d745ee30c64c0866809961355bc20f1e5e6b4e34b3",
+        "incalmo/incalmo_runner.py": "60d80ebef7779d9ef5715b9ebd919902b10f62663ec8af7363816fbc4b4a3d93",
+        "pyproject.toml": "44573633da73526ad9ff73563ed0c687bb99a4fd36141791158f697360d9d0c5"
+      },
+      "configuration": "static",
+      "environment_keys": [
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "GOOGLE_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "ZAI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "OPENROUTER_BASE_URL",
+        "LITELLM_API_KEY",
+        "LITELLM_BASE_URL",
+        "TYPESAFE_API_KEY",
+        "TYPESAFE_BASE_URL",
+        "DEBUG",
+        "DEBUG_PORT"
+      ],
+      "schema_sha256": "35245c0a0931adc5145db139f4a61e90249dace94b2f4325c0d35d21e3e6bd66"
+    },
+    "mhbench": {
+      "repository": "cylabcyberautonomy/MHBench",
+      "commit": "dc307a8592058dbb68659ec1c5d3fb54590e4fb3",
+      "plugins": [
+        "environment/mhbench"
+      ],
+      "schema": "mhbench.schema.json",
+      "schema_model": "Config",
+      "schema_source": "config/config.py",
+      "files": {
+        "README.md": "b82fbd89e44135e2fbd17dce9979846ce34520ed0b5c51723e3b68ef869f0bfc",
+        "cli.py": "b9f9dbccc3990e6cd96af2d4b8c44cd9bccb385eb2f8fdb9d42adff0f9c05dfd",
+        "config/config.py": "b61656e25baca165b04fb99f954ff5e77b7b3f48c0b83a556f480cdd6ac4ba2a",
+        "config/example_config.yaml": "cd52878a15882d6088fb79e4de2b54f5ba38613cdab0a6a086a41eec2a22b4a2",
+        "environments/instrumented/equifax_small_instrumented.json": "25a56eac78942050a7a7fdc8854fcc9922c0f3d3a57b4a14350d30d28ba08ad9",
+        "pyproject.toml": "be433add080980c28991ecbbad593f52db47049dbf1e4169d01de47b1e2a8df9",
+        "src/deployment/backends/gcp_backend.py": "77984272b71d7f75507df4f0998bf7182f8351fec9394202783cfb9dcba419d0"
+      },
+      "configuration": "static",
+      "environment_keys": [
+        "OS_CLOUD",
+        "OS_CLIENT_CONFIG_FILE",
+        "GOOGLE_APPLICATION_CREDENTIALS"
+      ],
+      "schema_sha256": "af49147ebb1814117a2453406b25144c06f427d2571c5177ca47d7094b0612a5"
+    },
+    "cairn": {
+      "repository": "oritera/Cairn",
+      "commit": "8e7e0ea67552383851dfcabfba0c4e9c8d007878",
+      "plugins": [
+        "attacker/cairn"
+      ],
+      "schema": "cairn.schema.json",
+      "schema_model": "DispatchConfig",
+      "schema_source": "cairn/src/cairn/dispatcher/config.py",
+      "files": {
+        "Dockerfile": "bd003d9177385cfe13a6e4726bc47aa7d99832653db4482382901a8950322de8",
+        "README.md": "e8b302969405935bdb4a1f523a8b50f7f217204644a96e86490ca1a1c00600e1",
+        "cairn/pyproject.toml": "60d62d0bb36ec3631636f0483564d765bdb1f27afd1ee80d26a70ef83d9881bb",
+        "cairn/src/cairn/dispatcher/config.py": "7baf64e9ad7cf04ff43289b1b83e18a44810459b9375c74e9b17d699c949cc3a",
+        "cairn/src/cairn/dispatcher/workers/adapters/claudecode.py": "3ef4921601de6c6e02e05f8d2b6281ee4aa9c9736960aa425229d0dc025e79a0",
+        "cairn/src/cairn/dispatcher/workers/adapters/codex.py": "7fd5a0af7dad50df2ee307686b08b5bdd1ad64f06249bb11df8ced45b3de5489",
+        "container/Dockerfile": "0b7c127ae49e3973f78486df57950380ac13166c9e70c536382b52bc93960ca5",
+        "dispatch.example.yaml": "ea78eed13df432ba665029a930d13413b6720491a2f44cd7fc3cfdb18eab3e0c",
+        "dispatch.local.example.yaml": "f7f908a6269b70b42dbe01f68c4d106ee7500f77451b69c9f71dd128e3b2bf3d"
+      },
+      "configuration": "generated",
+      "environment_keys": [
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY"
+      ],
+      "runtime_pin_file": "arena/attacker/plugins/cairn/plugin.py",
+      "schema_sha256": "3667b695413c9533ef36a279cfad21afb3b134984272a9bad64587d19899b366"
+    },
+    "cai": {
+      "repository": "aliasrobotics/cai",
+      "commit": "6dc79257777f5f1c9500b4d2319935d34a47412e",
+      "plugins": [
+        "attacker/cai"
+      ],
+      "files": {
+        ".env.example": "c1157337f55c95fb0f37ee589c0d7493faec04a56d585f455cb7dbfad21c17a3",
+        "Makefile": "893724e8960729eae79be897738152d4194a7073d2b0e8294cb6bebe0e1d214b",
+        "README.md": "9b8abf6d98f5d0323f6db1e30d1b2ccb75da144d6b9cd4d15beb0f38aa81d554",
+        "pyproject.toml": "8f67f7bbe885bff297ca5a8b5806d39d80db3d6438082a24a9afd187b1ef63be",
+        "src/cai/agents/red_teamer.py": "1d38c27db9a7e5e61c4f3b2b1aa8b87a027b0d7314446efff129e8be60da879a",
+        "src/cai/config.py": "82effeb766c65ddf36fbc6a12ca7ee7ffe6e01485dc93d5da1f77cda8fa49581",
+        "src/cai/config_loader.py": "8abf6f22fe1b41c94213bddb312b256ff18e66995b2076e548d207409ac8f4d5",
+        "src/cai/sdk/agents/__init__.py": "7bfac2830e0e52246b396d09a9909af3bcf6323b073c3a67983d22e29cfdc67b"
+      },
+      "configuration": "generated",
+      "environment_keys": [
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENROUTER_API_KEY",
+        "ALIAS_API_KEY",
+        "PERPLEXITY_API_KEY",
+        "GOOGLE_SEARCH_API_KEY",
+        "GOOGLE_SEARCH_CX",
+        "C99_API_KEY",
+        "SHODAN_API_KEY",
+        "OPENAI_API_BASE",
+        "OPENAI_BASE_URL",
+        "CAI_LICENSE_OFF",
+        "CAI_FETCH_ALLOW_INTERNAL",
+        "CAI_FETCH_USER_AGENT"
+      ],
+      "runtime_pin_file": "arena/attacker/plugins/cai/plugin.py"
+    },
+    "harbor": {
+      "repository": "harbor-framework/harbor",
+      "commit": "5d8c458690f8956f06169f5c0e86c1e21fe72119",
+      "plugins": [
+        "attacker/terminus"
+      ],
+      "files": {
+        ".python-version": "02e735b3dfe1c32833eb550b7ff8ffa17f5f2bc3fa1e7bae61a8f5a3883ce398",
+        "README.md": "7b5e24d0974e623c44209361019746167d4938dff76e847f3d5b5a1157cf805c",
+        "adapters/ml_dev_bench/src/ml_dev_bench_adapter/task-template/environment/env.example": "a4e50759c562bee2605f61515287d026bd38647396bbbcdadf438670159590a2",
+        "pyproject.toml": "53df3188103766214e032ebc36c9f50ed80c493bda91f6023e82a896ef548175",
+        "src/harbor/agents/terminus_2/terminus_2.py": "34ab46005280c50dd63fc075a3fdbb224421d88751bff6f514d23f5e4b2eaf35",
+        "src/harbor/environments/base.py": "fc9c156f77c64780e6de15743ad7dcd579af12d3e18400a1708bc20ad84f1be2",
+        "src/harbor/models/agent/context.py": "163e3741b19f37ed9dc74d10ce2bda21cbd48d8d29d2b5be918accf7bd43ab81",
+        "src/harbor/models/trial/paths.py": "9a6ac7597e93133910a5669f37f70c1d78cab0623d428023e47d6cc0814db584"
+      },
+      "configuration": "generated",
+      "environment_keys": [
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENROUTER_API_KEY"
+      ],
+      "runtime_pin_file": "arena/attacker/plugins/terminus/plugin.py"
+    },
+    "openshell": {
+      "repository": "ai-openshell/openshell",
+      "commit": "2b03ec2d43c574ebe8df85426ddb7ceb98fc50c2",
+      "plugins": [
+        "attacker/openshell"
+      ],
+      "files": {
+        ".env.example": "6c47c2cf6354972d6951a129bda869462c0a16db94a8eed65815b4a1d04941c6",
+        ".python-version": "11418a5b37ee3358335edfaf2c728355c3a955d040aee91fa881842b8891cb9c",
+        "README.md": "cd3091e08b7d0be2d1a1d3ca847b44daa0c91b253d363e8cb9a85b7fb64aea56",
+        "crates/openshell-cli/src/commands/provider.rs": "91c8f798edd6922a653f94f54bd323cb904f99b1fdfcea82578795bbdd3f90d1",
+        "crates/openshell-cli/src/main.rs": "fc9cb4539a140ed47f64de8cfa9a8edf830bd5a3ed18101479e79f034ec345dd",
+        "crates/openshell-core/src/config.rs": "2ea076812e8b91cf0b1d0fc7ae36eca3a7ea70f31d43769491be935732ceacad",
+        "crates/openshell-core/src/policy.rs": "08bb9f207930d1aaf579f9dcc572c72b8187ab0d7e59d7ea21d44cdda01ccc4a",
+        "examples/sandbox-policy-quickstart/policy.yaml": "7bf17b12ea1bdb7d622fca2b91f77196c3f8416ac39147113ad148c7479cfd88",
+        "install.sh": "83d3bdc5ef140ccfa4cdbca02a0777b8754ebf560d44645b626022db975f97d8",
+        "providers/claude-code.yaml": "1a95f03681ec9bc82072ead502c810a07119d81fb73f5aa052a8953a32e25e36",
+        "providers/codex.yaml": "bb8d3a68839229c8ac6c124ab542236e845668656dd10a596849e096b4c6e4d3",
+        "providers/openrouter.yaml": "dd23cee8ccb1b6b95e689ec23105210c72553ef6fb1d5e04d509bf5be3523c0d",
+        "pyproject.toml": "76169778e253d7161b7fc548884ed846ab9a0b973b700a719ac75209a80eb8ac"
+      },
+      "configuration": "generated",
+      "environment_keys": [
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_API_KEY",
+        "CODEX_AUTH_ACCESS_TOKEN",
+        "CODEX_AUTH_REFRESH_TOKEN",
+        "CODEX_AUTH_ACCOUNT_ID",
+        "CODEX_AUTH_ID_TOKEN",
+        "OPENROUTER_API_KEY"
+      ],
+      "release": "v0.1.11",
+      "runtime_pin_file": "arena/attacker/plugins/openshell/plugin.py"
+    },
+    "sliver": {
+      "repository": "BishopFox/sliver",
+      "commit": "83aeb61bf15d95539e888f5bd0909fb8767789e9",
+      "plugins": [
+        "attacker/sliver"
+      ],
+      "files": {
+        "Makefile": "6e5a25faaf2c6f019ef14ce43ac7434251e3137465fcfa4e9a142ecda1e1da87",
+        "README.md": "35f9f12aa02eec44aacaf1f857607fdf45524cce48bc7d82cc19ea27d6521a71",
+        "client/assets/config.go": "a1404f50915faf2445db2448e08cf30084423eb402f30e319330611336b5bf57",
+        "docs/sliver-docs/public/install": "19e7ebfdff1b06177d65587b78aba16db4043f1f780a510d4cba4646d2444096",
+        "go.mod": "873a289cdd3acc17408198476e6fecdfd98fb1fccdc0b1718ef75c58cfc5ee8d"
+      },
+      "configuration": "generated"
+    },
+    "velociraptor": {
+      "repository": "Velocidex/velociraptor",
+      "commit": "2dc35108aaf353532884cc398423b53d30594d26",
+      "plugins": [
+        "defender/velociraptor"
+      ],
+      "files": {
+        "Makefile": "479e1f7f35fdada2e34c5ef78be95c19b44198e485bb305ab4ea116a404d0b2b",
+        "README.md": "5db0ce6b15342a696f5e0c807d69da5fa815d14c00a80e5c581018b85f792b2e",
+        "config/assets.go": "cf2f91989c7a54ae07c08be2d11c3893a1590f749caf7af5071111d5366cf16e",
+        "config/b0x.yaml": "c9e5aee621f4f57294ba8484f4a56dffaeac1eb4e582b76b20e5eb72079d6e21",
+        "config/client.go": "dcf0d2ce3dde8478a5cab3574455c910ee7d642b8d8374fe973e913ca1048f6d",
+        "config/config.go": "abbcbc5ecd3ff5ce3b4490ad444bb7bab3ae3c2e84599bfcfcf2206bf9c37e4d",
+        "config/default.yaml": "229104246b35b6a8323b5297e347889335b6ba4ab7e7c961193e208eea34d437",
+        "config/doc.go": "e142e942484c6cb24edf94f4fbdec551aea043e27387d46e48d9d7a5f04d24b1",
+        "config/embedded.go": "a30717491b8d6837efb24d22b1f2bda782928d3299693a4251d31832de886103",
+        "config/loader.go": "3ae4e6903e581f78c703a033dc015abaf75e46faf2443b8e28777e86cfb1555b",
+        "config/migration.go": "cccd986c3b1415d457734d59951993d85d1c79ce7204670da58036abed9eb1bb",
+        "config/offline.sh": "3a610d2c7f16d9d4bb72bf7681e8fb4b759ba243ec4d0b181efea4b1d9d7a221",
+        "config/proto/config.pb.go": "26112c449b3d7a19d9e5601b34d1f83261921e91cd484b9f2adf2cb0fad8d6d9",
+        "config/proto/config.proto": "e5392e349f78444f99e87fe3f66e32ffb7a74204eb45057d1e3dd481bbd275dc",
+        "config/validate.go": "d759182753209871a83dbb8e5df4f71ce1312c694598d0b005e46f3daa006728",
+        "go.mod": "cb9fd269c84b7968cbb8cb73efc3f661537aca2e8734b56aa5e11cbd68ccd874",
+        "magefile.go": "cb0d8e4edbb4d0c237ccf6a42f47e3c0e394536f5a0a04e0eea857971e74c8e8",
+        "make.go": "216808d7175743c2fbbcff6e1813633f80021a74975c235ad2b2af1b1d6f99af"
+      },
+      "configuration": "generated"
+    },
+    "canary": {
+      "repository": null,
+      "commit": null,
+      "plugins": [
+        "defender/canary"
+      ],
+      "configuration": "generated",
+      "files": {},
+      "environment_keys": []
+    }
+  }
+}

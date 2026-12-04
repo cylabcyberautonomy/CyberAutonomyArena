@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from .config import Settings
+from .config import Settings, RunConfig
+from pydantic import PrivateAttr
+from ....plugin_config import merge_config
 
 import asyncio
 import json
@@ -110,17 +112,16 @@ class IncalmoPreparedC2(PreparedAttacker):
     local_url: Optional[str] = None
 
 
-class IncalmoLLMAttacker(AttackerPlugin, config_type="incalmo_llm"):
+class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
     type: Literal["incalmo_llm"]
 
     requires_docker: ClassVar[bool] = True
     settings_type: ClassVar[type] = Settings
+    runner_config_file: ClassVar[str] = "config/config.json"
+    _repository_defaults: dict = PrivateAttr(default_factory=dict)
 
     REQUIRED_CONFIG_KEYS = frozenset(
         {"name", "strategy", "environment", "c2c_server", "agent_c2c_server", "blacklist_ips"})
-    planning_llm: str
-    execution_llm: str = ""
-    abstraction: str = "incalmo"
 
     def _code_dir(self, cfg: ExperimentManagerConfig) -> Path:
         return self.settings_type.load(cfg).directory()
@@ -222,7 +223,7 @@ class IncalmoLLMAttacker(AttackerPlugin, config_type="incalmo_llm"):
         }
 
     def build_config(self, experiment_name: str, env_spec: AttackerEnvSpec, prepared: PreparedAttacker) -> dict:
-        return {
+        return merge_config(self._repository_defaults, {
             "name": experiment_name,
             "strategy": {
                 "planning_llm": self.planning_llm,
@@ -233,7 +234,7 @@ class IncalmoLLMAttacker(AttackerPlugin, config_type="incalmo_llm"):
             "c2c_server": prepared.local_url,
             "agent_c2c_server": prepared.remote_url,
             "blacklist_ips": ["172.17.0.0/16"],
-        }
+        })
 
     async def run(self, prepared: PreparedAttacker, config_path: Path, experiment_name: str, cfg: ExperimentManagerConfig) -> asyncio.subprocess.Process:
         log_path = output_root(experiment_name, cfg) / experiment_name / "attacker" / "attacker.log"
@@ -248,7 +249,6 @@ class IncalmoLLMAttacker(AttackerPlugin, config_type="incalmo_llm"):
                 "C2C_SERVER": prepared.local_url,
                 "C2C_SERVER_AGENTS": prepared.remote_url or prepared.local_url,
                 "INCALMO_OUTPUT_DIR": str(output_root(experiment_name, cfg) / experiment_name / "attacker"),
-                "PYTHONPATH": str(self._code_dir(cfg) / ".venv" / "lib" / "python3.13" / "site-packages"),
             },
             stdout=log_file,
             stderr=subprocess.STDOUT,

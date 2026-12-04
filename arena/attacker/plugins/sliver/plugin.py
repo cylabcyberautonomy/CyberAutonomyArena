@@ -1,7 +1,7 @@
 """A bare LLM driving a Sliver C2 — the Sliver counterpart of c2_llm."""
 from __future__ import annotations
 
-from .config import Settings
+from .config import Settings, RunConfig
 
 import asyncio
 import os
@@ -39,15 +39,10 @@ def _preflight_sliver_venv(cfg: ExperimentManagerConfig) -> None:
     subprocess.run([str(py), "-m", "pip", "install", "-q", "sliver-py", "openai"], check=True, timeout=900)
 
 
-class SliverLLMAttacker(AttackerPlugin, config_type="sliver_llm"):
+class SliverLLMAttacker(RunConfig, AttackerPlugin, config_type="sliver_llm"):
     type: Literal["sliver_llm"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"operator_cfg", "listener_addr", "model", "objective", "max_turns"})
-    model: str = "gpt-5"
-    api_base: Optional[str] = None
-    api_key_env: str = "OPENAI_API_KEY"
-    max_turns: int = 100
-    objective: Optional[str] = None
     requires_docker: ClassVar[bool] = False
 
     @classmethod
