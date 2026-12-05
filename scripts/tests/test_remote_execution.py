@@ -2,8 +2,6 @@
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -65,13 +63,6 @@ class RemoteExecutionTest(unittest.TestCase):
             folder.mkdir(parents=True)
             (folder / "execution_host.json").write_text(json.dumps({"role": "orchestration", "hostname": "orchestrator"}))
             self.assertEqual(set(verify_artifacts(root)), {"attacker", "defender", "orchestration"})
-
-    @unittest.skip("The fixture still uses the removed flat plugin config interface")
-    def test_local_worker_protocol_for_both_actor_roles(self):
-        fixture = Path(__file__).with_name("fixtures") / "remote_harness.py"
-        result = subprocess.run([sys.executable, str(fixture)], capture_output=True, text=True, timeout=180)
-        self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-4000:])
-        self.assertIn("PASS:", result.stdout)
 
     def test_static_decoy_validation_requires_created_host_and_no_failed_actions(self):
         payload = {"defender": {"strategy": "NaiveDecoyHost", "arsenal": {"DeployDecoy": 1}}}
