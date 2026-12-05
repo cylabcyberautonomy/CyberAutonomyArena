@@ -1,14 +1,14 @@
+from ....plugin_config import PluginRunConfig
 from ....plugin_config import ExternalCodeSettings
-from pydantic import BaseModel
 
 
 class Settings(ExternalCodeSettings):
+    adapter_defaults = {'strategy': 'FalcoLLM', 'llm_model': 'openrouter/anthropic/claude-sonnet-5'}
     plugin_key = "llm_soc"
-    legacy_dir = "llm_soc_dir"
-    legacy_python = "llm_soc_python"
+    required_config_files = frozenset({"config/config.json"})
 
 
-class RunConfig(BaseModel):
+class RunConfig(PluginRunConfig):
     """User-authored experiment settings for this plugin."""
 
     strategy: str

@@ -20,7 +20,8 @@ from ..base import PreparedAttacker
 _STATE_DIR = Path("/tmp") / getpass.getuser() / "sliver-c2"  # per-user: /tmp is shared
 _GRPC_PORT = 31337
 _LISTENER_PORT = 8443
-_SLIVER_INSTALL = "https://sliver.sh/install"
+_SLIVER_REPOSITORY = "https://github.com/BishopFox/sliver.git"
+_SLIVER_REVISION = "83aeb61bf15d95539e888f5bd0909fb8767789e9"
 
 
 @dataclass
@@ -107,11 +108,12 @@ async def setup_c2(experiment_name: str, cfg, access: AttackerSetupAccess, basti
     foothold = access.host
     work = _STATE_DIR / experiment_name
     work.mkdir(parents=True, exist_ok=True)
+    checkout = Settings.load(cfg).source_checkout_command("/opt/sliver-upstream", _SLIVER_REPOSITORY, _SLIVER_REVISION)
 
     rc, out = await _ssh_run(access,
         "command -v sliver-server >/dev/null || ("
-        "export DEBIAN_FRONTEND=noninteractive && apt-get update -qq && curl -fsSL %s | sudo bash)"
-        % shlex.quote(_SLIVER_INSTALL),
+        "export DEBIAN_FRONTEND=noninteractive && apt-get update -qq && apt-get install -y git; "
+        + checkout + "sudo bash /opt/sliver-upstream/docs/sliver-docs/public/install)",
         timeout=1200)
     if rc != 0:
         raise RuntimeError(f"[sliver-c2] sliver-server install on foothold failed (rc={rc}): {out[-500:]}")

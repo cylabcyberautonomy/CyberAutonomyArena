@@ -1,0 +1,3 @@
+# Copy to setup.yaml. Repository used by this plugin; see docs/upstream-config-audit.md.
+repository: https://github.com/aliasrobotics/cai.git
+commit: 6dc79257777f5f1c9500b4d2319935d34a47412e

@@ -8,7 +8,7 @@ The arena runs cyber-range **experiments**. An experiment pairs three pluggable 
 | **attacker**    | the offensive agent, run from a foothold in that network         | yes |
 | **defender**    | the defensive system (detection / deception / active response)   | optional |
 
-The arena (`arena/main.py`) drives each system through a fixed lifecycle and **never reaches
+The arena (`arena/experiment/execution.py`) drives each system through a fixed lifecycle and **never reaches
 inside a plugin**; no plugin reaches into the arena. Swapping any system is choosing a different plugin —
 no arena change. The conceptual reference lives in `docs/` (`architecture.md`, `lifecycle.md`,
 `plugins.md`, `security-model.md`); this file is the practical "how to extend" guide.
@@ -75,27 +75,46 @@ used by a *subset* is **copied into each** plugin (not put on the base, which wo
 that don't use it, and not shared via a cross-plugin helper module). The one exception is code shared by
 standalone *runner scripts* (which can't inherit a base) — that stays a module, labelled as such.
 
-**Plugin configuration.** Each plugin owns a `config.py` with runtime `RunConfig` and VM installation `Settings` models.
-The manager stores the raw `plugins` installation mapping. Runtime file configurations are validated and snapshotted at submission. Environment code executes on the orchestration VM, and actor lifecycles execute on their assigned boxes. Plugin settings name their own section and legacy
-flat keys. See `docs/configuration.md` for formats and precedence.
-Incalmo loads its checkout environment during its own setup.
+**Plugin configuration.** Each plugin owns `config.py` with typed runtime `RunConfig`
+and installation `Settings`. Ship `example_setup.yaml`, one complete `example_config.json`,
+and `.example.env`. Keep any number of complete config variants, selected by file path
+through each role's `experiment_config`. Relative paths resolve from the experiment YAML.
+Each config has the full native `config` and integration-only `arena_vars` objects; generated
+plugins use `config` for runtime options and an empty `arena_vars`. No repository-default
+or experiment-delta files are needed. Local `setup.yaml` contains installation metadata;
+`.env` is a separate private input. Declare `required_config_files` explicitly, including
+an empty set for generated configs. `runtime_config_paths` derives typed native aliases.
+
+`arena/composition.py` uses Hydra's Compose API with isolated private sources and a
+lock around Hydra initialization. Experiment YAML selects environment/attacker/defender
+groups and composes native `config` plus integration-only `arena_vars` values. The standalone
+CLI and `/experiments/validate` never connect to VMs or schedule jobs. `/experiments`
+accepts the same file envelope, snapshots effective native files and env inputs, then
+queues. Raw secret values do not belong in public provenance or previews. Complete
+configs and `.env` are written before installation in isolated VM workspaces. Keep
+legacy direct submissions compatible; see `docs/configuration.md` for the contract.
 
 **Running the lint-style checks**
 
 ```sh
-python3 -m unittest discover -s scripts/tests
+python3 -m unittest discover -s scripts/tests -p 'test_plugin_*.py'
 ```
 
-The suite checks source conventions without importing arena plugins. The plugin layout check
-requires `plugin.py`, `config.py`, and `example_config.json` in each plugin package.
+These checks enforce source conventions without importing arena plugins. The plugin layout check requires `plugin.py`, `config.py`, `example_setup.yaml`,
+`example_config.json`, and `.example.env` in each plugin package.
+`scripts/tests/test_setup_files.py` checks fresh-clone materialization and input completeness for every plugin.
+Run the full suite with project dependencies installed using
+`uv run python -m unittest discover -s scripts/tests`. It also checks API requests and mocked
+experiment lifecycles without SSH, cloud resources, or LLM calls.
 
 ## Layout
 
 ```
 arena/
-  main.py       the arena: the experiment lifecycle + admission/queueing
+  main.py       application assembly and startup/shutdown lifespan
+  api/          HTTP routes, dependencies, and error translation
   config.py     ExperimentManagerConfig (paths, limits, backend selection)
-  experiment/   the Experiment model + its persisted state
+  experiment/   manager state, execution, scheduling, cleanup, results, and persisted models
   environment/  environment plugin type (backend-neutral interface); plugins/mhbench/ is the MHBench backend
   attacker/     attacker plugin type + implementations
   defender/     defender plugin type + implementations
@@ -193,8 +212,8 @@ Existing:
 - `plugins/incalmo_llm/` — the same Incalmo C2 attacker driven by a **free-form LLM planning loop**
   (`planning_llm` + `abstraction`). These are two **separate, self-contained plugins** (one per folder): each
   carries its OWN copy of the Incalmo C2 lifecycle (`c2.py` / `foothold.py` / `aux/`), the same way the three
-  Defense/Perry defenders each copy `box_es_install.sh`. Both point at the same Incalmo repo via their own
-  code-path field (`incalmo_strategy_dir` / `incalmo_llm_dir`).
+  Defense/Perry defenders each copy `box_es_install.sh`. Both point at the same Incalmo repo through their own
+  explicit plugin `setup.yaml`.
 - `plugins/terminus/` — Terminus-2, Terminal-Bench 2.0's reference shell agent: an LLM driving a real
   shell in a read-terminal → think → type-command loop on the foothold.
 - `plugins/cai/` — the CAI (Cybersecurity AI) framework's offensive agent, run on the foothold as a shell
@@ -351,3 +370,15 @@ Changing the snapshot leaves the registry intact. Subclassing with `config_type`
 `scripts/tests/test_plugin_boundaries.py` checks source imports and registry access.
 Registry storage is confined to the three plugin bases. Code outside a system's plugin
 infrastructure uses its public exports.
+
+
+## Live smoke runs: mandatory manager cleanup
+
+After every live smoke run, including failure, timeout, or cancellation, explicitly
+tear down its experiment manager with `POST /manager/teardown`. Manager teardown
+must finish experiment cleanup before deleting the dedicated orchestration VM.
+Verify the smoke range and orchestrator are absent in the cloud, and record that
+check with the run's logs/results. Experiment teardown by itself is insufficient.
+If cleanup fails, keep the failure visible, retain the orchestrator for recovery,
+and retry cleanup before declaring the smoke run complete. See
+[the smoke-run cleanup procedure](docs/testing.md#required-cleanup-after-smoke-runs).

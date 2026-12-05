@@ -1,0 +1,3 @@
+# Copy to setup.yaml. Audited upstream commit; see docs/upstream-config-audit.md.
+repository: https://github.com/cylabcyberautonomy/Perry.git
+commit: 0ba7a528f74e329df714190d2bd5c720bbb398e2

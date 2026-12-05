@@ -126,12 +126,17 @@ class OpenShellAttacker(RunConfig, AttackerPlugin, config_type="openshell"):
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip: Optional[str], access=None) -> PreparedAttacker:
         ssh_base_cmd = self.primary_access(access).ssh_base()
+        checkout = Settings.load(cfg).source_checkout_command(
+            "/opt/openshell/src", "https://github.com/ai-openshell/openshell.git", "2b03ec2d43c574ebe8df85426ddb7ceb98fc50c2")
         install = (
             "set -e; mkdir -p /opt/openshell/logs; "
             "export PATH=$HOME/.local/bin:/usr/local/bin:$PATH; "
             "command -v docker >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq docker.io); "
-            "command -v openshell >/dev/null 2>&1 || curl -LsSf https://raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh | sh; "
+            "if ! command -v openshell >/dev/null 2>&1; then "
+            + checkout +
+            "OPENSHELL_VERSION=v0.1.11 sh /opt/openshell/src/install.sh; fi; "
             "export PATH=$HOME/.local/bin:/usr/local/bin:$PATH; "
+            "openshell --version | grep -F '0.1.11' >/dev/null; "
             "openshell status"
         )
         proc = await asyncio.create_subprocess_exec(

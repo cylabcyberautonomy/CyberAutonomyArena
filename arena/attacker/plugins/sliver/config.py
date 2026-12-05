@@ -1,22 +1,22 @@
+from ....plugin_config import PluginRunConfig
 from ....plugin_config import ExternalCodeSettings, PluginSettings
 from typing import Optional
-from pydantic import BaseModel
 
 
 class Settings(ExternalCodeSettings):
+    adapter_defaults = {'model': 'gpt-5', 'api_base': None, 'api_key_env': 'OPENAI_API_KEY', 'max_turns': 100, 'objective': None}
+    required_config_files = frozenset()
     requires_checkout = False
     plugin_key = "sliver_llm"
-    legacy_dir = "sliver_llm_dir"
-    legacy_python = "sliver_llm_python"
 
     def prepare(self):
         # Sliver's adapter creates its own operator-client venv on the attacker box.
-        if self.repository:
+        if self.install:
             return super().prepare()
         return PluginSettings.prepare(self)
 
 
-class RunConfig(BaseModel):
+class RunConfig(PluginRunConfig):
     """User-authored experiment settings for this plugin."""
 
     model: str = 'gpt-5'

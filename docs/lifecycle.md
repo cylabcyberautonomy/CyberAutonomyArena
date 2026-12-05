@@ -1,6 +1,6 @@
 # Experiment lifecycle
 
-The arena (`arena/main.py`) drives every experiment through a fixed sequence of stages,
+The arena (`arena/experiment/execution.py`) drives every experiment through a fixed sequence of stages,
 calling each system only through its base-class interface. This page is the order of operations and the
 one piece of cross-system timing that matters: the defender-readiness handshake.
 
@@ -63,7 +63,10 @@ handing an undefended range to the attacker — an undefended run is never repor
 - Lifecycle signals: `arena/environment/lifecycle.py` (`EnvironmentSignal`).
 - Defender lifecycle (SETUP_STARTED → READY → RUNNING → STOPPING → STOPPED, arming in `setup()`):
   `arena/defender/plugins/base.py` (`run_setup` / `run_start`), a mirror of `AttackerPlugin`.
-- The driver that sequences all of it: `arena/main.py`.
+- The driver that sequences all of it: `arena/experiment/execution.py`.
+- Shared configuration, tasks, and gates: `arena/experiment/manager.py`.
+- Overall timeout and admission gate: `arena/experiment/scheduling.py`.
+- Collection, teardown, cancellation, and retries: `arena/experiment/cleanup.py`.
 
 See [plugins.md](plugins.md) for what each plugin must implement at each stage, and
 [architecture.md](architecture.md) for the arena/plugin boundary.

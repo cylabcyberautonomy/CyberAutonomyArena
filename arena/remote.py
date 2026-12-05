@@ -18,6 +18,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from .orchestration import OrchestrationVM
+
 
 class SSHHost(BaseModel):
     host: str
@@ -28,6 +30,7 @@ class SSHHost(BaseModel):
     directory: str = "/opt/arena"
     host_key_checking: Literal["yes", "accept-new"] = "yes"
     known_hosts_file: str | None = None
+    vm: OrchestrationVM | None = None
 
     def ssh_base(self) -> list[str]:
         command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ForwardAgent=no",
@@ -80,6 +83,8 @@ def _bundle(excluded_files=()) -> tuple[str, bytes]:
         paths += [root / "pyproject.toml", root / "uv.lock"]
         for path in paths:
             if (not path.is_file() or "__pycache__" in path.parts
+                    or path.name in {"setup.yaml", "repository.yaml", "example.env"}
+                    or (path.suffix in {".yaml", ".yml"} and "aux" not in path.parts)
                     or path.resolve() in excluded or path.name.startswith(".env") or path.suffix == ".env"
                     or (path.suffix not in {".py", ".sh", ".yml", ".yaml"}
                         and path.name != "example_config.json")
@@ -149,8 +154,10 @@ def request(host, payload: dict, environment=None, public_environment=(), exclud
     for content in files.values():
         redactor.add(redaction_values(content))
     for settings in payload["config"].get("plugins", {}).values():
+        settings.pop("repository_files", None)
+        settings.pop("upstream_config", None)
         settings.update({"env_file": directory + "/input.env", "environment": {},
-                         "config_file": None, "config_files": {}, "staged_files": staged,
+                         "config_files": {}, "staged_files": staged,
                          "public_environment": sorted(public_environment)})
     command = f"cd {shlex.quote(root)} && {worker_command(root, 'environment', path)}"
     try:

@@ -21,8 +21,10 @@ Each is a plugin: a class that subclasses its system's base (`EnvironmentPlugin`
 
 ## The arena vs. the plugins
 
-`arena/main.py` is **the arena**. It owns the experiment lifecycle, admission/queueing, and
-the status stream — and it drives each system *only* through its base-class interface. It never reaches
+`arena/main.py` assembles the FastAPI application and starts and closes its `ExperimentManager`.
+The manager owns configuration, the registry, background tasks, concurrency gates, and capacity tracking.
+HTTP routes resolve that manager from application state; they do not own lifecycle state.
+The orchestration modules drive each system *only* through its base-class interface. The arena never reaches
 inside a plugin, and no plugin reaches into the arena. That boundary is the whole design: the arena is
 backend-agnostic, and a plugin is free to be as backend-specific as it needs, as long as it honours the
 contract.
@@ -30,6 +32,24 @@ contract.
 A concrete illustration: the environment may *know* it's running on OpenStack vs GCP and act on that; the
 **defender may not** — it receives a neutral host inventory + scoped access and expresses *intent*
 ("restore host X", "block IP Y"), and the environment executes it in its own terms.
+
+## Application layout
+
+| Module | Responsibility |
+| --- | --- |
+| `arena/main.py` | App factory, router assembly, startup, and shutdown |
+| `arena/api/` | Experiment endpoints, plugin discovery, dependencies, and HTTP error translation |
+| `arena/experiment/manager.py` | Shared state, submission, output archiving, scheduling tasks, and startup cleanup |
+| `arena/experiment/execution.py` | Provision, configure, set up actors, wait for readiness, and run one attempt |
+| `arena/experiment/scheduling.py` and `gates.py` | Priority gates, concurrency limits, and overall experiment timeout |
+| `arena/experiment/cleanup.py` | Log collection, teardown, cancellation, retries, and terminal timeout handling |
+| `arena/experiment/processes.py` | Actor process waiting, stopping, and forced termination |
+| `arena/experiment/lifecycle.py` | Record lifecycle signals and commands on experiment state |
+| `arena/experiment/results.py` | Result persistence and provider-refusal classification |
+| `arena/experiment/models.py` and `registry.py` | Experiment models and persisted state |
+
+Orchestration receives the manager explicitly and has no dependency on FastAPI or `arena_vars.main`.
+The API keeps the existing paths and response shapes. Starting the app still uses `arena_vars.main:app`.
 
 ## How a matchup is specified
 

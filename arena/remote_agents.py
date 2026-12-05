@@ -23,25 +23,31 @@ def environment_snapshot_path(experiment_name, cfg, role):
 def snapshot_environment(experiment_name, cfg, role, settings, values=None):
     from .repository_inputs import source_files
     environment = settings.resolved_environment() if values is None else values
+    files = source_files(settings, environment)
     snapshot = {
         "environment": environment,
         "public_environment": sorted(settings.public_environment),
-        "files": {name: base64.b64encode(content).decode("ascii")
-                  for name, content in source_files(settings, environment).items()},
+        "files": {name: base64.b64encode(content).decode("ascii") for name, content in files.items()},
+        # These local-only fields preserve auditability of the captured inputs.
+        # Remote job payloads deliberately strip them and use staged files instead.
+        "repository_files": {name: content.decode("utf-8") for name, content in files.items()},
+        "settings": settings.model_dump(mode="json"),
     }
     private_write(environment_snapshot_path(experiment_name, cfg, role),
                   json.dumps(snapshot).encode())
 
 
-def cleanup_environment_snapshots(experiment_name, cfg):
-    for role in ("attacker", "defender"):
+def cleanup_environment_snapshots(experiment_name, cfg, keep_environment=False):
+    for role in ("attacker", "defender", "environment"):
+        if role == "environment" and keep_environment:
+            continue
         environment_snapshot_path(experiment_name, cfg, role).unlink(missing_ok=True)
 
 
 def experiment_redaction_values(experiment_name, cfg):
     """Redact actor credentials from environment logs without forwarding them to that VM."""
     values = []
-    for role in ("attacker", "defender"):
+    for role in ("attacker", "defender", "environment"):
         path = environment_snapshot_path(experiment_name, cfg, role)
         if path.is_file():
             snapshot = json.loads(path.read_text())
@@ -74,9 +80,9 @@ def assigned_access(spec, access):
 def validate_installation(plugin, cfg):
     settings = plugin.settings_type.load(cfg)
     if (isinstance(settings, ExternalCodeSettings) and settings.requires_checkout
-            and settings.checkout is None and not (settings.repository and settings.revision)):
+            and settings.checkout is None and not (settings.repository and settings.commit)):
         raise ValueError(
-            f"Set plugins.{settings.plugin_key}.repository and revision, "
+            f"Set plugins.{settings.plugin_key}.repository and commit, "
             "or checkout to an existing directory on the assigned VM")
     return settings
 
@@ -90,11 +96,13 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
     root = await asyncio.to_thread(ensure_worker, host, False, environment_files(cfg))
     job = f"{host.directory}/jobs/{uuid.uuid4().hex}"
     remote_output = f"{job}/output"
-    selected_settings = validate_installation(plugin, cfg)
     snapshot_path = environment_snapshot_path(experiment.experiment_name, cfg, role)
     if not snapshot_path.exists():
+        selected_settings = validate_installation(plugin, cfg)
         snapshot_environment(experiment.experiment_name, cfg, role, selected_settings)
     snapshot = json.loads(snapshot_path.read_text())
+    if snapshot_path.exists() and "settings" in snapshot:
+        selected_settings = plugin.settings_type.model_validate(snapshot["settings"])
     # Persist ownership before staging any credential so partial preparation can clean up.
     key_map = {}
     path = record_path(experiment.experiment_name, cfg, role)
@@ -127,9 +135,11 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
         config["plugins"] = {selected_settings.plugin_key: cfg.plugins.get(selected_settings.plugin_key, {})}
         # Legacy settings were normalized by load(). Send their validated equivalents to the VM.
         config["plugins"][selected_settings.plugin_key] = selected_settings.model_dump(mode="json")
+        config["plugins"][selected_settings.plugin_key].pop("repository_files", None)
+        config["plugins"][selected_settings.plugin_key].pop("upstream_config", None)
         config["plugins"][selected_settings.plugin_key].update({
             "env_file": f"{job}/input.env", "environment": {},
-            "config_file": None, "config_files": {}, "staged_files": {},
+            "config_files": {}, "staged_files": {},
             "public_environment": snapshot["public_environment"],
         })
         # Preserve only this role's runtime configuration, never the other role's configuration.

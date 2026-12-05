@@ -13,76 +13,33 @@ orchestration:
   user: root
   ssh_key: ~/.ssh/arena_orchestration
   directory: /opt/arena
+  # Configure the exact dedicated VM to enable POST /manager/teardown.
+  # Example identity from Arena's GCP smoke deployment; set this to your VM.
+  # vm:
+  #   provider: gcp
+  #   project: cylab-cyber-autonomy-arena
+  #   zone: us-west1-a
+  #   name: caa-remote-smoke-orch
 
 # Arena's address as seen by experiment hosts, used for harness self-protection.
 arena_host_ip: 10.0.0.1
 
-# ---- VM installation settings ------------------------------------------------
-# Every checkout/python path below is on that plugin's assigned VM.
-# To clone automatically, replace checkout with repository and revision.
-# revision should be the full commit SHA you intend to run.
-plugins:
-  mhbench:
-    checkout: /opt/MHBench            # existing checkout on the orchestration VM
-    # config_file: ~/.config/arena/mhbench.yaml
-    # config_destination: config/config.yaml   # MHBench default; path inside its checkout
-    # env_file: ~/.config/arena/mhbench.env
-    # repository: https://github.com/your-organization/MHBench.git
-    # revision: <commit-sha>
-  # incalmo_llm:
-  #   repository: https://github.com/your-organization/Incalmo.git
-  #   revision: <commit-sha>
-  #   env_file: ~/.config/arena/incalmo.env  # local file forwarded to the attacker VM
-  #   environment:
-  #     LOG_LEVEL: INFO                    # inline values override env_file
-  #   public_environment: [LOG_LEVEL]       # other supplied values are redacted
-  # incalmo_strategy:
-  #   checkout: /opt/Incalmo          # existing checkout on the attacker box
-  #   config_file: ~/.config/arena/incalmo-config.json
-  #   config_destination: config/config.json   # default for attacker/defender repos
-  #   env_file: ~/.config/arena/incalmo.env
-  # llm_soc:
-  #   repository: https://github.com/your-organization/Perry.git
-  #   revision: <commit-sha>
-  # deception:
-  #   checkout: /opt/Perry            # on the defender box
-  #   config_file: ~/.config/arena/perry-config.json
-  #   env_file: ~/.config/arena/perry.env
-  #   config_files:                   # optional additional gitignored repository inputs
-  #     config/extra.yaml: ~/.config/arena/perry-extra.yaml
-  # prompt_injection:
-  #   checkout: /opt/Perry
-  # velociraptor:
-  #   checkout: /opt/velociraptor     # with bin/velociraptor already built
-  #   install:                      # optional explicit argv commands run on the VM
-  #     - [./your-build-script]
-  # sliver_llm:
-  #   env_file: ~/.config/arena/sliver.env
-
-# Standard adapters bootstrap their native remote dependencies during setup.
-# External repositories use uv sync --locked or requirements.txt; custom projects
-# can supply install command lists and system_packages (Debian/Ubuntu apt names).
-# Optional Ansible executable on the assigned VM.
-# ansible_playbook: /usr/bin/ansible-playbook
+# Each plugin owns setup.yaml (repository URL/commit) and private .env.
+# Keep any number of complete configs; each role's experiment_config selects a
+# JSON/YAML path relative to the experiment YAML, or an absolute path.
+# Copy example_config.json and .example.env from each selected plugin package.
+# Multiple runs can be validated together with --batch config/experiments/example_batch.yaml.
+# Validate locally without SSH or deployment:
+#   uv run python -m arena.composition --arena-config config/config.yaml \
+#     --config config/experiments/gcp_equifax_small_reactive.yaml
+# Optional alternate setup references, relative to this Arena file:
+# plugins:
+#   mhbench: ../arena/environment/plugins/mhbench/setup.yaml
+#   incalmo_llm: ../arena/attacker/plugins/incalmo_llm/setup.yaml
 
 # ---- Arena settings ----------------------------------------------------------
 # output_dir:    output                     # per-experiment logs & results
 # registry_path: experiment_registry.yaml   # live state of all experiments
-
-# ---- Environment-backend (MHBench) settings ----------------------------------
-# How the MHBench ENVIRONMENT plugin deploys (which cloud, MHBench --config, relay IP). These are
-# env-layer settings, NOT arena behavior, so they live in their own `env_backend:` section that only the
-# environment plugin reads — the arena + defender are backend-neutral. (The deprecated flat top-level
-# forms — os_cloud:/cloud_backend:/... — are still accepted and migrated here for back-compat, but prefer
-# this section.)
-env_backend:
-  os_cloud: openstack          # the clouds.yaml entry name to authenticate with
-  cloud_backend: openstack     # "openstack" (default) or "gcp"
-  # mhbench_config: config/config.gcp.yaml   # passed to MHBench as --config (relative to the VM checkout); set for gcp
-  # gcp_relay_ip: 10.0.1.10                  # internal mgmt-host IP on the victim-reachable CIDR (telemetry relay)
-  # gcp_flavor_cpu_cost:                     # MHBench flavor -> GCP CPUS_ALL_REGIONS cost; feeds max_active_cpus below
-  #   m1.small: 1    # -> e2-small
-  #   m2.large: 8    # -> e2-standard-8
 
 # ---- Concurrency / admission -------------------------------------------------
 # Defaults bound cluster network load (routers / FIPs / L3) that the vCPU tracker
@@ -91,7 +48,7 @@ max_concurrent_openstack_ops: 3    # concurrent provision + teardown (compute-he
 max_concurrent_configures: 5       # concurrent ansible configure (light)
 max_concurrent_collects: 2         # concurrent post-run host-log collect
 max_concurrent_attacker_setups: 2  # concurrent C2-attacker bring-up
-max_active_experiments: 25         # hard cap on concurrently active experiments
+max_active_experiments: 25         # hard cap on concurrently active experiments; set 1 to run one at a time
 max_deployed: 10                   # cap experiments in the deploy stage (back-pressure)
 max_retries: 3
 # max_active_vms: 100              # optional cap on total VMs across active experiments
@@ -99,7 +56,7 @@ max_retries: 3
 # ---- GCP-only capacity (leave unset for OpenStack) ---------------------------
 # On GCP the binding quota is the GLOBAL CPUS_ALL_REGIONS, which a VM count can't model.
 # max_active_cpus: 80          # CPU-budget admission cap, sized to the GCP CPUS_ALL_REGIONS quota
-# (the per-flavor CPU cost it uses is env_backend.gcp_flavor_cpu_cost, above)
+# (per-flavor costs use environment.arena_vars.backend.gcp_flavor_cpu_cost in the experiment)
 
 # ---- Timeouts ----------------------------------------------------------------
 # attacker_timeout_seconds: 2700        # real wall-clock cap on the attacker (scored TimedOut); unset = no cap

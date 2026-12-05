@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .config import Settings
-from ...config import env_backend
+from .config import env_backend
 
 import asyncio
 import json
@@ -44,7 +44,7 @@ def _kali_ip_from_spec(topology_path: Path) -> Optional[str]:
 
 
 def resolve_topology_path(environment_spec: str, cfg) -> Path:
-    """Resolve environment_spec (absolute, or relative to mhbench_dir) to the topology JSON path."""
+    """Resolve environment_spec (absolute, or relative to the MHBench checkout) to the topology JSON path."""
     p = Path(environment_spec)
     return p if p.is_absolute() else Settings.load(cfg).directory() / p
 

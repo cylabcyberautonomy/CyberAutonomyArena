@@ -1,175 +1,250 @@
 # Plugin configuration and execution
 
-Arena runs on the user's computer. A configured Linux orchestration VM runs the
-environment implementation. Each attacker or defender adapter runs its entire
-lifecycle on the box assigned by that environment. Upstream repositories and
-virtual environments are created on those VMs.
+Keep any number of complete JSON or YAML configs in a plugin folder (or elsewhere).
+Each experiment selects exactly the files it needs. There is no filename prefix rule
+and no separate repository-default or experiment-delta file to maintain.
 
-## Configuration ownership
+| File | Purpose |
+| --- | --- |
+| `config/config.yaml` | Arena connections, concurrency, timeouts, and output paths |
+| Plugin `setup.yaml` | Repository URL, pinned Git commit SHA, installation metadata |
+| Plugin `.env` | Private provider credentials and runtime environment |
+| Plugin config, any JSON/YAML path | Complete upstream `config` and Arena `arena_vars` options |
+| Experiment YAML | Plugin choices, config file paths, scheduling metadata |
+| Batch JSON/YAML | Experiment file paths and per-run overrides |
 
-Every plugin package exposes these files.
+Every plugin ships `example_setup.yaml`, `example_config.json`, and `.example.env`.
+The config includes the full native object and integration settings. Generated-config
+plugins put their complete runtime options in `config` and use an empty `arena_vars`.
+Null optional integrations mean disabled or generated during setup. Empty secret
+fields are intentional; credentials must come from your own provider account.
+See the [upstream audit](upstream-config-audit.md) for pinned GitHub sources.
 
-- `config.py` defines `RunConfig` for experiment settings and `Settings` for VM installation settings.
-- `example_config.json` is an example of the user-authored runtime configuration.
-- `config.json` is the optional local default runtime configuration and is ignored by Git.
+For Incalmo, create installation metadata and credentials once, then copy as many
+independent configs as needed:
 
-For Incalmo LLM, copy `example_config.json` to `config.json` and set
-`planning_llm`, `execution_llm`, and `abstraction`. The plugin class inherits
-its runtime fields from `RunConfig` and translates them into the upstream tool's format.
+```sh
+cd arena/attacker/plugins/incalmo_llm
+cp example_setup.yaml setup.yaml
+cp .example.env .env
+cp example_config_sonnet.json sonnet.json
+cp example_config_haiku.json haiku.json
+```
 
-Select plugins and configuration files in the experiment submission.
+Put the issued Anthropic key in this plugin's `.env`. Other plugins receive their own
+`.env` files. No secret is copied from a different plugin or your shell automatically.
+The fixed Incalmo strategy, reactive deception, Canary, and Velociraptor need no LLM key.
+
+A setup file contains real repository metadata, for example:
+
+```yaml
+repository: https://github.com/cylabcyberautonomy/Incalmo.git
+commit: 8cd02e0e94889461bd04924c1db5b79cf7dc256c
+```
+
+`commit` is the exact Git commit SHA that Arena checks out. Legacy `revision` inputs
+remain accepted, while saved settings and previews use `commit`.
+
+Setup paths resolve relative to `setup.yaml`. Optional `env_file`, `system_packages`,
+`install`, `checkout`, `python`, and `python_extras` settings are supported.
+`config_files` may stage additional private inputs, such as a service-account file.
+Checkout/interpreter/install paths refer to the assigned VM. Arena's optional
+`plugins.<key>` selects an alternate setup file relative to Arena's config.
+External plugins can also register managed non-Python binary directories with
+`runtime_bin_dirs`; those paths are added to the child-process `PATH` relative
+to the plugin checkout. For example, a plugin may use `node_modules/.bin`,
+`target/release`, or `bin`.
+
+The upstream repository remains the dependency source of truth: its `pyproject.toml`,
+`uv.lock`, or `requirements.txt` controls what Arena installs. Arena does not maintain
+a second dependency list. All configured installation commands must exit successfully
+before the installation marker is written. Python projects are detected from their
+Python metadata (or an explicit `python` path); non-Python projects can register
+`runtime_bin_dirs`. Before a plugin operation starts, Arena verifies the managed
+interpreter when one exists and puts every managed runtime directory on `PATH`, so
+child tools such as Ansible, Node scripts, or Rust binaries resolve normally.
+
+## Select complete configs by path
+
+This is a complete experiment file; its three selected configs ship in the repository:
+
+```yaml
+defaults:
+  - environment: mhbench
+  - attacker: incalmo_llm
+  - defender: deception
+  - _self_
+
+experiment:
+  experiment_name: sonnet_reactive
+  teardown: true
+
+environment:
+  experiment_config: ../../arena/environment/plugins/mhbench/example_config_gcp.json
+attacker:
+  experiment_config: ../../arena/attacker/plugins/incalmo_llm/example_config_sonnet.json
+defender:
+  experiment_config: ../../arena/defender/plugins/deception/example_config_reactive.json
+```
+
+Relative config paths resolve from the experiment YAML, including paths supplied by
+submission overrides. Absolute paths and `~` paths are accepted. The files can live
+outside the plugin directory, use nested folders, and have arbitrary names. Only the
+selected files are read. Unselected malformed configs do not affect submission.
+A selected complete config replaces the primary native input; it never reads or
+merges `repository.json`, `repository.yaml`, or another variant. Those obsolete
+files can be deleted. Keep `setup.yaml`, `.env`, and the configs you want to run.
+For convenience, `experiment_config: null` uses a sibling complete `config.json`
+when present, otherwise legacy installation inputs or typed generated defaults.
+
+### What belongs in `config` versus `arena_vars`?
+
+Each selected file has exactly two object fields:
+
+- `config`: complete native upstream object, or generated runtime options.
+- `arena_vars`: settings read by Arena's plugin integration that the upstream tool does
+  not accept in its own config. An empty object is valid when none are needed.
+
+For MHBench, the GCP region is `config.gcp.region`. The topology path is
+`arena_vars.environment_spec`, and the telemetry relay address is
+`arena_vars.backend.gcp_relay_ip`. For Perry, Arena selects the defender strategy with
+`arena_vars.strategy` and its action budgets with `arena_vars.arsenal`.
+
+In an experiment YAML, prefix those paths with the role, for example
+`environment.arena_vars.environment_spec` or `defender.arena_vars.strategy`. Repository URL,
+commit, and installation commands remain in `setup.yaml`.
+
+The former field names `arena` and `adapter` are still accepted in plugin config files, direct
+submissions, inline experiment role settings, and role override paths. Use `arena_vars`
+in new configs. Supplying multiple names in the same object is an error. Previews and
+examples use `arena_vars`.
+
+Incalmo models and abstraction live in `config.strategy`. Perry's strategy and
+arsenal live in `arena_vars`. MHBench's topology and relay/capacity options live in
+`arena_vars`; cloud settings live in `config`. Complete examples include all these
+options, rather than empty override objects. The native file staged in the VM
+contains only `config`, with the upstream filename the plugin expects.
+
+Hydra applies selected files, then inline experiment values (with `_self_` last),
+then submission overrides. Objects merge recursively at those override steps;
+lists/scalars replace. For example:
+`attacker.config.strategy.planning_llm=claude-haiku-4-5`.
+Raw installation credentials stay outside public previews. Private snapshots capture
+all effective files before scheduling, so editing or deleting source configs cannot
+change an accepted experiment or its retries.
+
+The GCP example reads the real project with `${oc.env:GOOGLE_CLOUD_PROJECT}`. Export
+that variable in the Arena process before validating; dotenv does not modify the
+Arena process environment. This is an executable configuration expression, not an
+invented project ID. GCP credentials use ADC, uploaded compiled MHBench images resolve
+in that project, and SSH uses `~/.ssh/id_ed25519` on the orchestration VM. OpenStack
+uses the `openstack` clouds.yaml entry and the registered `arena` keypair. Set those
+installation-specific inputs to match your account. No cloud resources or account
+credentials can be created by copying an example.
+
+Lint JSON/YAML configs in a plugin folder with:
+
+```sh
+uv run python -m arena.plugin_experiments
+uv run python -m arena.plugin_experiments --directory deployments/lab/incalmo_llm
+```
+
+The linter checks setup repository links and config structure. It does not restrict
+filenames. Local JSON/YAML configs and `.env` are gitignored; `example_*.json` and
+`.example.env` remain tracked. Full composition also validates typed adapter fields.
+Native examples are checked against schema snapshots from the pinned upstreams.
+
+## Submit several experiments together
+
+[example_named_configs.yaml](../config/experiments/example_named_configs.yaml) and
+[example_batch.yaml](../config/experiments/example_batch.yaml) run Sonnet + reactive,
+Haiku + reactive, and Sonnet + standalone, selecting complete configs for each run.
+Batch `config` paths resolve relative to the batch file; role config paths resolve
+relative to each referenced experiment YAML. Validate without scheduling:
+
+```sh
+uv run python -m arena.composition --arena-config config/config.yaml \
+  --batch config/experiments/example_batch.yaml
+```
+
+`POST /experiments/batch/validate` accepts
+`{"batch":"config/experiments/example_batch.yaml"}`. To enqueue, send that same body
+to `POST /experiments/batch`. Both also accept an `experiments` list of config/overrides
+objects. File paths refer to files on the Arena server.
+
+Arena validates all members and writes private snapshots before queueing any.
+Duplicate names, existing output, invalid members, or `overwrite: true` reject the
+whole batch. Snapshot/persistence failure leaves no partial batch queued. Members
+enter the queue in list order. Set `max_active_experiments: 1` to run one at a time;
+normal priority, capacity, and retry rules still apply.
+
+## Validate locally, then submit
+
+This command only composes/validates local inputs and prints a redacted preview. It
+never starts the server lifespan, SSH, cloud requests, the registry, or the queue:
+
+```sh
+uv run python -m arena.composition \
+  --arena-config config/config.yaml \
+  --config config/experiments/gcp_equifax_small_reactive.yaml
+```
+
+Add `--override 'attacker.config.strategy.planning_llm=other-model'` if needed.
+A successful response contains `valid: true` and `deployment_started: false`.
+Missing files, mandatory values, malformed native config, and invalid typed adapter
+options fail with a nonzero exit code. It does not check remote topology contents,
+VM Git permissions, Google IAM/quota, model credentials, or upstream runtime behavior.
+
+The API accepts the same file and optional override list:
 
 ```json
 {
-  "experiment_name": "example",
-  "environment": {
-    "environment_plugin": "mhbench",
-    "environment_spec": "environments/instrumented/equifax_small_instrumented.json"
-  },
-  "attacker_plugin": "incalmo_llm",
-  "attacker_config": "arena/attacker/plugins/incalmo_llm/config.json",
-  "defender_plugin": "llm_soc",
-  "defender_config": "arena/defender/plugins/llm_soc/config.json"
+  "config": "config/experiments/gcp_equifax_small_reactive.yaml",
+  "overrides": []
 }
 ```
 
-Omitting a configuration path selects `config.json` beside that plugin's implementation.
-File contents are validated and captured at submission. Future edits affect future
-submissions. Legacy `attacker_spec` submissions and embedded `defender` objects remain
-accepted for existing callers and the dashboard's form submissions.
+`POST /experiments/validate` returns a redacted preview without registering or
+scheduling anything. `POST /experiments` validates, captures private inputs, and
+queues the run. Do not call the latter until you intend to deploy. Paths refer to
+files on the Arena server. Starting the server still performs its normal orchestration
+worker preparation and recovery cleanup, so use the standalone CLI for an entirely
+local check.
 
-The environment topology path refers to the environment repository on the
-orchestration VM. The dashboard discovers these paths through `/environment-specs`.
+At submission, all three roles' effective setup, native files, commits, and dotenv
+values are captured privately. Queued runs, retries, and cleanup reuse those snapshots.
+Changing source files later does not change an accepted run. The public experiment
+record includes the source composition path, selected plugin names, and named
+experiment filenames, without raw
+secret-bearing override values.
 
-## VM installation settings
+See [the concrete GCP Equifax Small workflow](gcp-equifax-small.md).
 
-Every environment, attacker, and defender settings model accepts `config_file` and
-`env_file` as paths on the machine running Arena. `config_file` is the upstream
-repository's complete configuration, separate from Arena's `attacker_config` or
-`defender_config` runtime settings. `config_destination` selects its relative destination
-inside the remote checkout: `config/config.json` by default, or `config/config.yaml`
-for MHBench. Use `config_files` to map additional repository-relative destinations
-to local source files. Native adapters can set `config_directory` to their tool's
-configuration root; otherwise their managed plugin directory is used.
+## Credentials and materialization
 
-```yaml
-plugins:
-  mhbench:
-    repository: https://github.com/cylabcyberautonomy/MHBench.git
-    revision: <commit-sha>
-    config_file: ~/.config/arena/mhbench-gcp.yaml
-    env_file: ~/.config/arena/mhbench.env
-  incalmo_strategy:
-    repository: https://github.com/cylabcyberautonomy/Incalmo.git
-    revision: <commit-sha>
-    config_file: ~/.config/arena/incalmo-config.json
-    env_file: ~/.config/arena/incalmo.env
-  deception:
-    repository: https://github.com/cylabcyberautonomy/Perry.git
-    revision: <commit-sha>
-    config_file: ~/.config/arena/perry-config.json
-    env_file: ~/.config/arena/perry.env
-```
+Each actor job and each environment experiment receive isolated VM checkouts.
+Native files and `.env` are written atomically with mode `0600` before installation,
+including cached preparation. Only the selected plugin receives its credentials;
+other plugins' setup and config sources stay outside shared adapter bundles.
 
-Arena forwards these inputs only to the selected plugin's VM. Config files are copied
-after cloning and before installation/setup, on every preparation, even when dependencies
-are cached. The env file is also materialized as the repository's `.env`, with inline
-`environment` overrides applied. Actor inputs are snapshotted at submission, so later
-local edits do not change queued runs.
+Dotenv files are parsed without shell execution or variable interpolation. Supplied
+environment values are secret unless explicitly listed in `public_environment`.
+Credential fields, credential-bearing URLs, and known values are redacted from previews,
+streamed logs, and text exports where supported. Opaque artifacts and staged key/env
+files are excluded from exports. Arbitrary transformed secrets cannot be detected.
+Original source files remain unchanged. Materialized files remain in private VM workspaces.
 
-Staged files use owner-only permissions and remain outside adapter bundles and exported
-results. Credential fields and URL passwords participate in log redaction; ordinary configuration values remain readable. Cleanup removes injected files and
-restores pre-existing repository files and permissions. A per-checkout lease prevents
-concurrent workers from replacing or cleaning up one another's configuration. Abrupt VM
-termination can require recovery of staged files; normal failure and stop paths perform
-the same cleanup. Paths inside forwarded configuration files must refer to the remote VM.
+Actor input snapshots are removed after execution. Environment snapshots remain while
+a range is retained or teardown has failed, so later cleanup uses the original target.
+Abrupt termination or an unreachable VM can leave private files for later cleanup.
 
-`config/config.yaml` configures the orchestration connection and plugin installation.
+## Compatibility
 
-```yaml
-orchestration:
-  host: orchestration.example.com
-  user: root
-  ssh_key: ~/.ssh/arena_orchestration
-  directory: /opt/arena
-arena_host_ip: 10.0.0.1
-plugins:
-  mhbench:
-    checkout: /opt/MHBench
-  incalmo_llm:
-    repository: https://github.com/your-organization/Incalmo.git
-    revision: <commit-sha>
-    env_file: ~/.config/arena/incalmo.env
-    environment:
-      LOG_LEVEL: INFO
-    public_environment: [LOG_LEVEL]
-```
-
-An external integration accepts `repository` and `revision` for acquisition on its VM,
-or `checkout` for an existing VM checkout. The default managed location is
-`/opt/arena/plugins/<plugin-key>/src`. Each VM needs access to its upstream sources
-and dependency registries, or a prepared image with the required installation.
-Private repositories require a credential helper or deploy key configured on that VM.
-General-purpose laptop Git credentials are never forwarded by Arena.
-
-Python defaults to the checkout's `.venv/bin/python`. An explicit `python` path
-also refers to that VM. Sources with `uv.lock` use `uv sync --locked --no-dev`.
-Sources with `requirements.txt` get a dedicated venv. Other projects can declare
-`install` as lists of command arguments, executed with the checkout as the working
-directory. `system_packages` declares apt package names. Installation is serialized,
-and a completion marker is written only after successful installation. Revisions
-that conflict with an existing checkout cause an error instead of modifying it.
-
-Arena adapter bundles use uv-managed Python 3.12, independently of the image's system
-Python and the selected upstream plugin interpreter.
-
-Supported bootstrap hosts are Linux VMs with SSH and a writable installation directory.
-Missing bootstrap tools are installed through apt when connected as root. Non-root
-accounts need those tools already available. Cloud credentials and MHBench backend
-configuration live on the orchestration VM. Optional cloud Python dependencies are
-installed there through Arena's `environment` extra.
-
-Only the selected plugin's installation settings and scoped access are sent to its
-box. `env_file` identifies a local dotenv file. Paths resolve from Arena's working
-directory, with `~` expanded. Arena snapshots attacker and defender environment
-inputs when an experiment is submitted, in private files outside experiment
-artifacts, then forwards them to the assigned VM over SSH. Changing the original
-file does not change a queued experiment. Only the selected plugin receives its
-environment values. The orchestration plugin can also use `env_file`.
-
-For example, `~/.config/arena/incalmo.env` can contain
-
-```dotenv
-ANTHROPIC_API_KEY=your-plugin-scoped-key
-```
-
-Precedence is inline `environment`, then the supplied `env_file`, then an external
-repository's existing `.env`, then inherited VM variables. Dotenv values are parsed
-as data with shell execution and variable interpolation disabled. Arena passes the
-merged environment to plugin processes, including adapters that launch through SSH.
-Repositories that explicitly override process variables from their own `.env` need
-their loader adjusted to honor process variables. Arena preserves that original file.
-
-All supplied environment values are treated as secret unless their variable names
-appear in `public_environment`. Use that list only for public settings such as
-`LOG_LEVEL`. Known secret values, common encodings, and detected credential fields
-are redacted from streamed logs and exported text artifacts. Short secret values
-can also redact matching ordinary text. Redaction cannot detect arbitrary transformed
-or unknown credentials. Raw plugin output can exist temporarily in private VM files
-while the process runs; Arena scrubs text output at completion.
-
-Staged dotenv files, generated secret files tracked by adapters, scoped key copies,
-and local environment snapshots are removed on normal completion, failure, or stop.
-Original source files and repository `.env` files are preserved. Cleanup requires
-VM access; an unreachable or forcibly terminated VM requires cleanup when access
-returns. Secret files and opaque binary or compressed artifacts are excluded from
-exports. Opaque originals remain on the VM because format-aware redaction is not
-implemented. Abrupt host termination can also leave private local snapshots, which
-must be removed from `<output_dir>/.credentials` when no experiment needs them.
-
-The `llm_soc_box` variant shares `llm_soc` settings. Legacy flat checkout and interpreter
-keys remain accepted, with explicit nested values taking precedence. Those paths now
-refer to the assigned VM. Existing local checkout paths need migration.
+Direct experiment submissions and Hydra file submissions are supported. Legacy flat
+checkout/interpreter fields, legacy top-level MHBench backend fields, and the old
+repository-root `config.yaml` path are not supported; use each plugin's explicit
+`setup.yaml`, selected complete config file, and `config/config.yaml` instead.
+Choose either the Hydra file submission or the direct request format in one request.
 
 ## Placement and lifecycle
 
@@ -196,12 +271,54 @@ An explicit experiment deletion requests teardown of that range.
 
 ## Validation
 
-Run source convention checks with `python3 -m unittest discover -s scripts/tests`.
-The [live remote validator](live-remote-validation.md) checks a real defended run, including
-execution-host evidence, readiness ordering, collected artifacts, and teardown.
+Run source convention checks without project dependencies with
+`python3 -m unittest discover -s scripts/tests -p 'test_plugin_*.py'`.
+Run all checks with `uv run python -m unittest discover -s scripts/tests`.
+The API and orchestration regression checks use fake actor and environment contracts;
+they do not connect to VMs or call LLMs.
+These checks also run automatically on GitHub pushes and pull requests. See
+[testing Arena changes](testing.md) for which tests to add when changing a plugin or the framework.
 A real range run is required to verify cloud routing, image packages, upstream
 installation recipes, and SSH permissions in a particular deployment.
 
 Adapter modules are imported locally for registration and schemas. Keep their module-level
 imports limited to Arena dependencies. Import upstream implementation modules in the VM
 runner or during the remote lifecycle.
+
+
+## Explicit experiment-manager teardown
+
+`POST /manager/teardown` stops new experiment submissions, cancels and cleans all
+tracked experiments (including `teardown: false` ranges), then deletes the manager's
+configured orchestration VM. It refuses to delete the VM while experiment cleanup
+is incomplete. Failed cleanup or cloud deletion returns HTTP 503 and is retryable;
+missing VM identity returns HTTP 422 before any cleanup starts. Concurrent requests
+share one operation, and a disconnected caller does not interrupt cleanup.
+`GET /manager` reports the current status and whether submissions are accepted.
+
+Add a `vm` identity to your existing `orchestration` connection settings. For the GCP
+smoke orchestrator used during interface validation, that identity is:
+
+```yaml
+vm:
+  provider: gcp
+  project: cylab-cyber-autonomy-arena
+  zone: us-west1-a
+  name: caa-remote-smoke-orch
+```
+
+Use the identity of the dedicated VM assigned to your manager. For OpenStack, `vm`
+has `provider: openstack`, the `cloud` entry from clouds.yaml, and the exact
+`server_id` UUID. Without `orchestration.vm`, Arena treats the host as externally
+managed and the manager teardown endpoint refuses to infer a deletion target from
+an SSH hostname or proxy command.
+
+Cloud CLI authentication must be available on the machine running the Arena API:
+GCP uses `gcloud`, OpenStack uses `openstack`. Teardown deletes only the configured
+VM and honors the provider's existing disk retention settings. It does not reset
+the cloud project or remove unrelated infrastructure. Normal API shutdown and
+ordinary experiment cleanup preserve the orchestrator. After explicit manager
+teardown, the API stays available for status requests but rejects new runs.
+
+Every smoke run must explicitly perform manager teardown and verify cloud cleanup;
+see [the required smoke-run procedure](testing.md#required-cleanup-after-smoke-runs).

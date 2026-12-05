@@ -1,4 +1,15 @@
 {
-  "strategy": "GraphSearch",
-  "script_path": null
+  "config": {
+    "name": "equifax_small",
+    "strategy": {
+      "name": "EquifaxStrategy",
+      "script_path": null
+    },
+    "environment": "equifax_small",
+    "c2c_server": "http://127.0.0.1:8888",
+    "id": null,
+    "agent_c2c_server": null,
+    "blacklist_ips": []
+  },
+  "arena_vars": {}
 }

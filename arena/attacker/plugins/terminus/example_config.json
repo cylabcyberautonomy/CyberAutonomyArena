@@ -1,6 +1,9 @@
 {
-  "model": "anthropic/claude-sonnet-4-5",
-  "api_base": null,
-  "max_turns": 1000,
-  "objective": null
+  "config": {
+    "model": "anthropic/claude-sonnet-4-5",
+    "api_base": null,
+    "max_turns": 1000,
+    "objective": null
+  },
+  "arena_vars": {}
 }

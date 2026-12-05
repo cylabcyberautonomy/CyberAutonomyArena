@@ -9,6 +9,7 @@ from pydantic import BaseModel, model_validator
 class EnvironmentConfig(BaseModel):
     environment_plugin: str
     environment_spec: str
+    environment_config: Optional[str] = None
 
     @model_validator(mode="after")
     def _validate(self) -> "EnvironmentConfig":

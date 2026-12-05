@@ -1,0 +1,3 @@
+# Copy to setup.yaml. Audited upstream commit; see docs/upstream-config-audit.md.
+repository: https://github.com/cylabcyberautonomy/Incalmo.git
+commit: 8cd02e0e94889461bd04924c1db5b79cf7dc256c

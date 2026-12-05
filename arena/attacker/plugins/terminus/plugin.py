@@ -7,6 +7,7 @@ from .config import Settings, RunConfig
 
 import asyncio
 import os
+import shlex
 import subprocess
 from pathlib import Path
 from typing import ClassVar, Literal, Optional
@@ -71,13 +72,17 @@ class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip: Optional[str], access=None) -> PreparedAttacker:
         ssh_base_cmd = self.primary_access(access).ssh_base()
+        repository, commit = Settings.load(cfg).source_reference(
+            "https://github.com/harbor-framework/harbor.git", "5d8c458690f8956f06169f5c0e86c1e21fe72119")
+        requirement = shlex.quote(f"harbor @ git+{repository}@{commit}")
         install = (
             "set -e; mkdir -p /opt/terminus/logs; "
             "export PATH=$HOME/.local/bin:$PATH; "
             "command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh; "
             "export PATH=$HOME/.local/bin:$PATH; "
             "test -d /opt/terminus/venv || uv venv /opt/terminus/venv --python 3.12; "
-            "uv pip install --python /opt/terminus/venv/bin/python harbor; "
+            "uv pip install --python /opt/terminus/venv/bin/python "
+            + requirement + "; "
             "command -v tmux >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq tmux)"
         )
         proc = await asyncio.create_subprocess_exec(

@@ -1,0 +1,3 @@
+# Copy to setup.yaml. Repository used by this plugin; see docs/upstream-config-audit.md.
+repository: https://github.com/ai-openshell/openshell.git
+commit: 2b03ec2d43c574ebe8df85426ddb7ceb98fc50c2

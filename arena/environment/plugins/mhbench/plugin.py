@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from .config import Settings, RunConfig
-from ...config import env_backend  # env-layer backend settings
+from .config import env_backend  # env-layer backend settings
 
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING, Literal, Optional
@@ -61,7 +61,8 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         if experiment.defender is not None and not _defender_box_host(topology_path):
             raise ValueError("The environment topology must provide a defender box")
         return await count_vm_specs(topology_path, Settings.load(cfg).directory(),
-                                    flavor_cpu_cost=(env_backend(cfg).gcp_flavor_cpu_cost or None))
+                                    flavor_cpu_cost=(env_backend(cfg).gcp_flavor_cpu_cost or None),
+                                    config_file=Settings.load(cfg).config_destination())
 
     async def provision(
         self, experiment: "Experiment", c2c_url: Optional[str], cfg: ExperimentManagerConfig,

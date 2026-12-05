@@ -68,12 +68,14 @@ def configuration(payload):
     from .environment.config import EnvBackendConfig
     raw = dict(payload["config"])
     raw.pop("orchestration", None)
+    legacy_backend = raw.pop("env_backend", None)
     raw["output_dir"] = payload["output_dir"]
     raw["registry_path"] = str(Path(payload["output_dir"]) / "registry.yaml")
     cfg = ExperimentManagerConfig.model_validate(raw)
     backend = {key: raw[key] for key in EnvBackendConfig.model_fields if key in raw}
-    backend.update(raw.get("env_backend") or {})
-    cfg.env_backend = EnvBackendConfig.model_validate(backend)
+    backend.update(legacy_backend or {})
+    if backend:
+        cfg._env_backend = EnvBackendConfig.model_validate(backend)
     return cfg
 
 
@@ -103,8 +105,12 @@ async def environment_call(payload):
     if plugin_type is None:
         raise ValueError("Unknown environment plugin")
     plugin = plugin_type.model_validate(payload["plugin"])
+    selected = plugin.settings_type.load(cfg)
+    if hasattr(selected, "backend"):
+        cfg._env_backend = selected.backend
     await asyncio.to_thread(install_plugin, plugin, cfg)
-    os.environ["OS_CLOUD"] = cfg.env_backend.os_cloud
+    if cfg._env_backend is not None:
+        os.environ["OS_CLOUD"] = cfg._env_backend.os_cloud
     operation = payload["operation"]
     if operation not in ENVIRONMENT_OPERATIONS:
         raise ValueError(f"Unsupported environment operation {operation!r}")

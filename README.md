@@ -7,7 +7,9 @@ A dashboard and backend for running attacker/defender experiments across network
 ```
 dashboard/server.py   — browser UI (port 8080 by default)
 arena/   — FastAPI backend (port 8000)
-  main.py             — orchestrates experiment lifecycle
+  main.py             — assembles the API and application lifespan
+  api/                — HTTP routes and request dependencies
+  experiment/         — manager, execution, scheduling, cleanup, and persisted state
   config.py           — loads config/config.yaml
   attacker/plugins/   — attacker plugin implementations
   defender/plugins/   — defender plugin implementations
@@ -16,6 +18,10 @@ output/               — per-experiment logs and results
 ```
 
 The dashboard is a thin proxy: it reads `experiment_registry.yaml` for the live view and forwards form submissions to the experiment manager's REST API.
+
+GitHub Actions runs plugin checks and experiment orchestration regression tests on
+every push and pull request. See [testing Arena changes](docs/testing.md) for what
+the checks cover and how to add tests for a new plugin.
 
 ---
 
@@ -28,13 +34,17 @@ cd cyberautonomy-arena
 uv sync
 ```
 
-**2. Create `config/config.yaml`** from the template, then set the orchestration VM connection, remote installation settings, and `arena_host_ip`:
+**2. Create `config/config.yaml`** from the template, then set the orchestration VM connection and `arena_host_ip`:
 
 ```bash
 cp config/example_config.yaml config/config.yaml
 ```
 
-[`config/example_config.yaml`](config/example_config.yaml) documents every field with its default; the [Config reference](#config-reference) below summarizes the common ones.
+Each selected plugin supplies `setup.yaml` (repository URL/commit and optional
+installation metadata), a complete `example_config.json` (copy to any filename), and `.env`. Copy the corresponding examples in its package and fill in the
+required inputs. A Hydra experiment selects plugins and each role’s config file path. See [configuration ownership](docs/configuration.md).
+
+[`config/example_config.yaml`](config/example_config.yaml) documents Arena settings; the [Config reference](#config-reference) below summarizes the common ones.
 
 **3. Start the experiment manager** (backend)
 
@@ -56,59 +66,79 @@ Open `http://localhost:8080` in a browser.
 
 ## Submitting an experiment (API)
 
-An experiment is submitted as a JSON body `POST`ed to the manager's `/experiments` endpoint (this is what
-the dashboard's Submit tab builds for you). [`example_experiment.json`](example_experiment.json) is a
-ready-to-edit template:
+The preferred input is a Hydra experiment file plus an optional override list.
+[The concrete GCP Equifax Small workflow](docs/gcp-equifax-small.md) uses Incalmo LLM
+and the deception plugin's reactive credential analysis. First validate it locally:
 
-```bash
-curl -X POST http://localhost:8000/experiments \
-     -H 'Content-Type: application/json' \
-     --data @example_experiment.json
+```sh
+uv run python -m arena.composition --arena-config config/config.yaml \
+  --config config/experiments/gcp_equifax_small_reactive.yaml
 ```
+
+This command does not start SSH, cloud operations, a registry entry, or a scheduled
+job. It requires complete local plugin inputs and cannot verify remote IAM, topology,
+or upstream runtime behavior. The [upstream config audit](docs/upstream-config-audit.md)
+records the source revisions and example checks. Against an already running server,
+`POST /experiments/validate` performs the same read-only validation.
+
+When you intend to deploy, `POST /experiments` accepts the same envelope:
+
+```json
+{"config": "config/experiments/gcp_equifax_small_reactive.yaml", "overrides": []}
+```
+
+The legacy direct request remains supported; [`example_experiment.json`](example_experiment.json)
+is its template. Its fields are listed below.
+
+For several runs with the same plugins, select named `experiment_<name>.json` files
+inside each plugin's configuration directory and submit a batch. The
+[batch example](config/experiments/example_batch.yaml) reuses one experiment template
+with different attacker/defender configurations. Validate it without deployment:
+
+```sh
+uv run python -m arena.composition --arena-config config/config.yaml \
+  --batch config/experiments/example_batch.yaml
+```
+
+After supplying its named plugin files, `POST /experiments/batch` with
+`{"batch":"config/experiments/example_batch.yaml"}` queues all members together.
+Use `/experiments/batch/validate` for a preview. See
+[named configs and batch setup](docs/configuration.md#named-plugin-experiment-files).
+Set `max_active_experiments: 1` for one active run at a time.
 
 The body pairs the four pluggable systems (see [`CLAUDE.md`](CLAUDE.md) for the plugin model):
 
 | Field | Required | What it is |
 |-------|----------|------------|
 | `experiment_name` | yes | Unique name; also the output-dir name. Re-submitting an existing name needs `overwrite: true`. |
-| `environment` | yes | `{environment_plugin, environment_spec}` — `environment_plugin` names a registered env plugin (`mhbench`); `environment_spec` is a topology path **relative to `mhbench_dir`** (e.g. `environments/instrumented/equifax_small_instrumented.json`). |
-| `attacker_plugin` + `attacker_config` | yes | Plugin name and an optional runtime configuration path. The default is `config.json` beside the plugin. Arena validates and snapshots the contents at submission. |
+| `environment` | yes | `{environment_plugin, environment_spec}` — `environment_plugin` names a registered env plugin (`mhbench`); `environment_spec` is a topology path **relative to the selected MHBench checkout** (e.g. `environments/instrumented/equifax_small_instrumented.json`). |
+| `attacker_plugin` + `attacker_config` | yes | Plugin name and an optional runtime configuration path. The default is `experiment.json` beside the plugin; an absent file uses repository defaults. Arena validates and snapshots the contents at submission. |
 | `defender_plugin` + `defender_config` | no | Defender plugin and optional runtime configuration path. Its environment must provide a defender box. |
 | `traffic` | no | Embedded `{type, ...}` benign background traffic (`caldera_human`). Omit for none. |
 | `trial`, `priority`, `teardown`, `overwrite`, `output_dir` | no | Scheduling / run options (`priority` higher = admitted sooner; `teardown: false` leaves the env standing; `overwrite: true` cancels+replaces a same-named run). |
 
-Each integration can acquire its repository on its assigned VM using `repository` and `revision` in `config.yaml`, or use an existing VM `checkout`. Plugin examples contain runtime settings such as LLM selection. Legacy `attacker_spec` and embedded `defender` submissions remain accepted.
+Each integration acquires its sources on its assigned VM using `repository` and `commit` in `setup.yaml`, or copies an existing VM `checkout`. Native settings belong in the selected complete config. Hydra experiments override native `config` fields and integration-only `arena_vars` options. Legacy `attacker_spec` and embedded `defender` submissions remain accepted.
 
 ---
 
 ## Config reference
 
-`config/config.yaml` is loaded once at startup by the arena. The dashboard requests environment specs from the orchestration VM through the API. Copy [`config/example_config.yaml`](config/example_config.yaml) to `config/config.yaml` to start — it lists every field with its default. Set `arena_host_ip` and the checkout paths for the plugins you run. Each integration owns its settings model and validates its section when needed. See [configuration ownership](docs/configuration.md) for the nested format and legacy compatibility.
+`config/config.yaml` holds Arena's orchestration connection, `arena_host_ip`, output
+paths, concurrency limits, and timeouts. Copy
+[`config/example_config.yaml`](config/example_config.yaml) to `config/config.yaml`.
+The dashboard requests environment specs from the orchestration VM through the API.
 
-Each integration has a section under `plugins` with VM installation settings. Set
-`repository` and `revision` for cloning, or `checkout` for an existing VM checkout.
-An optional `python` override also refers to that VM. Python defaults to `<checkout>/.venv/bin/python`.
-The table below lists the supported legacy flat keys, which remain accepted.
-Nested settings take precedence for each corresponding field.
-
-| Key | Needed by | What it points at |
-|---|---|---|
-| `mhbench_dir` | MHBench environments | MHBench repo. Env specs resolve as `<mhbench_dir>/environments/<spec>.json`; also holds the scoped keys. A **defender** run needs the `arena-live-provisioning` branch (defender_subnet box + request-ingress CLI). |
-| `mhbench_config` | GCP runs | MHBench `--config` (relative to `mhbench_dir`), e.g. `config/config.gcp.yaml`. Unset = MHBench's OpenStack default. |
-| `incalmo_strategy_dir` (+`_python`) | `incalmo_strategy` attacker | Incalmo repo. |
-| `incalmo_llm_dir` (+`_python`) | `incalmo_llm` attacker | Incalmo repo (same checkout as above; named per plugin). |
-| `sliver_llm_dir` (+`_python`) | `sliver_llm` attacker | Sliver venv/checkout. Defaults to `<output_dir>/.sliver`. |
-| `llm_soc_dir` (+`_python`) | `llm_soc` defender | Defense/Perry repo. |
-| `deception_dir` (+`_python`) | `deception` defender | Defense/Perry repo (same checkout). |
-| `prompt_injection_dir` (+`_python`) | `prompt_injection` defender | Defense/Perry repo (same checkout). |
-| `velociraptor_dir` | `velociraptor` defender | Velociraptor repo (holds `bin/velociraptor`; a Go binary, no venv). |
-| `arena_host_ip` | defenders | The arena/manager host's own IP (as seen from the deployed VMs), passed to defenders as `management_ip` for self-protection. **Not** the per-experiment bastion. |
+Each plugin's `setup.yaml` holds acquisition and installation metadata. Complete
+native and integration settings live in the selected complete config; `.env` contains environment
+variables. Hydra selects groups and composes experiment deltas, then submission
+captures effective files privately for the assigned VMs. Optional `plugins.<key>`
+references select alternate setup files. See [configuration ownership](docs/configuration.md).
 
 **Tunable parameters** — adjust these to control how the harness runs experiments:
 
 | Key | Default | Effect |
 |---|---|---|
-| `max_concurrent_experiments` | `1` | How many experiments may deploy or run at the same time. Teardowns are always prioritized over new deployments when the limit is reached. |
+| `max_active_experiments` | `25` | How many experiments may deploy or run at the same time. Teardowns are always prioritized over new deployments when the limit is reached. |
 | `max_retries` | `3` | How many times a failed experiment is automatically retried. Set to `0` to disable retries. |
 
 ---
@@ -131,7 +161,7 @@ Use this to queue new experiments. The form has four sections:
 
 #### 1. Environments
 
-Pick one or more network environments from the left panel. Environments are discovered from `<mhbench_dir>/environments/` — JSON files in subdirectories are grouped by subdirectory name.
+Pick one or more network environments from the selected MHBench checkout's `environments/` directory — JSON files in subdirectories are grouped by subdirectory name.
 
 - Use the **group dropdown** to switch between environment groups (e.g. `generated`, `hand_crafted`).
 - **Select all** / **Clear** operate on the current group only.
@@ -319,7 +349,9 @@ class MyDefender(DefenderPlugin, config_type="my_defender"):
         )
 ```
 
-The manager automatically injects `deception_dir`, `management_ip`, and `log_dir` into the config dict before writing it to disk (via `run_defender` in `defender/defender.py`), so you don't need to include those in `build_config`.
+The manager injects plugin-specific runtime values, such as management and log paths,
+before writing the selected config to disk, so those generated values do not belong in
+`build_config`.
 
 ### UI schema field types
 

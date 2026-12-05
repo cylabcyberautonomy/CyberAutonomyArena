@@ -15,23 +15,15 @@ def destination_path(value: str) -> str:
 
 def source_files(settings, environment=None) -> dict[str, bytes]:
     from .secret_environment import env_bytes
-    sources = dict(settings.config_files)
-    if settings.config_file is not None:
-        destination = destination_path(settings.config_destination)
-        if destination in sources:
-            raise ValueError("config_file and config_files select the same destination")
-        sources[destination] = settings.config_file
     files = {}
-    for destination, source in sources.items():
+    for destination, content in settings.resolved_files().items():
         destination = destination_path(destination)
-        path = Path(source).expanduser()
-        if not path.is_file():
-            raise ValueError(f"Repository config file does not exist: {path}")
-        content = path.read_bytes()
+        if isinstance(content, str):
+            content = content.encode()
         try:
             content.decode("utf-8")
         except UnicodeError:
-            raise ValueError(f"Repository config must be a UTF-8 text file: {path}") from None
+            raise ValueError(f"Repository config must be a UTF-8 text file: {destination}") from None
         files[destination] = content
     if settings.env_file is not None or settings.environment:
         if ".env" in files:
