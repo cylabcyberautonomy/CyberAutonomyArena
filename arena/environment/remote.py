@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 import shlex
@@ -14,8 +16,8 @@ from .lifecycle import EnvironmentSignal
 from ..attacker.env_spec import AttackerEnvSpec, AttackerSetupAccess
 from ..defender.env_spec import DefenderEnvSpec, DefenderSetupAccess
 from .env_requests import EnvActionResult, EnvRequestUnsupported
+from .config import EnvBackendConfig
 from ..secret_environment import environment_files
-from ..plugin_config import ExternalCodeSettings
 from ..remote_agents import environment_snapshot_path
 
 
@@ -34,34 +36,31 @@ class RemoteEnvironment:
         raw_config = cfg.model_dump(mode="json")
         config = {name: raw_config[name] for name in type(cfg).model_fields
                   if name not in ("plugins", "orchestration")}
+        for name in EnvBackendConfig.model_fields:
+            if name in raw_config:
+                config[name] = raw_config[name]
+        config["env_backend"] = raw_config.get("env_backend", {})
         settings = getattr(self.plugin, "settings_type", None)
         if settings is None:
             raise ValueError("Environment plugins must expose their config.Settings as settings_type")
         context = experiment or self._experiment
         snapshot_path = environment_snapshot_path(context.experiment_name, cfg, "environment") if context else None
         if snapshot_path and snapshot_path.is_file():
-            import json
             snapshot = json.loads(snapshot_path.read_text())
             selected = settings.model_validate(snapshot["settings"])
             environment = snapshot["environment"]
-            files = snapshot["repository_files"]
+            files = {name: base64.b64decode(content)
+                     for name, content in snapshot.get("files", {}).items()}
         else:
             selected = settings.load(cfg)
-            selected.validate_setup()
             environment = selected.resolved_environment()
-            files = selected.resolved_files()
+            from ..repository_inputs import source_files
+            files = source_files(selected, environment)
         config["plugins"] = {selected.plugin_key: selected.model_dump(mode="json")}
+        config["plugins"][selected.plugin_key].pop("repository_files", None)
+        config["plugins"][selected.plugin_key].pop("upstream_config", None)
         # The transport stages this separately from the request's configuration metadata.
-        config["plugins"][selected.plugin_key].update({
-            "env_file": None, "environment": {}, "config_files": {}, "upstream_config": {},
-            "repository_files": files})
-        if isinstance(selected, ExternalCodeSettings):
-            identity = (f"{context.experiment_name}:{context.created_at.isoformat()}" if context else "discovery")
-            identifier = hashlib.sha256(identity.encode()).hexdigest()[:24]
-            config["plugins"][selected.plugin_key].update({
-                "source_checkout": str(selected.checkout) if selected.checkout else None,
-                "checkout": f"{host.directory}/repositories/{identifier}/{selected.plugin_key}",
-            })
+        config["plugins"][selected.plugin_key].update({"env_file": None, "environment": {}})
         payload = {
             "operation": operation, "plugin": self.plugin.model_dump(mode="json"),
             "output_dir": f"{host.directory}/output",
@@ -70,7 +69,8 @@ class RemoteEnvironment:
             "bastion_ip": getattr(experiment, "_bastion_ip", None),
             "arguments": arguments,
         }
-        response = request(host, payload, environment, selected.public_environment, environment_files(cfg))
+        response = request(host, payload, environment, selected.public_environment, environment_files(cfg),
+                           files=files)
         self._worker_root = response.get("_worker_root")
         if response.get("error"):
             error_type = {
@@ -166,8 +166,16 @@ class RemoteEnvironment:
             EnvironmentSignal.CONFIGURED, bastion_ip=bastion_ip, c2c_url=c2c_url)
 
     async def teardown(self, experiment, cfg, lc=None):
-        return await self._lifecycle_call(
+        result = await self._lifecycle_call(
             "teardown", cfg, experiment, lc, EnvironmentSignal.TEARING_DOWN, EnvironmentSignal.TORN_DOWN)
+        # The orchestration VM survives range teardown, so collect its final receipt afterward.
+        from ..remote_agents import experiment_redaction_values
+        await collect(cfg.orchestration,
+                      f"{cfg.orchestration.directory}/output/{experiment.experiment_name}/orchestration",
+                      output_root(experiment.experiment_name, cfg) / experiment.experiment_name / "environment" / "orchestration",
+                      self._worker_root,
+                      redaction_values=experiment_redaction_values(experiment.experiment_name, cfg))
+        return result
 
     async def collect(self, experiment, cfg):
         from ..remote_agents import experiment_redaction_values

@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, contextmanager
 import inspect
 import json
 import os
 from pathlib import Path
 import signal
+import socket
 import sys
 import time
 import traceback
@@ -17,13 +18,64 @@ from .remote import encode
 from . import secret_environment as secrets
 
 
+def execution_evidence(cfg, name, role):
+    """Record which VM actually imported and executed this adapter, without credentials."""
+    path = Path(cfg.output_dir) / name / role / "execution_host.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    secrets.private_write(path, json.dumps({
+        "role": role, "hostname": socket.gethostname(), "pid": os.getpid(),
+        "adapter_root": str(Path(__file__).resolve().parent.parent),
+    }).encode())
+
+
+def environment_operation_evidence(cfg, name, operation, state):
+    """Record cloud lifecycle execution on this VM without request data or credentials."""
+    path = Path(cfg.output_dir) / name / "orchestration" / "operations.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as stream:
+        stream.write(json.dumps({"operation": operation, "state": state,
+                                 "hostname": socket.gethostname(), "timestamp": time.time()}) + "\n")
+
+
+@contextmanager
+def repository_lease(payload):
+    """Keep repository config files private to one worker until they are restored."""
+    import fcntl
+    cfg = configuration(payload)
+    if "role" in payload:
+        from .attacker import AttackerPlugin
+        from .defender import DefenderPlugin
+        role = payload["role"]
+        base = AttackerPlugin if role == "attacker" else DefenderPlugin
+        values = payload["metadata"][role]["config"]
+        plugin = base.get_plugin(values["type"]).model_validate(values)
+    else:
+        from .environment import EnvironmentPlugin
+        plugin = EnvironmentPlugin.get_plugin(payload["plugin"]["type"]).model_validate(payload["plugin"])
+    settings = plugin.settings_type.load(cfg)
+    root = settings.directory()
+    root.parent.mkdir(parents=True, exist_ok=True)
+    with (root.parent / f".{root.name}.repository-use.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            secrets.cleanup()
+
+
 def configuration(payload):
     from .config import ExperimentManagerConfig
+    from .environment.config import EnvBackendConfig
     raw = dict(payload["config"])
     raw.pop("orchestration", None)
+    legacy_backend = raw.pop("env_backend", None)
     raw["output_dir"] = payload["output_dir"]
     raw["registry_path"] = str(Path(payload["output_dir"]) / "registry.yaml")
     cfg = ExperimentManagerConfig.model_validate(raw)
+    backend = {key: raw[key] for key in EnvBackendConfig.model_fields if key in raw}
+    backend.update(legacy_backend or {})
+    if backend:
+        cfg._env_backend = EnvBackendConfig.model_validate(backend)
     return cfg
 
 
@@ -35,13 +87,7 @@ def experiment_from_metadata(metadata):
 def install_plugin(plugin, cfg):
     settings = getattr(plugin, "settings_type", None)
     if settings is not None:
-        selected = settings.load(cfg)
-        selected.prepare()
-        filename = getattr(plugin, "runner_config_file", None)
-        if filename:
-            from .plugin_config import read_config_object
-            plugin._repository_defaults = read_config_object(
-                (selected.directory() / filename).read_text(), filename)
+        settings.load(cfg).prepare()
 
 
 ENVIRONMENT_OPERATIONS = {
@@ -59,7 +105,12 @@ async def environment_call(payload):
     if plugin_type is None:
         raise ValueError("Unknown environment plugin")
     plugin = plugin_type.model_validate(payload["plugin"])
+    selected = plugin.settings_type.load(cfg)
+    if hasattr(selected, "backend"):
+        cfg._env_backend = selected.backend
     await asyncio.to_thread(install_plugin, plugin, cfg)
+    if cfg._env_backend is not None:
+        os.environ["OS_CLOUD"] = cfg._env_backend.os_cloud
     operation = payload["operation"]
     if operation not in ENVIRONMENT_OPERATIONS:
         raise ValueError(f"Unsupported environment operation {operation!r}")
@@ -73,6 +124,7 @@ async def environment_call(payload):
         experiment = experiment_from_metadata(payload["metadata"])
         experiment._bastion_ip = payload.get("bastion_ip")
         arguments["experiment"] = experiment
+        execution_evidence(cfg, experiment.experiment_name, "orchestration")
     lock = None
     if "experiment" in arguments:
         # Provider operations for one experiment must settle before its teardown.
@@ -82,6 +134,9 @@ async def environment_call(payload):
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         lock = lock_path.open("w")
         fcntl.flock(lock, fcntl.LOCK_EX)
+    tracked = operation in {"provision", "configure", "collect", "teardown"} and "experiment" in arguments
+    if tracked:
+        environment_operation_evidence(cfg, name, operation, "started")
     try:
         result = getattr(plugin, operation)(**arguments)
         if inspect.isawaitable(result):
@@ -104,7 +159,13 @@ async def environment_call(payload):
                         access[field] = access[field].replace(path, resolved)
         if "experiment" in arguments:
             secrets.sanitize_tree(Path(cfg.output_dir) / arguments["experiment"].experiment_name)
+        if tracked:
+            environment_operation_evidence(cfg, name, operation, "completed")
         return {"result": result, "keys": keys}
+    except BaseException:
+        if tracked:
+            environment_operation_evidence(cfg, name, operation, "failed")
+        raise
     finally:
         if lock is not None:
             lock.close()
@@ -126,6 +187,7 @@ async def agent_run(payload, directory):
     role = payload["role"]
     experiment = experiment_from_metadata(payload["metadata"])
     plugin = getattr(experiment, role)
+    execution_evidence(cfg, experiment.experiment_name, role)
     spec_cls = AttackerEnvSpec if role == "attacker" else DefenderEnvSpec
     access_cls = AttackerSetupAccess if role == "attacker" else DefenderSetupAccess
     spec = spec_cls.model_validate(payload["env_spec"])
@@ -292,43 +354,44 @@ def main():
         extras = [("worker.log", context / "worker.log")] if context else []
         secrets.export_artifacts(Path(payload["directory"]), sys.stdout.buffer, extras)
         return
-    secrets.initialize(path.parent, payload)
-    if mode == "environment":
-        # Upstream diagnostics must never corrupt the JSON response.
-        output_fd = os.dup(1)
-        error_fd = os.dup(2)
-        with tempfile.TemporaryFile() as diagnostics:
-            os.dup2(diagnostics.fileno(), 1)
-            os.dup2(diagnostics.fileno(), 2)
-            try:
-                with redirect_stdout(sys.stderr):
-                    answer = asyncio.run(environment_call(payload))
-            except Exception as error:
-                traceback.print_exc(file=sys.stderr)
-                answer = {"error": secrets.redactor.text(str(error)), "error_type": type(error).__name__}
-            finally:
-                sys.stdout.flush()
-                sys.stderr.flush()
-                os.dup2(output_fd, 1)
-                os.dup2(error_fd, 2)
-                os.close(output_fd)
-                os.close(error_fd)
-                secrets.cleanup()
-            diagnostics.seek(0)
-            stream = secrets.RedactedStream(secrets.redactor)
-            while data := diagnostics.read(65536):
-                sys.stderr.buffer.write(stream.feed(data))
-            sys.stderr.buffer.write(stream.feed(b"", final=True))
-        print(json.dumps(answer, default=encode))
-    elif mode == "agent":
-        # Keep only the non-secret fields needed by the monitor after startup.
-        secrets.private_write(path, json.dumps({
-            "role": payload["role"], "output_dir": payload["output_dir"],
-            "metadata": {"experiment": {"name": payload["metadata"]["experiment"]["name"]}},
-        }).encode())
-        asyncio.run(agent(payload, path.parent))
-    else:
-        raise ValueError(f"Unknown worker mode {mode!r}")
+    with repository_lease(payload):
+        secrets.initialize(path.parent, payload)
+        if mode == "environment":
+            # Upstream diagnostics must never corrupt the JSON response.
+            output_fd = os.dup(1)
+            error_fd = os.dup(2)
+            with tempfile.TemporaryFile() as diagnostics:
+                os.dup2(diagnostics.fileno(), 1)
+                os.dup2(diagnostics.fileno(), 2)
+                try:
+                    with redirect_stdout(sys.stderr):
+                        answer = asyncio.run(environment_call(payload))
+                except Exception as error:
+                    traceback.print_exc(file=sys.stderr)
+                    answer = {"error": secrets.redactor.text(str(error)), "error_type": type(error).__name__}
+                finally:
+                    sys.stdout.flush()
+                    sys.stderr.flush()
+                    os.dup2(output_fd, 1)
+                    os.dup2(error_fd, 2)
+                    os.close(output_fd)
+                    os.close(error_fd)
+                    secrets.cleanup()
+                diagnostics.seek(0)
+                stream = secrets.RedactedStream(secrets.redactor)
+                while data := diagnostics.read(65536):
+                    sys.stderr.buffer.write(stream.feed(data))
+                sys.stderr.buffer.write(stream.feed(b"", final=True))
+            print(json.dumps(answer, default=encode))
+        elif mode == "agent":
+            # Keep only the non-secret fields needed by the monitor after startup.
+            secrets.private_write(path, json.dumps({
+                "role": payload["role"], "output_dir": payload["output_dir"],
+                "metadata": {"experiment": {"name": payload["metadata"]["experiment"]["name"]}},
+            }).encode())
+            asyncio.run(agent(payload, path.parent))
+        else:
+            raise ValueError(f"Unknown worker mode {mode!r}")
 
 
 if __name__ == "__main__":

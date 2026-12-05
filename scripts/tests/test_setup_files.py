@@ -387,7 +387,8 @@ class PluginSetupTest(unittest.TestCase):
             transmitted = jobs[0]["config"]["plugins"][cls.plugin_key]
             self.assertEqual(transmitted["repository"], "original-repo")
             self.assertEqual(transmitted["config_files"], {})
-            self.assertEqual(transmitted["repository_files"], {"config/config.json": '{"required": "original"}'})
+            self.assertNotIn("repository_files", transmitted)
+            self.assertEqual(set(transmitted["staged_files"]), {"config/config.json", ".env"})
             self.assertIsNone(jobs[0]["metadata"]["defender"]["config"])
 
     def test_environment_transport_preserves_plugin_backend_and_files(self):
@@ -405,7 +406,8 @@ class PluginSetupTest(unittest.TestCase):
                 RemoteEnvironment(plugin).list_specs(cfg)
             settings = request.call_args.args[1]["config"]["plugins"]["mhbench"]
             self.assertEqual(settings["backend"]["os_cloud"], "selected-cloud")
-            self.assertIn("config/config.yaml", settings["repository_files"])
+            self.assertNotIn("repository_files", settings)
+            self.assertIn("config/config.yaml", request.call_args.kwargs["files"])
             self.assertEqual(request.call_args.args[2], {"CLOUD_TOKEN": "private"})
 
 

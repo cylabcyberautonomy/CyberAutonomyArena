@@ -1,0 +1,8 @@
+{
+  "config": {
+    "first_host": "host0_ubuntu",
+    "second_host": "host1_ubuntu",
+    "response_timeout_s": 60
+  },
+  "arena_vars": {}
+}

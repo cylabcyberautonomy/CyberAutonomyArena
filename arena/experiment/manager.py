@@ -198,7 +198,7 @@ class ExperimentManager:
             try:
                 for experiment, (_, environments) in zip(experiments, prepared):
                     for role, (settings, values, files) in environments.items():
-                        snapshot_environment(experiment.experiment_name, self.cfg, role, settings, values, files)
+                        snapshot_environment(experiment.experiment_name, self.cfg, role, settings, values)
                 try:
                     await self.registry.add_many(experiments)
                 except ValueError as error:
@@ -242,7 +242,7 @@ class ExperimentManager:
             await self.registry.add(experiment)
             try:
                 for role, (settings, values, files) in environments.items():
-                    snapshot_environment(name, cfg, role, settings, values, files)
+                    snapshot_environment(name, cfg, role, settings, values)
             except BaseException:
                 cleanup_environment_snapshots(name, cfg)
                 await self.registry.remove(name)

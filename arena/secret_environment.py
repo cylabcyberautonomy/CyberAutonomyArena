@@ -56,7 +56,7 @@ def env_bytes(values: dict[str, str]) -> bytes:
 
 
 def environment_files(cfg):
-    """Keep local plugin setup, config, and dotenv sources outside adapter bundles."""
+    """Keep setup files and private repository inputs outside adapter bundles."""
     import yaml
     files = []
     defaults = Path(__file__).parent.glob("*/plugins/*/setup.yaml")
@@ -167,6 +167,15 @@ class RedactedStream:
 redactor = Redactor()
 _directory: Path | None = None
 _staged_files: set[Path] = set()
+_repository_backups: dict[Path, tuple[bytes, int] | None] = {}
+
+
+def stage_repository_file(path: Path, content: bytes):
+    from .repository_inputs import redaction_values
+    if path not in _repository_backups:
+        _repository_backups[path] = ((path.read_bytes(), path.stat().st_mode & 0o777) if path.exists() else None)
+    remember(redaction_values(content))
+    private_write(path, content)
 
 
 def remember(values):
@@ -211,13 +220,14 @@ def initialize(directory: Path, payload):
     for path in (directory / "input.env", directory / "runtime.env", directory / "redaction.json"):
         _staged_files.add(path)
     for settings in payload["config"].get("plugins", {}).values():
+        from .repository_inputs import redaction_values
+        for filename in (settings.get("staged_files") or {}).values():
+            source = Path(filename)
+            remember(redaction_values(source.read_bytes()))
+            _staged_files.add(source)
         supplied = {**read_env(settings.get("env_file")), **settings.get("environment", {})}
         public = set(settings.get("public_environment", []))
         remember(value for key, value in supplied.items() if key not in public)
-        import yaml
-        for name, content in settings.get("repository_files", {}).items():
-            if Path(name).suffix in (".json", ".yaml", ".yml"):
-                remember_config(yaml.safe_load(content))
     remember(value for key, value in os.environ.items() if credential_name(key))
     remember_config(payload.get("metadata"))
     remember([payload.get("env_action_token")])
@@ -260,7 +270,9 @@ def load_redactor(directory):
 
 def artifact_files(directory):
     for path in sorted(directory.rglob("*")):
-        if not path.is_file() or path.is_symlink() or path in _staged_files:
+        if not path.is_file() or path.is_symlink():
+            continue
+        if path in _repository_backups or path in _staged_files:
             continue
         relative = path.relative_to(directory)
         if ("keys" in relative.parts or any(part.startswith(".env") for part in relative.parts)
@@ -383,6 +395,19 @@ def export_artifacts(directory, stream, extra_files=()):
                 archive.addfile(info, data)
 
 
+def restore_repository_files():
+    _staged_files.difference_update(_repository_backups)
+    for path, original in list(_repository_backups.items()):
+        if original is None:
+            path.unlink(missing_ok=True)
+        else:
+            private_write(path, original[0])
+            path.chmod(original[1])
+        _repository_backups.pop(path)
+
+
 def cleanup():
+    restore_repository_files()
     for path in _staged_files:
         path.unlink(missing_ok=True)
+    _staged_files.clear()

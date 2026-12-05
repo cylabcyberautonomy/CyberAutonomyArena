@@ -1,9 +1,9 @@
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 from .remote import SSHHost
 
 _HERE = Path(__file__).parent.parent
@@ -37,6 +37,7 @@ class ExperimentManagerConfig(BaseModel):
     ansible_verbosity: int = int(os.environ.get("ANSIBLE_VERBOSITY", "0"))
     defender_ready_timeout_seconds: float = 1800
     attacker_setup_started_timeout_seconds: float = 120
+    _env_backend: Any = PrivateAttr(default=None)
 
     @classmethod
     def load(cls, path: Optional[Path] = None) -> "ExperimentManagerConfig":

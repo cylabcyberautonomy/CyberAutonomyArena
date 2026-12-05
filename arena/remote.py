@@ -22,7 +22,6 @@ from .orchestration import OrchestrationVM
 
 
 class SSHHost(BaseModel):
-    vm: OrchestrationVM | None = None
     host: str
     user: str = "root"
     port: int = Field(default=22, ge=1, le=65535)
@@ -31,6 +30,7 @@ class SSHHost(BaseModel):
     directory: str = "/opt/arena"
     host_key_checking: Literal["yes", "accept-new"] = "yes"
     known_hosts_file: str | None = None
+    vm: OrchestrationVM | None = None
 
     def ssh_base(self) -> list[str]:
         command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ForwardAgent=no",
@@ -86,7 +86,8 @@ def _bundle(excluded_files=()) -> tuple[str, bytes]:
                     or path.name in {"setup.yaml", "repository.yaml", "example.env"}
                     or (path.suffix in {".yaml", ".yml"} and "aux" not in path.parts)
                     or path.resolve() in excluded or path.name.startswith(".env") or path.suffix == ".env"
-                    or path.suffix not in {".py", ".sh", ".yml", ".yaml"}
+                    or (path.suffix not in {".py", ".sh", ".yml", ".yaml"}
+                        and path.name != "example_config.json")
                     and path.name not in {"pyproject.toml", "uv.lock"}):
                 continue
             relative = path.relative_to(root).as_posix()
@@ -126,7 +127,9 @@ if test -f {quoted}/.ready-environment; then cat >/dev/null; exit 0; fi
 tar xzf - -C {quoted}
 command -v uv >/dev/null || {{ curl -LsSf https://astral.sh/uv/install.sh | sh >&2; }}
 cd {quoted}
-uv sync --locked --no-dev {extras} >&2
+# A range image may only have Python 3.8. An unconstrained download can select a
+# newer Python than the locked dependencies have wheels for (e.g. 3.15).
+uv sync --python 3.12 --managed-python --locked --no-dev {extras} >&2
 touch {marker}
 """
     run(host, bootstrap, bundle)
@@ -138,18 +141,28 @@ def worker_command(root: str, mode: str, path: str) -> str:
         [f"{root}/.venv/bin/python", "-m", "arena.remote_worker", mode, path])
 
 
-def request(host, payload: dict, environment=None, public_environment=(), excluded_files=()) -> dict:
+def request(host, payload: dict, environment=None, public_environment=(), excluded_files=(), files=None) -> dict:
     from .secret_environment import env_bytes, Redactor
     root = ensure_worker(host, environment=True, excluded_files=excluded_files)
     directory = f"{host.directory}/requests/{uuid.uuid4().hex}"
     path = directory + "/job.json"
     environment = environment or {}
     redactor = Redactor(value for key, value in environment.items() if key not in public_environment)
+    from .repository_inputs import redaction_values
+    files = files or {}
+    staged = {name: f"{directory}/repository-inputs/{index}" for index, name in enumerate(files)}
+    for content in files.values():
+        redactor.add(redaction_values(content))
     for settings in payload["config"].get("plugins", {}).values():
+        settings.pop("repository_files", None)
+        settings.pop("upstream_config", None)
         settings.update({"env_file": directory + "/input.env", "environment": {},
+                         "config_files": {}, "staged_files": staged,
                          "public_environment": sorted(public_environment)})
     command = f"cd {shlex.quote(root)} && {worker_command(root, 'environment', path)}"
     try:
+        for name, content in files.items():
+            write(host, staged[name], content)
         write(host, directory + "/input.env", env_bytes(environment))
         write(host, path, json.dumps(payload, default=encode).encode())
         result = subprocess.run([*host.ssh_base(), command], capture_output=True, timeout=3600)
@@ -164,6 +177,7 @@ def request(host, payload: dict, environment=None, public_environment=(), exclud
         try:
             files = [directory + "/" + name for name in
                      ("job.json", "input.env", "runtime.env", "redaction.json")]
+            files += list(staged.values())
             run(host, "rm -f " + shlex.join(files))
         except (RuntimeError, subprocess.TimeoutExpired):
             pass

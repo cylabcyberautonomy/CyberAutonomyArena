@@ -280,7 +280,9 @@
       "repository": null,
       "commit": null,
       "plugins": [
-        "defender/canary"
+        "defender/canary",
+        "attacker/scripted_chain",
+        "defender/chain_monitor"
       ],
       "configuration": "generated",
       "files": {},

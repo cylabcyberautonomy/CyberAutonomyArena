@@ -70,7 +70,7 @@ class Settings(ExternalCodeSettings):
         if "backend" not in settings.model_fields_set:
             legacy = {key: getattr(cfg, key) for key in EnvBackendConfig.model_fields
                       if getattr(cfg, key, None) is not None}
-            injected = getattr(cfg, "env_backend", None)
+            injected = getattr(cfg, "_env_backend", None)
             if injected is not None:
                 legacy.update(injected.model_dump() if isinstance(injected, BaseModel) else injected)
             if legacy:

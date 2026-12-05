@@ -88,6 +88,9 @@ class PluginSettings(BaseModel):
     public_environment: set[str] = Field(default_factory=set)
     required_config_files: ClassVar[frozenset[str]] = frozenset()
     config_files: dict[str, Path] = Field(default_factory=dict)
+    # Internal transport map populated when a remote worker receives staged
+    # repository inputs. It is never part of a user-authored setup file.
+    staged_files: dict[str, Path] | None = Field(default=None, repr=False)
     repository_files: dict[str, str] = Field(default_factory=dict, repr=False)
     upstream_config: dict[str, dict] = Field(default_factory=dict, repr=False)
     experiment_defaults: dict = Field(default_factory=dict)
@@ -209,6 +212,14 @@ class PluginSettings(BaseModel):
 
     def resolved_files(self):
         """Capture complete upstream files locally, before any VM is provisioned."""
+        if self.staged_files is not None:
+            files = {}
+            for name, source in self.staged_files.items():
+                try:
+                    files[name] = Path(source).read_text()
+                except (OSError, UnicodeError):
+                    raise ValueError(f"Plugin {self.plugin_key} staged config is missing or unreadable: {source}") from None
+            return files
         files = dict(self.repository_files)
         duplicates = self.upstream_config.keys() & self.config_files.keys()
         if duplicates:
@@ -223,8 +234,6 @@ class PluginSettings(BaseModel):
         missing = self.required_destinations() - files.keys()
         if missing:
             raise ValueError(f"Plugin {self.plugin_key} must supply config_files for: {', '.join(sorted(missing))}")
-        if files and not isinstance(self, ExternalCodeSettings):
-            raise ValueError(f"Plugin {self.plugin_key} generates its configuration and has no repository checkout for static files")
         for name, content in files.items():
             try:
                 if Path(name).suffix in (".yaml", ".yml", ".json"):
@@ -267,6 +276,13 @@ class PluginSettings(BaseModel):
                 runtime[field] = value
         runtime = merge_config(runtime, options.runtime)
         plugin = plugin_type.model_validate({**runtime, "type": plugin_name or self.plugin_key})
+        # Some generated runners need the complete native document in addition
+        # to Arena's runtime fields. Keep it on the plugin instance without
+        # exposing it in the public experiment model or transport metadata.
+        if hasattr(plugin, "_repository_defaults"):
+            native_defaults = objects.get(getattr(plugin_type, "runner_config_file", ""))
+            if native_defaults is not None:
+                plugin._repository_defaults = deepcopy(native_defaults)
         runtime_values = self.runtime_values(plugin)
         for field, (name, *path) in self.runtime_config_paths.items():
             if name not in objects:
@@ -432,7 +448,7 @@ class ExternalCodeSettings(PluginSettings):
                 if actual != expected:
                     raise ValueError(f"{destination} has a different commit. Use a separate checkout.")
             # Gitignored inputs must exist before dependency installation or setup reads them.
-            from .secret_environment import private_write, env_bytes, read_env, remember_config
+            from .secret_environment import private_write, env_bytes, read_env, remember_config, stage_repository_file
             files = self.resolved_files()
             targets = {name: destination / name for name in (*files, ".env")}
             for target in targets.values():
@@ -441,10 +457,10 @@ class ExternalCodeSettings(PluginSettings):
             for name, content in files.items():
                 if Path(name).suffix in (".yaml", ".yml", ".json"):
                     remember_config(yaml.safe_load(content))
-                private_write(targets[name], content.encode())
+                stage_repository_file(targets[name], content.encode())
             effective = {**read_env(targets[".env"] if targets[".env"].is_file() else None),
                          **self.resolved_environment()}
-            private_write(targets[".env"], env_bytes(effective))
+            stage_repository_file(targets[".env"], env_bytes(effective))
             self.apply_environment(targets[".env"])
             manifests = [destination / name for name in
                          ("uv.lock", "pyproject.toml", "requirements.txt", "setup.py")]

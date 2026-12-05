@@ -59,8 +59,8 @@ def load_env_backend(path: Optional[Path] = None) -> EnvBackendConfig:
 
 
 def env_backend(cfg=None) -> EnvBackendConfig:
-    """The env-backend settings for this run. Prefers an `EnvBackendConfig` attached to `cfg`, else config.yaml."""
-    injected = getattr(cfg, "env_backend", None)
+    """The env-backend settings for this run, when selected by the plugin setup."""
+    injected = getattr(cfg, "_env_backend", None)
     if isinstance(injected, EnvBackendConfig):
         return injected
     return load_env_backend()

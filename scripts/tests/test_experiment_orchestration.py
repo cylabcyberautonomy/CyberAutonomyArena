@@ -222,10 +222,9 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         settings = payload["config"]["plugins"]["mhbench"]
         self.assertEqual(settings["backend"]["cloud_backend"], "gcp")
         import yaml
-        native = yaml.safe_load(settings["repository_files"]["config/config.yaml"])
+        native = yaml.safe_load(remote_request.call_args.kwargs["files"]["config/config.yaml"])
         self.assertEqual(native["management"]["flavor"], "experiment-flavor")
-        self.assertEqual(settings["source_checkout"], "/fixture/MHBench")
-        self.assertNotEqual(settings["checkout"], settings["source_checkout"])
+        self.assertNotIn("repository_files", settings)
         self.assertIsNone(payload["metadata"])
 
     async def test_delete_cancels_task_before_teardown(self):

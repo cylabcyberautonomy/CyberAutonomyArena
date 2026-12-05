@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -10,8 +11,8 @@ import uuid
 
 from .experiment_log import output_root
 from .remote import SSHHost, arun, collect, encode, ensure_worker, worker_command, write
-from .secret_environment import env_bytes, private_write, environment_files
 from .plugin_config import ExternalCodeSettings
+from .secret_environment import env_bytes, private_write, environment_files
 
 
 def environment_snapshot_path(experiment_name, cfg, role):
@@ -19,11 +20,17 @@ def environment_snapshot_path(experiment_name, cfg, role):
     return cfg.output_dir / ".credentials" / identifier / f"{role}.json"
 
 
-def snapshot_environment(experiment_name, cfg, role, settings, values=None, files=None):
+def snapshot_environment(experiment_name, cfg, role, settings, values=None):
+    from .repository_inputs import source_files
+    environment = settings.resolved_environment() if values is None else values
+    files = source_files(settings, environment)
     snapshot = {
-        "environment": settings.resolved_environment() if values is None else values,
+        "environment": environment,
         "public_environment": sorted(settings.public_environment),
-        "repository_files": settings.resolved_files() if files is None else files,
+        "files": {name: base64.b64encode(content).decode("ascii") for name, content in files.items()},
+        # These local-only fields preserve auditability of the captured inputs.
+        # Remote job payloads deliberately strip them and use staged files instead.
+        "repository_files": {name: content.decode("utf-8") for name, content in files.items()},
         "settings": settings.model_dump(mode="json"),
     }
     private_write(environment_snapshot_path(experiment_name, cfg, role),
@@ -40,12 +47,15 @@ def cleanup_environment_snapshots(experiment_name, cfg, keep_environment=False):
 def experiment_redaction_values(experiment_name, cfg):
     """Redact actor credentials from environment logs without forwarding them to that VM."""
     values = []
-    for role in ("attacker", "defender"):
+    for role in ("attacker", "defender", "environment"):
         path = environment_snapshot_path(experiment_name, cfg, role)
         if path.is_file():
             snapshot = json.loads(path.read_text())
             values.extend(value for key, value in snapshot["environment"].items()
                           if key not in snapshot["public_environment"])
+            from .repository_inputs import redaction_values
+            for content in snapshot.get("files", {}).values():
+                values.extend(redaction_values(base64.b64decode(content)))
     return values
 
 
@@ -69,7 +79,11 @@ def assigned_access(spec, access):
 
 def validate_installation(plugin, cfg):
     settings = plugin.settings_type.load(cfg)
-    settings.validate_setup()
+    if (isinstance(settings, ExternalCodeSettings) and settings.requires_checkout
+            and settings.checkout is None and not (settings.repository and settings.commit)):
+        raise ValueError(
+            f"Set plugins.{settings.plugin_key}.repository and commit, "
+            "or checkout to an existing directory on the assigned VM")
     return settings
 
 
@@ -87,8 +101,8 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
         selected_settings = validate_installation(plugin, cfg)
         snapshot_environment(experiment.experiment_name, cfg, role, selected_settings)
     snapshot = json.loads(snapshot_path.read_text())
-    selected_settings = (plugin.settings_type.model_validate(snapshot["settings"])
-                         if "settings" in snapshot else validate_installation(plugin, cfg))
+    if snapshot_path.exists() and "settings" in snapshot:
+        selected_settings = plugin.settings_type.model_validate(snapshot["settings"])
     # Persist ownership before staging any credential so partial preparation can clean up.
     key_map = {}
     path = record_path(experiment.experiment_name, cfg, role)
@@ -121,17 +135,13 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
         config["plugins"] = {selected_settings.plugin_key: cfg.plugins.get(selected_settings.plugin_key, {})}
         # Legacy settings were normalized by load(). Send their validated equivalents to the VM.
         config["plugins"][selected_settings.plugin_key] = selected_settings.model_dump(mode="json")
+        config["plugins"][selected_settings.plugin_key].pop("repository_files", None)
+        config["plugins"][selected_settings.plugin_key].pop("upstream_config", None)
         config["plugins"][selected_settings.plugin_key].update({
             "env_file": f"{job}/input.env", "environment": {},
+            "config_files": {}, "staged_files": {},
             "public_environment": snapshot["public_environment"],
-            "config_files": {}, "upstream_config": {}, "repository_files": snapshot.get("repository_files", {}),
         })
-        if (isinstance(selected_settings, ExternalCodeSettings)
-                and (selected_settings.requires_checkout or selected_settings.repository or selected_settings.checkout)):
-            config["plugins"][selected_settings.plugin_key].update({
-                "source_checkout": str(selected_settings.checkout) if selected_settings.checkout else None,
-                "checkout": f"{job}/repository",
-            })
         # Preserve only this role's runtime configuration, never the other role's configuration.
         metadata = json.loads(json.dumps(experiment.metadata, default=encode))
         metadata["defender" if role == "attacker" else "attacker"]["config"] = None
@@ -148,8 +158,15 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
         path = record_path(experiment.experiment_name, cfg, role)
         path.parent.mkdir(parents=True, exist_ok=True)
         record = {"host": host.model_dump(), "root": root, "job": job,
-                  "output": f"{remote_output}/{experiment.experiment_name}/{role}", "keys": key_map}
+                  "output": f"{remote_output}/{experiment.experiment_name}/{role}", "keys": key_map,
+                  "repository_inputs": []}
         private_write(path, json.dumps(record).encode())
+        for index, (destination, encoded) in enumerate(snapshot.get("files", {}).items()):
+            staged = f"{job}/repository-inputs/{index}"
+            record["repository_inputs"].append(staged)
+            private_write(path, json.dumps(record).encode())
+            await asyncio.to_thread(write, host, staged, base64.b64decode(encoded))
+            config["plugins"][selected_settings.plugin_key]["staged_files"][destination] = staged
         await asyncio.to_thread(write, host, f"{job}/input.env", env_bytes(snapshot["environment"]))
         await asyncio.to_thread(write, host, f"{job}/job.json", json.dumps(payload, default=encode).encode())
         command = worker_command(root, "agent", f"{job}/job.json")
@@ -252,6 +269,7 @@ async def stop(experiment_name, cfg, role):
                 host = SSHHost.model_validate(record["host"])
                 files = [record["job"] + "/" + name for name in ("input.env", "runtime.env", "redaction.json")]
                 files += list(record.get("keys", {}).values())
+                files += record.get("repository_inputs", [])
                 await arun(host, "rm -f " + shlex.join(files))
         finally:
             tunnel = _tunnels.pop((experiment_name, role), None)
