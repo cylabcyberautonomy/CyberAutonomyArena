@@ -150,6 +150,8 @@ merged environment to plugin processes, including adapters that launch through S
 Repositories that explicitly override process variables from their own `.env` need
 their loader adjusted to honor process variables. Arena preserves that original file.
 
+The layout lint check requires all three files and a JSON object in each example.
+
 All supplied environment values are treated as secret unless their variable names
 appear in `public_environment`. Use that list only for public settings such as
 `LOG_LEVEL`. Known secret values, common encodings, and detected credential fields
@@ -196,7 +198,8 @@ An explicit experiment deletion requests teardown of that range.
 
 ## Validation
 
-Run source convention checks with `python3 -m unittest discover -s scripts/tests`.
+GitHub Actions runs the offline regression suite on pushes and pull requests. See
+[testing Arena changes](testing.md) for coverage and local commands.
 The [live remote validator](live-remote-validation.md) checks a real defended run, including
 execution-host evidence, readiness ordering, collected artifacts, and teardown.
 A real range run is required to verify cloud routing, image packages, upstream

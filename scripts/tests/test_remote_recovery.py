@@ -10,7 +10,9 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
-from arena import main
+from arena.api.experiments import delete_experiment
+from arena.experiment import cleanup, scheduling
+from arena.experiment.manager import ExperimentManager
 from arena.config import ExperimentManagerConfig
 from arena.environment.remote import RemoteEnvironment
 from arena.environment.lifecycle import EnvironmentSignal
@@ -29,26 +31,24 @@ class RemoteRecoveryTest(unittest.IsolatedAsyncioTestCase):
         self.experiment = Experiment("failure-snapshot", ExperimentStatus.CONFIGURED,
                                     {"environment_plugin": "mhbench", "environment_spec": "test.json"})
         await self.registry.add(self.experiment)
+        self.manager = ExperimentManager(self.cfg, self.registry)
 
     async def test_unexpected_remote_spec_error_enters_cleanup(self):
-        with patch.multiple(main, cfg=self.cfg, _inflight_gate=main._PriorityLock(), create=True), \
-                patch.object(main, "_run_experiment", AsyncMock(side_effect=RuntimeError("remote spec RPC failed"))), \
-                patch.object(main, "_handle_failure", AsyncMock()) as failure:
-            await main._run_experiment_gated(self.experiment)
-        failure.assert_awaited_once_with(self.experiment, "Experiment failed — remote spec RPC failed")
+        with patch.object(scheduling, "run_experiment", AsyncMock(side_effect=RuntimeError("remote spec RPC failed"))), \
+                patch.object(scheduling, "handle_failure", AsyncMock()) as failure:
+            await scheduling.run_experiment_gated(self.manager, self.experiment)
+        failure.assert_awaited_once_with(self.manager, self.experiment, "Experiment failed — remote spec RPC failed")
 
     async def test_cancellation_is_not_reclassified_as_an_experiment_failure(self):
-        with patch.multiple(main, cfg=self.cfg, _inflight_gate=main._PriorityLock(), create=True), \
-                patch.object(main, "_run_experiment", AsyncMock(side_effect=asyncio.CancelledError)), \
-                patch.object(main, "_handle_failure", AsyncMock()) as failure:
+        with patch.object(scheduling, "run_experiment", AsyncMock(side_effect=asyncio.CancelledError)), \
+                patch.object(scheduling, "handle_failure", AsyncMock()) as failure:
             with self.assertRaises(asyncio.CancelledError):
-                await main._run_experiment_gated(self.experiment)
+                await scheduling.run_experiment_gated(self.manager, self.experiment)
         failure.assert_not_called()
 
     async def test_failed_attempt_artifact_records_terminal_status(self):
-        with patch.multiple(main, cfg=self.cfg, registry=self.registry, create=True), \
-                patch.object(main, "_teardown", AsyncMock(return_value=True)):
-            await main._handle_failure(self.experiment, "bootstrap failed")
+        with patch.object(cleanup, "teardown", AsyncMock(return_value=True)):
+            await cleanup.handle_failure(self.manager, self.experiment, "bootstrap failed")
         paths = list((self.root / "failed").glob("*/experiment/experiment_result.json"))
         self.assertEqual(len(paths), 1)
         record = json.loads(paths[0].read_text())
@@ -56,10 +56,9 @@ class RemoteRecoveryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(record["experiment"]["error"], "bootstrap failed")
 
     async def test_delete_does_not_claim_success_when_range_is_still_tracked(self):
-        with patch.object(main, "registry", self.registry, create=True), \
-                patch.object(main, "_cancel_and_remove", AsyncMock()):
+        with patch.object(self.manager, "cancel", AsyncMock()):
             with self.assertRaises(HTTPException) as error:
-                await main.delete_experiment(self.experiment.experiment_name)
+                await delete_experiment(self.experiment.experiment_name, self.manager)
         self.assertEqual(error.exception.status_code, 503)
         self.assertIs(self.registry.get(self.experiment.experiment_name), self.experiment)
 
@@ -91,21 +90,19 @@ class RemoteRecoveryTest(unittest.IsolatedAsyncioTestCase):
         await registry.add(self.experiment)
         restarted = Registry(path)
         cleanup = AsyncMock(return_value=False)
-        with patch.multiple(main, registry=restarted, cfg=self.cfg, _tasks={},
-                            _capacity=SimpleNamespace(release=lambda name: None), create=True), \
-                patch.object(main, "_teardown", cleanup):
-            await main._clean_slate()
+        manager = ExperimentManager(self.cfg, restarted)
+        with patch("arena.experiment.cleanup.teardown", cleanup):
+            await manager.clean_slate()
         restored = restarted.get(self.experiment.experiment_name)
         self.assertEqual(restored.deployed_environment.project_name, self.experiment.experiment_name)
         self.assertEqual(restored.status, ExperimentStatus.ERROR)
-        cleanup.assert_awaited_once_with(restored)
+        cleanup.assert_awaited_once_with(manager, restored)
         # A second restart must still know which range needs cleanup.
         restarted = Registry(path)
         cleanup = AsyncMock(return_value=True)
-        with patch.multiple(main, registry=restarted, cfg=self.cfg, _tasks={},
-                            _capacity=SimpleNamespace(release=lambda name: None), create=True), \
-                patch.object(main, "_teardown", cleanup):
-            await main._clean_slate()
+        manager = ExperimentManager(self.cfg, restarted)
+        with patch("arena.experiment.cleanup.teardown", cleanup):
+            await manager.clean_slate()
         self.assertEqual(Registry(path).load(), [])
         self.assertEqual(cleanup.await_count, 1)
 
@@ -114,9 +111,8 @@ class RemoteRecoveryTest(unittest.IsolatedAsyncioTestCase):
         registry = Registry(path)
         self.experiment.teardown_finished_at = datetime.now(timezone.utc)
         await registry.add(self.experiment)
-        with patch.multiple(main, registry=Registry(path), cfg=self.cfg, _tasks={},
-                            _capacity=SimpleNamespace(release=lambda name: None), create=True), \
-                patch.object(main, "_teardown", AsyncMock()) as cleanup:
-            await main._clean_slate()
+        manager = ExperimentManager(self.cfg, Registry(path))
+        with patch("arena.experiment.cleanup.teardown", AsyncMock()) as cleanup:
+            await manager.clean_slate()
         cleanup.assert_not_called()
         self.assertEqual(Registry(path).load(), [])

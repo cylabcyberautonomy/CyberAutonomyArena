@@ -66,7 +66,7 @@ topology format.
 Run the lint-style checks from the repository root:
 
 ```sh
-python3 -m unittest discover -s scripts/tests
+python3 -m unittest discover -s scripts/tests -p 'test_plugin_*.py'
 ```
 
 ## Public plugin registry
