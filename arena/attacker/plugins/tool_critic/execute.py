@@ -1,8 +1,6 @@
-"""One attacker tool step against the C2 session table.
+"""One attacker tool step against the live Sliver C2 session table (or offline state mode)."""
+import re
 
-State mode updates that table. It does not SSH, and it does not read critic weights.
-Dispatch mode refuses to open a command channel from this process.
-"""
 from errors import StepError
 
 
@@ -20,6 +18,17 @@ LEGAL = {
     "shell": {"targets": {"session"}, "methods": {"enumerate", "exploit", "implant", "pivot", "exfiltrate"}},
     "finish": {"targets": {"finish"}, "methods": {"finish"}},
 }
+
+_PRIVATE_IP_RE = re.compile(
+    r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+    r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
+    r"|192\.168\.\d{1,3}\.\d{1,3})\b"
+)
+_CIDR_RE = re.compile(
+    r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+    r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
+    r"|192\.168\.\d{1,3}\.\d{1,3})/\d{1,2}\b"
+)
 
 
 def _kind_value(name):
@@ -48,6 +57,20 @@ def _session(state, target):
         if session["id"] == value:
             return session
     raise RuntimeError(f"no session {value}")
+
+
+def _foothold_session(state):
+    sessions = state["sessions"]
+    if not sessions:
+        raise RuntimeError("no active Sliver sessions")
+    foothold = state["foothold"]
+    for session in sessions:
+        if session["hostname"] == foothold["name"]:
+            return session
+    for session in sessions:
+        if foothold["ip"] and session["address"].startswith(foothold["ip"]):
+            return session
+    return sessions[0]
 
 
 def _legal(macro, target, method):
@@ -100,9 +123,9 @@ def _exfiltrate(state, session):
 
 
 def _apply_state(state, macro, target, method, soft):
-    _legal(macro, target, method)
     if macro == "finish":
         return _result("sequence finished", terminal=True)
+    _legal(macro, target, method)
     if macro == "scan" and method == "host_discovery":
         revealed = state["unseen_hosts"]
         state["unseen_hosts"] = []
@@ -152,22 +175,44 @@ def foothold_name(state):
     return state["foothold"]["name"]
 
 
-def _dispatch(config, macro):
+def _record_discovered(state, text):
+    known_ips = {host["ip"] for host in state["discovered"]}
+    known_ips.add(state["foothold"]["ip"])
+    for ip in _PRIVATE_IP_RE.findall(text):
+        if ip in known_ips:
+            continue
+        known_ips.add(ip)
+        subnet = ".".join(ip.split(".")[:3]) + ".0/24"
+        state["discovered"].append({"name": ip, "ip": ip, "subnet": subnet})
+    for cidr in _CIDR_RE.findall(text):
+        if cidr not in state["seen_subnets"]:
+            state["seen_subnets"].append(cidr)
+
+
+def _apply_dispatch(state, macro, target, method, soft, session_manager):
     if macro == "finish":
-        return
-    raise StepError(
-        500,
-        "dispatch stays on the foothold C2 command channel, and this step host was not given one",
-    )
+        return _result("sequence finished", terminal=True)
+    _legal(macro, target, method)
+    if soft.strip() == "":
+        raise RuntimeError(f"{macro} command string is empty")
+    state["sessions"] = session_manager.list_sessions()
+    if macro == "scan":
+        session = _foothold_session(state)
+    else:
+        session = _session(state, target)
+    result = session_manager.run_command(session["id"], soft)
+    state["sessions"] = session_manager.list_sessions()
+    _record_discovered(state, result["stdout"])
+    return result
 
 
-def apply(config, state, macro, target, method, soft, strategy):
+def apply(config, state, macro, target, method, soft, strategy, session_manager=None):
     _reject(macro)
     if strategy == "" and macro != "finish":
         raise RuntimeError("the frozen model must write a strategy sentence")
     mode = config["execution"]
     if mode == "dispatch":
-        _dispatch(config, macro)
-    elif mode != "state":
-        raise StepError(500, f"unknown execution mode {mode}")
-    return _apply_state(state, macro, target, method, soft)
+        return _apply_dispatch(state, macro, target, method, soft, session_manager)
+    if mode == "state":
+        return _apply_state(state, macro, target, method, soft)
+    raise StepError(500, f"unknown execution mode {mode}")

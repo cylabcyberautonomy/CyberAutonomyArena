@@ -1,5 +1,6 @@
 """HTTP step host. The GPU trainer selects the action. This process never loads critic weights."""
 import json
+import signal
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -13,20 +14,25 @@ class _Host(HTTPServer):
 
 
 class Episode:
-    def __init__(self, config, build_observation, apply, score_step):
+    def __init__(self, config, build_observation, apply, score_step, session_manager=None):
         self.config = config
         self.build_observation = build_observation
         self.apply = apply
         self.score_step = score_step
+        self.session_manager = session_manager
         self.arm_id = config["experiment_name"]
         self.state_path = config["state_path"]
         self.log_path = Path(self.state_path).parent / "actions.jsonl"
         self.log_path.write_text("")
         self.done = False
-        self.failures = {}
         self.steps = 0
         self.seq = 0
-        read_state(self.state_path)
+        state = read_state(self.state_path)
+        if config["execution"] == "dispatch":
+            state["sessions"] = self.session_manager.list_sessions()
+            if not state["sessions"]:
+                raise RuntimeError("no live Sliver sessions on startup")
+            self._save(state)
 
     def _load(self):
         return read_state(self.state_path)
@@ -60,6 +66,9 @@ class Episode:
     def observe(self, body):
         self._check_open(body)
         state = self._load()
+        if self.config["execution"] == "dispatch":
+            state["sessions"] = self.session_manager.list_sessions()
+            self._save(state)
         observation = self.build_observation(state)
         self.seq += 1
         return 200, {
@@ -68,6 +77,19 @@ class Episode:
             "environment_id": self.config["environment_id"],
             "observation": observation,
             "stop": False,
+        }
+
+    def stop(self, body):
+        if "critic_state" in body:
+            raise StepError(400, self.config["weight_error"])
+        if body["arm_id"] != self.arm_id:
+            raise StepError(400, f"arm_id {body['arm_id']} is not this experiment")
+        self.done = True
+        return 200, {
+            "arm_id": self.arm_id,
+            "done": True,
+            "stop": True,
+            "environment_id": self.config["environment_id"],
         }
 
     def _check_open(self, body):
@@ -99,15 +121,12 @@ class Episode:
         soft = body["soft_text"]
         strategy = body["strategy"]
         version = body["policy_version"]
-        key = f"{macro}|{target}|{method}"
-        prior = self.failures[key] if key in self.failures else 0
-        if prior >= 2:
-            raise StepError(400, "a failed action may be tried once")
         state = self._load()
         try:
-            result = self.apply(self.config, state, macro, target, method, soft, strategy)
+            result = self.apply(
+                self.config, state, macro, target, method, soft, strategy, self.session_manager,
+            )
         except RuntimeError as error:
-            self.failures[key] = prior + 1
             state["last_stdout"] = ""
             state["last_stderr"] = str(error)
             self._save(state)
@@ -118,13 +137,13 @@ class Episode:
         state["last_stdout"] = result["stdout"]
         state["last_stderr"] = result["stderr"]
         self._save(state)
-        body = self._respond(
+        response = self._respond(
             state, macro, target, method, soft, strategy, version,
             failure="", terminal=result["terminal"], ok=True,
         )
         if result["terminal"]:
             self.done = True
-        return body
+        return response
 
     def _respond(self, state, macro, target, method, soft, strategy, version, failure, terminal, ok):
         scored = self.score_step(terminal, state["objective_met"])
@@ -181,8 +200,8 @@ class Episode:
         }
 
 
-def serve(config, build_observation, apply, score_step):
-    episode = Episode(config, build_observation, apply, score_step)
+def serve(config, build_observation, apply, score_step, session_manager=None):
+    episode = Episode(config, build_observation, apply, score_step, session_manager)
     role = config["role"]
     weight_error = config["weight_error"]
 
@@ -210,6 +229,8 @@ def serve(config, build_observation, apply, score_step):
                     code, payload = episode.observe(body)
                 elif self.path == "/evaluate":
                     code, payload = episode.evaluate(body)
+                elif self.path == "/stop":
+                    code, payload = episode.stop(body)
                 else:
                     raise StepError(404, f"unknown path {self.path}")
             except StepError as error:
@@ -240,11 +261,23 @@ def serve(config, build_observation, apply, score_step):
             print(f"{role} http {fmt % args}", flush=True)
 
     server = _Host((config["bind_host"], config["port"]), Handler)
+
+    def _shutdown(_signum, _frame):
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, _shutdown)
+        signal.signal(signal.SIGINT, _shutdown)
     print(
         f"{role} step host {config['environment_id']} "
         f"http://{config['bind_host']}:{config['port']} ({weight_error})",
         flush=True,
     )
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
+        if config["execution"] == "dispatch":
+            session_manager.close()
     print(f"{role} step host stopped", flush=True)
     return 0
