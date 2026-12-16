@@ -1,0 +1,8 @@
+{
+  "execution": "state",
+  "bind_host": "127.0.0.1",
+  "port": 8765,
+  "environment_id": "arena-attacker-tool-critic",
+  "data_object": "data_host1.json",
+  "objective": ""
+}
