@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from ...remote import in_worker
 from ... import remote_agents
+from ... import trajectory
 from ...config import ExperimentManagerConfig
 from ..env_spec import AttackerEnvSpec, AttackerSetupAccess
 from ..lifecycle import AttackerSignal
@@ -117,6 +118,17 @@ class AttackerPlugin(BaseModel):
     async def collect_logs(self, experiment: "Experiment", cfg: ExperimentManagerConfig, dest: Path,
                            access: Optional[AttackerSetupAccess] = None) -> None:
         """OPTIONAL. Copy attacker-specific logs into dest. Default no-op, because the logs are already local."""
+
+    @classmethod
+    def build_trajectory(cls, run_dir: Path) -> Optional[dict]:
+        """OPTIONAL. Turn this attacker's collected logs into a trajectory (format: arena/trajectory.py).
+
+        run_dir is the run's output folder, read after log collection: attacker/ holds what collect_logs()
+        gathered, experiment/ and environment/ what the arena and the environment wrote. Runs on the manager,
+        on local files only; a classmethod, so a finished run can be converted again without its plugin config.
+        Default: None, meaning this attacker produces no trajectory.
+        """
+        return None
 
     @classmethod
     def sweep_stale_state(cls, cfg: ExperimentManagerConfig) -> None:
@@ -245,6 +257,21 @@ class AttackerPlugin(BaseModel):
             await self.collect_logs(experiment, cfg, dest, access=access)
         else:
             await remote_agents.collect_logs(experiment.experiment_name, cfg, "attacker", dest)
+
+    def run_build_trajectory(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> Optional[Path]:
+        """Ask the plugin for its trajectory, check it, and write <output>/<experiment>/trajectory.json.
+
+        Returns the file's path, or None when the plugin produces no trajectory. Raises ValueError, writing
+        nothing, when the plugin returns one that breaks the format. Call after run_collect_logs().
+        """
+        run_dir = output_root(experiment.experiment_name, cfg) / experiment.experiment_name
+        built = type(self).build_trajectory(run_dir)
+        if built is None:
+            return None
+        try:
+            return trajectory.write(run_dir, built)
+        except ValueError as error:
+            raise ValueError(f"{type(self).__name__}.build_trajectory(): {error}") from None
 
     async def run_teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
         if in_worker():

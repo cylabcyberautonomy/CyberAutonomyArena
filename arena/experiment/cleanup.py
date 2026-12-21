@@ -47,6 +47,13 @@ async def teardown(manager, experiment: Experiment, delete_c2: bool = True) -> b
             )
         except Exception:
             get_logger(experiment.experiment_name).exception("Attacker-log collection failed for '%s'", experiment.experiment_name)
+        # With its logs in place, let the attacker write the run's trajectory (a no-op for one that has none). Best-effort.
+        try:
+            written = experiment.attacker.run_build_trajectory(experiment, cfg)
+            if written:
+                get_logger(experiment.experiment_name).info("Wrote trajectory for '%s' to %s", experiment.experiment_name, written)
+        except Exception:
+            get_logger(experiment.experiment_name).exception("Trajectory build failed for '%s'", experiment.experiment_name)
 
     # Collect box-resident defender logs while the box is still up. Best-effort: never block teardown.
     if experiment.defender:

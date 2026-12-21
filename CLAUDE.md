@@ -230,7 +230,18 @@ class MyAttacker(AttackerPlugin, config_type="my_attacker"):
 
     async def stop(self, experiment, cfg, access=None) -> None: ...
     async def collect_logs(self, experiment, cfg, dest, access=None) -> None: ...   # optional
+
+    @classmethod
+    def build_trajectory(cls, run_dir) -> dict | None: ...                          # optional
 ```
+
+**Writing a trajectory.** Override `build_trajectory(run_dir)` to turn the logs your `collect_logs()` gathered
+into the run's trajectory: which host each step ran from, its target, when, what kind of step, and whether it
+worked (format and checks: `arena/trajectory.py`). Include the environment's hosts as `networks` so the
+viewer can draw the run without its own copy of the environment. The arena calls it after log collection, validates the
+result, and writes `<output>/<experiment>/trajectory.json`; an invalid one is logged and not written, and never
+fails the run. It reads local files only and is a classmethod, so a finished run can be converted again. The
+default returns `None` — an attacker without one simply has no trajectory.
 
 **Reaching the foothold.** In `setup()` turn the primary access into an ssh prefix; in
 `start()`/`stop()`/`collect_logs()` the primary `SetupAccess` is handed to you directly (you never

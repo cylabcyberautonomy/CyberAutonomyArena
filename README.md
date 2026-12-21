@@ -358,6 +358,14 @@ output/<experiment_name>/
   defender/
     defender_config.json     ← config dict from build_config()
     defender.log             ← stdout+stderr of the defender process
+  trajectory.json            ← the attacker's steps by host and time (attackers that build one)
+```
+
+To see a run's trajectory as a timeline, start [cyber-trajectory-viz](https://github.com/cylabcyberautonomy/cyber-trajectory-viz)
+on this output folder and open http://127.0.0.1:8090 (runs are listed under "Arena runs"):
+
+```sh
+./serve.sh --runs /path/to/CyberAutonomyArena/output
 ```
 
 Every failed experiment's output folder is moved to `output/failed/<experiment_name>/`. If the retry budget is not exhausted, the next attempt then runs fresh under `output/`.
