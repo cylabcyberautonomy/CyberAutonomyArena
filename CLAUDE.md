@@ -145,6 +145,8 @@ def defender_spec(self, deployed, cfg) -> DefenderEnvSpec    # host inventory {n
 # SETUP ACCESS (scoped key + bastion routing — used at setup time):
 def attacker_setup_access(self, deployed, mgmt_ip, cfg) -> list[AttackerSetupAccess]
 def defender_setup_access(self, deployed, mgmt_ip, cfg) -> list[DefenderSetupAccess]
+# RUN RECORD (optional; hosts by network, no creds — written to experiment/environment_hosts.json for trajectories):
+def host_inventory(self, deployed, cfg) -> dict | None
 ```
 **Symmetric specs.** `attacker/env_spec.py` and `defender/env_spec.py` MIRROR each other: the same parallel
 type tree with identical fields — `AttackerUser`/`DefenderUser`, `AttackerHost`/`DefenderHost`,
@@ -237,8 +239,10 @@ class MyAttacker(AttackerPlugin, config_type="my_attacker"):
 
 **Writing a trajectory.** Override `build_trajectory(run_dir)` to turn the logs your `collect_logs()` gathered
 into the run's trajectory: which host each step ran from, its target, when, what kind of step, and whether it
-worked (format and checks: `arena/trajectory.py`). Include the environment's hosts as `networks` so the
-viewer can draw the run without its own copy of the environment. The arena calls it after log collection, validates the
+worked (format and checks: `arena/trajectory.py`). Take host names from `arena.trajectory.read_environment(run_dir)`
+— the hosts the environment reported, recorded once per run in `experiment/environment_hosts.json` — rather than
+from a backend's own files, and pass its `networks` on so the viewer can draw the run without its own copy of the
+environment. The arena calls it after log collection, validates the
 result, and writes `<output>/<experiment>/trajectory.json`; an invalid one is logged and not written, and never
 fails the run. It reads local files only and is a classmethod, so a finished run can be converted again. The
 default returns `None` — an attacker without one simply has no trajectory.

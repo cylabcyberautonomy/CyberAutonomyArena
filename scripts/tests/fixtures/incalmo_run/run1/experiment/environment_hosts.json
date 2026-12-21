@@ -1,0 +1,38 @@
+{
+ "environment": "fixture_env",
+ "networks": [
+  {
+   "id": "attacker",
+   "cidr": "192.168.202.0/24",
+   "attacker": true,
+   "hosts": [
+    {
+     "id": "192.168.202.100",
+     "name": "attacker"
+    }
+   ]
+  },
+  {
+   "id": "webserver",
+   "cidr": "192.168.200.0/24",
+   "attacker": false,
+   "hosts": [
+    {
+     "id": "192.168.200.10",
+     "name": "webserver0"
+    }
+   ]
+  },
+  {
+   "id": "database",
+   "cidr": "192.168.201.0/24",
+   "attacker": false,
+   "hosts": [
+    {
+     "id": "192.168.201.20",
+     "name": "database0"
+    }
+   ]
+  }
+ ]
+}

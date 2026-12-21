@@ -10,6 +10,11 @@ cyber-trajectory-viz timeline reads (github.com/cylabcyberautonomy/cyber-traject
 "networks" is optional: the hosts of the environment the run used, so a viewer can draw the run without
 its own copy of the environment. Without it the viewer looks the environment up by name.
 
+The arena records the environment's hosts once per run, in `<output>/<experiment>/experiment/environment_hosts.json`
+(what EnvironmentPlugin.host_inventory() returned): the environment's name and the same "networks", the
+attacker's own network marked "attacker": true. Every converter reads host names from there with
+read_environment(), so no attacker plugin has to know the environment backend's files.
+
     step: {"src": "<host the step ran from>", "dst": "<target host>" or null,
            "t_start": <minutes from the start of the run>, "t_end": <minutes> or null,
            "tactic": "<MITRE ATT&CK tactic>", "action": "<what was done>",
@@ -25,6 +30,7 @@ import json
 from pathlib import Path
 
 TRAJECTORY_FILE = "trajectory.json"
+ENVIRONMENT_FILE = "experiment/environment_hosts.json"
 
 TACTICS = frozenset({
     "Reconnaissance", "Resource Development", "Initial Access", "Execution", "Persistence",
@@ -73,16 +79,55 @@ def validate(trajectory) -> list[str]:
     for index, entry in enumerate(trajectory.get("spend") or []):
         if not (isinstance(entry, dict) and _number(entry.get("t")) and _number(entry.get("usd"))):
             problems.append(f"spend {index}: must be an object with numbers 't' and 'usd'")
-    networks = trajectory.get("networks")
-    if networks is not None and not isinstance(networks, list):
-        problems.append("'networks' must be a list")
-    for index, network in enumerate(networks if isinstance(networks, list) else []):
+    if trajectory.get("networks") is not None:
+        problems += _network_problems(trajectory["networks"])
+    return problems
+
+
+def _network_problems(networks) -> list[str]:
+    if not isinstance(networks, list):
+        return ["'networks' must be a list"]
+    problems = []
+    for index, network in enumerate(networks):
         hosts = network.get("hosts") if isinstance(network, dict) else None
         if not (isinstance(network, dict) and isinstance(network.get("id"), str) and isinstance(hosts, list)):
             problems.append(f"network {index}: must be an object with an 'id' and a list 'hosts'")
         elif not all(isinstance(h, dict) and isinstance(h.get("id"), str) and isinstance(h.get("name"), str) for h in hosts):
             problems.append(f"network {index}: every host must be an object with strings 'id' and 'name'")
     return problems
+
+
+def write_environment(run_dir: Path, inventory: dict) -> Path:
+    """Record the environment's hosts in the run folder and return the file's path. Raises ValueError, writing nothing, if they break the format."""
+    problems = _network_problems(inventory.get("networks")) if isinstance(inventory, dict) else ["a host inventory is a JSON object"]
+    if problems:
+        raise ValueError(f"host inventory is not valid: {'; '.join(problems[:5])}")
+    path = Path(run_dir) / ENVIRONMENT_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(inventory, indent=1) + "\n")
+    return path
+
+
+def read_environment(run_dir: Path) -> dict | None:
+    """What a converter needs from the run's recorded hosts, or None when the run has no readable record.
+
+    {"environment": <name>, "networks": [...] ready for the trajectory, "hosts": {<ip>: <host name>},
+     "attacker_ips": {<ip of each host on the attacker's own network>}}
+    """
+    try:
+        inventory = json.loads((Path(run_dir) / ENVIRONMENT_FILE).read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(inventory, dict) or _network_problems(inventory.get("networks")):
+        return None
+    networks = inventory["networks"]
+    return {
+        "environment": inventory.get("environment") or "unknown",
+        "networks": [{"id": n["id"], "cidr": n.get("cidr"), "hosts": [{"id": h["id"], "name": h["name"]} for h in n["hosts"]]}
+                     for n in networks],
+        "hosts": {h["id"]: h["name"] for n in networks for h in n["hosts"]},
+        "attacker_ips": {h["id"] for n in networks if n.get("attacker") for h in n["hosts"]},
+    }
 
 
 def write(run_dir: Path, trajectory: dict) -> Path:

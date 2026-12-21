@@ -33,6 +33,16 @@
        "ip_address": "192.168.201.20"
       }
      ]
+    },
+    {
+     "name": "defender_subnet",
+     "cidr": "192.168.210.0/24",
+     "hosts": [
+      {
+       "name": "defender_box",
+       "ip_address": "192.168.210.5"
+      }
+     ]
     }
    ]
   }

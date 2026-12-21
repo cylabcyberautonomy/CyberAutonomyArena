@@ -173,6 +173,9 @@ class RemoteEnvironment:
     def defender_spec(self, deployed, cfg):
         return self._call("defender_spec", cfg, deployed=deployed)
 
+    def host_inventory(self, deployed, cfg):
+        return self._call("host_inventory", cfg, deployed=deployed)
+
     def attacker_setup_access(self, deployed, bastion_ip, cfg):
         return self._call("attacker_setup_access", cfg, deployed=deployed, bastion_ip=bastion_ip)
 

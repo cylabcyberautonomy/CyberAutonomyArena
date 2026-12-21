@@ -3,8 +3,8 @@
 One step per low-level Incalmo action in attacker/actions.json. High-level rows are skipped, but each
 low-level row's parent high-level action sets the ATT&CK tactic. Outcome, privilege and account come from
 the recorded result events; spend comes from attacker/token_usage.json. IP addresses become host names with
-the MHBench environment file named in experiment/experiment_config.json, and the trajectory carries
-that file's hosts as "networks" so a viewer needs no copy of the environment.
+the hosts the arena recorded for the run (arena.trajectory.read_environment), and the trajectory carries
+them as "networks" so a viewer needs no copy of the environment.
 
 Ported from cyber-trajectories' scripts/from_incalmo.py (same tactic and outcome rules). This plugin's own
 copy: the plugin self-containment rule keeps it out of any cross-plugin helper.
@@ -17,6 +17,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
+from .... import trajectory as arena_trajectory
+
 logger = logging.getLogger(__name__)
 
 # Naive Incalmo timestamps are read in this zone. Every time in a run shares it, so the minute offsets
@@ -27,12 +29,15 @@ ZONE = ZoneInfo("America/New_York")
 # host, the value is (from the attacker host, otherwise).
 TACTIC = {
     "LateralMoveToHost": ("Initial Access", "Lateral Movement"),
+    "AttackPathLateralMove": ("Initial Access", "Lateral Movement"),  # the fixed strategies' lateral move
     "Scan": ("Reconnaissance", "Discovery"),
     "FindInformationOnAHost": "Discovery",
     "EscelatePrivledge": "Privilege Escalation",
     "ExfiltrateData": "Exfiltration",
 }
 
+# High-level actions that move to a host: their low-level actions succeed only when a new session is recorded.
+LATERAL_MOVES = {"LateralMoveToHost", "AttackPathLateralMove"}
 # Low-level actions that take over a host: they succeed only when a new session is recorded.
 SESSION_GAINING = {"ExploitStruts", "SSHLateralMove", "SudoBaronExploit", "LateralMove"}
 # Low-level actions that only read information: they always succeed; empty -> note "found nothing".
@@ -57,60 +62,6 @@ def first_address(agent):
         return None
     values = agent.get("host_ip_addrs", agent.get("ip_addresses", []))
     return next((str(v) for v in values if not str(v).startswith("172.17.")), values[0] if values else None)
-
-
-def _read_json(path):
-    try:
-        return json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
-
-
-def load_environment(run):
-    """(environment name, networks, IP -> host name, attacker IPs) from this run's MHBench environment file, or None.
-
-    networks is the trajectory's "networks": one per MHBench subnet (its name without "_subnet"), the
-    attacker's first.
-
-    experiment/experiment_config.json names the file. A path relative to the MHBench checkout cannot be
-    resolved from the run folder alone, so the resolved path the arena recorded at deploy time
-    (experiment/experiment_result.json) is tried as well. None when no candidate can be read: without the
-    file the attacker host is unknown, and the tactics that depend on it would be wrong.
-    """
-    config = _read_json(run / "experiment" / "experiment_config.json") or {}
-    environment = config.get("environment") or {}
-    spec = environment.get("spec") or (environment.get("config") or {}).get("environment_spec")
-    result = _read_json(run / "experiment" / "experiment_result.json") or {}
-    deployed = ((result.get("environment") or {}).get("deployed") or {}).get("topology_spec")
-
-    topology = None
-    for candidate in (spec, deployed):
-        topology = _read_json(Path(candidate)) if candidate else None
-        if isinstance(topology, dict):
-            break
-        topology = None
-    fallback_name = Path(spec or deployed).stem if (spec or deployed) else "unknown"
-    if topology is None:
-        logger.warning("MHBench environment file for %s not readable (tried %s); no trajectory built",
-                       run.name, [c for c in (spec, deployed) if c])
-        return None
-
-    networks, ip_to_name, attacker_ips = [], {}, set()
-    subnets = [subnet for network in topology.get("networks", []) for subnet in network.get("subnets", [])]
-    subnets.sort(key=lambda subnet: not str(subnet.get("name", "")).startswith("attacker"))  # stable: attacker first
-    for subnet in subnets:
-        name = str(subnet.get("name", ""))
-        hosts = []
-        for host in subnet.get("hosts", []):
-            if host.get("ip_address") is None:
-                continue
-            ip = str(host["ip_address"])
-            ip_to_name[ip] = host.get("name") or ip
-            hosts.append({"id": ip, "name": ip_to_name[ip]})
-            if name.startswith("attacker"):
-                attacker_ips.add(ip)
-        networks.append({"id": name.removesuffix("_subnet"), "cidr": subnet.get("cidr"), "hosts": hosts})
-    return topology.get("name") or fallback_name, networks, ip_to_name, attacker_ips
 
 
 def read_actions(actions_path):
@@ -195,7 +146,7 @@ def read_spend(run, t0):
 
 
 def build(run_dir):
-    """The trajectory dict for the run folder. None when the run recorded no actions or its environment file cannot be read."""
+    """The trajectory dict for the run folder. None when the run recorded no actions or has no record of its hosts."""
     run = Path(run_dir)
     actions_path = run / "attacker" / "actions.json"
     if not actions_path.is_file():
@@ -203,10 +154,12 @@ def build(run_dir):
     rows, parent_names, parent_targets = read_actions(actions_path)
     if not rows:
         return None
-    loaded = load_environment(run)
-    if loaded is None:
+    # Without the hosts the attacker host is unknown, and the tactics that depend on it would be wrong.
+    recorded = arena_trajectory.read_environment(run)
+    if recorded is None:
+        logger.warning("no readable %s for %s; no trajectory built", arena_trajectory.ENVIRONMENT_FILE, run.name)
         return None
-    environment, networks, ip_to_name, attacker_ips = loaded
+    ip_to_name, attacker_ips = recorded["hosts"], recorded["attacker_ips"]
 
     stamps = [t for _, row in rows for t in (row["ts_start"], row.get("ts_finish") or row["ts_start"])]
     t0 = min(utc(s) for s in stamps)
@@ -254,7 +207,7 @@ def build(run_dir):
         errored = bool(ERROR_RE.search(stderr))
 
         note = None
-        if name in SESSION_GAINING or parent == "LateralMoveToHost":
+        if name in SESSION_GAINING or parent in LATERAL_MOVES:
             outcome = "success" if session else "fail"
             if not session:
                 note = "timed out" if timed_out else (stderr.strip().splitlines()[0][:200] if errored and stderr.strip() else "no new session established")
@@ -294,9 +247,9 @@ def build(run_dir):
     return {
         "id": run.name,
         "type": "attacker_action",
-        "environment": environment,
+        "environment": recorded["environment"],
         "duration": duration,
         "steps": [step for _, step in steps],
         "spend": read_spend(run, t0),
-        "networks": networks,
+        "networks": recorded["networks"],
     }

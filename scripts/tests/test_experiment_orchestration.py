@@ -371,6 +371,7 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
             configure=action("configure"), provides_defender_box=Mock(return_value=True),
             attacker_spec=Mock(return_value=object()), attacker_setup_access=Mock(return_value=[]),
             defender_spec=Mock(return_value=object()), defender_setup_access=Mock(return_value=[]),
+            host_inventory=Mock(return_value=None),
             collect=action("host logs"), teardown=action("environment teardown"),
         )
         if deploy_fails:

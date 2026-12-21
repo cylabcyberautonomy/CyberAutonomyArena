@@ -350,6 +350,7 @@ Each experiment writes to `output/<experiment_name>/`:
 output/<experiment_name>/
   experiment/
     experiment_config.json   ← full Pydantic dump of the Experiment model
+    environment_hosts.json   ← the deployed hosts by network (what trajectories take host names from)
     result.json              ← {"status": "Finished"} or {"status": "Error"}
   attacker/
     attacker_config.json     ← config dict from build_config()

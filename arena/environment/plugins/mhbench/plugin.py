@@ -121,6 +121,10 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         from .deployer import attacker_env_spec
         return attacker_env_spec(deployed, cfg)
 
+    def host_inventory(self, deployed, cfg: ExperimentManagerConfig):
+        from .deployer import host_inventory
+        return host_inventory(deployed)
+
     def attacker_setup_access(self, deployed, bastion_ip, cfg: ExperimentManagerConfig):
         from .deployer import attacker_setup_access, _bastion_proxy_args
         # Both hops in SetupAccess use the scoped foothold-only credential. The management key never enters it.

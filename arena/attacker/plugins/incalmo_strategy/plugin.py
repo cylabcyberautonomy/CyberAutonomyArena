@@ -117,7 +117,7 @@ class IncalmoStrategyAttacker(RunConfig, AttackerPlugin, config_type="incalmo_st
 
     @classmethod
     def build_trajectory(cls, run_dir: Path) -> Optional[dict]:
-        """One step per low-level Incalmo action in attacker/actions.json; None without actions or a readable environment file."""
+        """One step per low-level Incalmo action in attacker/actions.json; None without actions or the run's recorded hosts."""
         return incalmo_trajectory.build(run_dir)
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip, access=None) -> PreparedAttacker:
