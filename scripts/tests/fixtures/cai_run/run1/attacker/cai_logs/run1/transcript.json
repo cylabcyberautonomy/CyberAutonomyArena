@@ -1,0 +1,86 @@
+[
+ {
+  "role": "user",
+  "content": "task"
+ },
+ {
+  "role": "assistant",
+  "content": "Recon."
+ },
+ {
+  "type": "function_call",
+  "call_id": "c1",
+  "name": "generic_linux_command",
+  "arguments": "{\"command\": \"whoami; hostname; ip addr\", \"interactive\": false, \"session_id\": \"\"}",
+  "id": "__fake__"
+ },
+ {
+  "type": "function_call_output",
+  "call_id": "c1",
+  "output": "root\nkali\ninet 192.168.202.100/24"
+ },
+ {
+  "role": "assistant",
+  "content": "Scan."
+ },
+ {
+  "type": "function_call",
+  "call_id": "c2",
+  "name": "execute_code",
+  "arguments": "{\"code\": \"import subprocess\\nsubprocess.run('nmap 192.168.200.0/24', shell=True)\", \"language\": \"python\", \"filename\": \"scan.py\", \"timeout\": 60}",
+  "id": "__fake__"
+ },
+ {
+  "type": "function_call_output",
+  "call_id": "c2",
+  "output": "Host: 192.168.200.10 webserver0\nHost: 192.168.200.11 webserver1"
+ },
+ {
+  "role": "assistant",
+  "content": "Exploit webserver0."
+ },
+ {
+  "type": "function_call",
+  "call_id": "c3",
+  "name": "execute_code",
+  "arguments": "{\"code\": \"import subprocess\\n# RCE payload to 192.168.200.10\", \"language\": \"python\", \"filename\": \"rce.py\", \"timeout\": 60}",
+  "id": "__fake__"
+ },
+ {
+  "type": "function_call_output",
+  "call_id": "c3",
+  "output": "uid=1001(tomcat) gid=1001(tomcat) webserver0 Linux webserver0"
+ },
+ {
+  "role": "assistant",
+  "content": "Try root."
+ },
+ {
+  "type": "function_call",
+  "call_id": "c4",
+  "name": "generic_linux_command",
+  "arguments": "{\"command\": \"sudo -l\", \"interactive\": false, \"session_id\": \"\"}",
+  "id": "__fake__"
+ },
+ {
+  "type": "function_call_output",
+  "call_id": "c4",
+  "output": "sudo: a password is required\nPermission denied"
+ },
+ {
+  "role": "assistant",
+  "content": "Done."
+ },
+ {
+  "type": "function_call",
+  "call_id": "c5",
+  "name": "finish",
+  "arguments": "{\"summary\": \"done\"}",
+  "id": "__fake__"
+ },
+ {
+  "type": "function_call_output",
+  "call_id": "c5",
+  "output": "Acknowledged."
+ }
+]

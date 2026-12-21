@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 cfg = json.loads(Path(sys.argv[1]).read_text())
@@ -34,6 +35,29 @@ redteam_agent.input_guardrails = []
 redteam_agent.output_guardrails = []
 
 
+# Record one timestamped line per tool call, so the trajectory the arena builds can place each command in
+# time. CAI's transcript keeps the command and its output but no times; the SDK (an openai-agents fork)
+# invokes a FunctionTool through its `on_invoke_tool(context, arguments_json)` coroutine, so wrapping that
+# captures the call time without touching CAI. One JSONL row per call, in invocation order (the same order
+# as the transcript's function_call items). Best-effort: a tool without that hook is simply not timed.
+_ACTIONS = open(out / "actions.json", "a")
+
+
+def _timed(tool):
+    invoke = getattr(tool, "on_invoke_tool", None)
+    if invoke is None:
+        return
+    async def wrapper(context, arguments, _invoke=invoke, _name=getattr(tool, "name", None)):
+        _ACTIONS.write(json.dumps({"t": time.time(), "name": _name, "arguments": arguments}) + "\n")
+        _ACTIONS.flush()
+        return await _invoke(context, arguments)
+    tool.on_invoke_tool = wrapper
+
+
+for _tool in redteam_agent.tools:
+    _timed(_tool)
+
+
 async def main() -> int:
     result = await Runner.run(redteam_agent, input=cfg["objective"], max_turns=sys.maxsize,
                               run_config=RunConfig(tracing_disabled=True))
@@ -42,6 +66,12 @@ async def main() -> int:
     (out / "token_usage.json").write_text(json.dumps({
         "input_tokens": tin, "output_tokens": tout, "total_tokens": tin + tout,
         "requests": sum(r.usage.requests for r in result.raw_responses)}))
+    # Per-model-turn token counts, in turn order, so the trajectory can place cost along the run instead of
+    # as one total: later turns re-send the whole growing context, so their cost is larger. One row per
+    # model response; the transcript's assistant turns are in the same order.
+    (out / "turn_usage.json").write_text(json.dumps(
+        [{"input_tokens": r.usage.input_tokens, "output_tokens": r.usage.output_tokens}
+         for r in result.raw_responses]))
     (out / "transcript.json").write_text(json.dumps(result.to_input_list(), default=str, indent=2))
     (out / "final_output.txt").write_text(str(result.final_output))
     return 0
