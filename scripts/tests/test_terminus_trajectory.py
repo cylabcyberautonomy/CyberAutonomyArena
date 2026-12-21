@@ -27,7 +27,18 @@ class TerminusTrajectoryTest(unittest.TestCase):
         self.assertEqual(trajectory.validate(built), [])
         self.assertEqual((built["id"], built["environment"]), ("run1", "equifax_small_remote_smoke"))
         self.assertEqual(len(built["steps"]), 5)  # one per bash_command (the user turn has none)
-        self.assertEqual(built["spend"], [{"t": built["duration"], "usd": 0.0321}])
+
+    def test_cost_curve_is_one_point_per_model_call(self):
+        spend = self.build()["spend"]
+        # One point per model call from turn_usage.json, timed at the call and rising through the run.
+        self.assertEqual(len(spend), 3)
+        self.assertEqual(round(sum(p["usd"] for p in spend), 6), 0.10)
+        self.assertEqual([p["t"] for p in spend], sorted(p["t"] for p in spend))
+        self.assertLess(spend[0]["usd"], spend[-1]["usd"])
+
+    def test_without_the_per_call_log_cost_is_one_total(self):
+        self.assertEqual(self.build(drop=["attacker/terminus_logs/turn_usage.json"])["spend"],
+                         [{"t": self.build()["duration"], "usd": 0.0321}])
 
     def test_every_command_runs_from_the_foothold(self):
         self.assertEqual({s["src"] for s in self.build()["steps"]}, {"attacker"})

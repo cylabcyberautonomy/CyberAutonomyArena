@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 LOG = "attacker/terminus_logs/trajectory.json"
 USAGE = "attacker/terminus_logs/token_usage.json"
+TURNS = "attacker/terminus_logs/turn_usage.json"
 IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 # A command reaches another host when it ssh/scp/rsync-es somewhere; only then do we read a target host.
 REMOTE_RE = re.compile(r"\b(?:ssh|scp|sftp|rsync)\b", re.I)
@@ -35,6 +36,10 @@ def _read(path):
 
 def _utc(value):
     return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(timezone.utc)
+
+
+def _utc_epoch(seconds):
+    return datetime.fromtimestamp(float(seconds), timezone.utc)
 
 
 def _commands(steps):
@@ -56,8 +61,25 @@ def _target(keystrokes, hosts, attacker_ips):
     return next(iter(reached)) if len(reached) == 1 else None
 
 
-def read_spend(run, start, duration):
-    """Terminus reports one total cost, not a per-call series, so spend is that total at the end of the run."""
+def read_spend(run, t0, duration):
+    """A cost point per model call, timed at the call (attacker/terminus_logs/turn_usage.json, written by the
+    runner). Falls back to the one total at the end of the run when the per-call log is absent."""
+    path = run / TURNS
+    points = []
+    if path.is_file():
+        for line in path.read_text().splitlines():
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            cost = row.get("cost_usd")
+            if isinstance(cost, (int, float)) and isinstance(row.get("t"), (int, float)):
+                t = min(duration, round(max(0.0, (_utc_epoch(row["t"]) - t0).total_seconds()) / 60, 3))
+                points.append({"t": t, "usd": round(float(cost), 6)})
+    if points:
+        return sorted(points, key=lambda e: e["t"])
     usage = _read(run / USAGE)
     cost = usage.get("cost_usd") if isinstance(usage, dict) else None
     return [{"t": duration, "usd": round(float(cost), 6)}] if isinstance(cost, (int, float)) else []
