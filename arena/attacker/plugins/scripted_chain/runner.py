@@ -17,7 +17,8 @@ def run(config, directory):
     first, second = config["first_host"], config["second_host"]
     suffix = hashlib.sha256(config["experiment_name"].encode()).hexdigest()[:16]
     marker = "/tmp/arena-chain-" + suffix
-    report = {"hops": [], "defender_responded": False}
+    # Times are epoch seconds: the plugin's trajectory is built from them.
+    report = {"started_at": time.time(), "hops": [], "defender_responded": False}
 
     def on_first(command):
         result = subprocess.run(ssh_command(first, command), capture_output=True, text=True, timeout=35)
@@ -34,18 +35,21 @@ def run(config, directory):
             proof = execute(f"hostname; sha256sum ~/{data}")
             if len(proof.splitlines()) != 2:
                 raise RuntimeError(f"Missing host/data evidence at {name}")
-            report["hops"].append({"host": name, "proof": proof})
+            report["hops"].append({"host": name, "proof": proof, "at": time.time()})
             print(f"Traversed {name}: {proof}", flush=True)
         on_second(f"printf '%s' {shlex.quote(config['experiment_name'])} > {marker}")
+        report["marker_at"] = time.time()
         deadline = time.monotonic() + config["response_timeout_s"]
         while time.monotonic() < deadline:
             if on_second(f"test -f {marker} && echo present || echo removed") == "removed":
                 report["defender_responded"] = True
+                report["responded_at"] = time.time()
                 print("Defender removed the chain marker", flush=True)
                 return
             time.sleep(1)
         raise TimeoutError("Defender did not remove the chain marker")
     finally:
+        report["finished_at"] = time.time()
         (directory / "chain_report.json").write_text(json.dumps(report, indent=2))
 
 

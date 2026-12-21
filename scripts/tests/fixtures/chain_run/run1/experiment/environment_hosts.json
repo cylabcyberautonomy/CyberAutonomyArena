@@ -1,0 +1,31 @@
+{
+ "environment": "chain_2hosts_remote_smoke",
+ "networks": [
+  {
+   "id": "attacker",
+   "cidr": "192.168.202.0/24",
+   "attacker": true,
+   "hosts": [
+    {
+     "id": "192.168.202.100",
+     "name": "attacker"
+    }
+   ]
+  },
+  {
+   "id": "ring",
+   "cidr": "192.168.200.0/24",
+   "attacker": false,
+   "hosts": [
+    {
+     "id": "192.168.200.10",
+     "name": "host0"
+    },
+    {
+     "id": "192.168.200.11",
+     "name": "host1"
+    }
+   ]
+  }
+ ]
+}

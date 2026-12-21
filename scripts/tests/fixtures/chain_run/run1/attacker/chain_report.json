@@ -1,0 +1,19 @@
+{
+  "started_at": 1000.0,
+  "hops": [
+    {
+      "host": "host0_ubuntu",
+      "proof": "host0\naaaa  /home/ubuntu/data_host0.json",
+      "at": 1003.0
+    },
+    {
+      "host": "host1_ubuntu",
+      "proof": "host1\nbbbb  /home/ubuntu/data_host1.json",
+      "at": 1006.0
+    }
+  ],
+  "defender_responded": true,
+  "marker_at": 1007.2,
+  "responded_at": 1010.2,
+  "finished_at": 1012.0
+}
