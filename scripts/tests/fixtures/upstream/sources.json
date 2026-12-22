@@ -287,6 +287,25 @@
       "configuration": "generated",
       "files": {},
       "environment_keys": []
+    },
+    "agentic_soc_fleet": {
+      "repository": "cylab-africa/agentic-soc-fleet",
+      "commit": "d24771ff9107ee69613597157047d7db0a6de827",
+      "plugins": [
+        "defender/agentic_soc"
+      ],
+      "configuration": "generated",
+      "environment_keys": [
+        "LLM_API_KEY"
+      ],
+      "files": {
+        "LICENSE": "32b5f5240febe208773662087929256b03ad9b6fbade65678abafb201d834f83",
+        "siem-investigator/README.md": "26b9ecf4ee8ecb270c4428c3b172310bcce404e436cf7644e9fa79b023b6bc24",
+        "siem-investigator/correlate.py": "d5531e4a6c9a8ef16f20e7fc1f541644687ec632d903c7cf48b6a067574629f4",
+        "siem-investigator/investigate.py": "232005433334c6f9f810bd95c878f4e6b170d53eec47287309c03d8d7f0d49a6",
+        "siem-investigator/siem_common.py": "7fafa49a96aad32924a96a593f48032d8990e94e31846ecce38f4d339d1f5560",
+        "siem-investigator/work_queue.py": "d322244bab6f157fe240202e83277e18a80dd260c6ae5608f89a830785a7fbc2"
+      }
     }
   }
 }

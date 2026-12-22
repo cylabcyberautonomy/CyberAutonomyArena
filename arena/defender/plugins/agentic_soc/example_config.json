@@ -1,0 +1,16 @@
+{
+  "config": {
+    "llm_backend": "openrouter",
+    "llm_model": "anthropic/claude-sonnet-5",
+    "llm_url": null,
+    "llm_max_tokens": 32000,
+    "poll_seconds": 60,
+    "investigate_confidence": ["high", "medium"],
+    "investigate_inconclusive": true,
+    "max_investigations_per_hour": 20,
+    "investigation_max_steps": 25,
+    "investigation_max_minutes": 15,
+    "investigation_token_budget": 300000
+  },
+  "arena_vars": {}
+}

@@ -279,6 +279,10 @@ in `setup()`, then ingests telemetry and executes actions during the run. Subcla
 Existing:
 - `plugins/llm_soc/` — an LLM SOC that ingests env telemetry (Falco/Sysflow) from its per-experiment box
   ES and dispatches LLM agents to act (restore a host, block a C2 IP) in response.
+- `plugins/agentic_soc/` — runs [agentic-soc-fleet](https://github.com/cylab-africa/agentic-soc-fleet)'s SIEM
+  investigator on the box: LLM triage per host, then a multi-step investigation of what triage flagged. Detection
+  only. Translates Falco/Sysflow into Elastic Defend's fields and collects logins, DNS lookups and executable
+  hashes from each victim over the scoped access. See `docs/agentic-soc.md`.
 - `plugins/canary/` — a lightweight checks-only defender for integration testing (no decoys, no LLM).
 - `plugins/deception/` — a decoy/honeypot defender: deploys decoy VMs and plants honey-credentials
   (static + reactive strategies), reacting to box-ES telemetry. **In a separate repo that is not yet
@@ -348,7 +352,8 @@ a key or parse the topology yourself.
 
 **Box ES (telemetry).** A telemetry-consuming defender stands up a per-experiment Elasticsearch on the
 env-provided box and tunnels to it. The machinery (`prepare_box_es` + the tunnel helpers +
-`box_es_install.sh`) is **copied into each telemetry defender** (`llm_soc`/`deception`/`prompt_injection`)
+`box_es_install.sh`) is **copied into each telemetry defender** (`llm_soc`/`deception`/`prompt_injection`;
+`agentic_soc` copies only `box_es_install.sh`)
 — it is per-plugin, not a base method, so `canary`/other defenders don't inherit it. Call it in
 `setup()` (before the arming that reads the box ES); it injects `es_url` into the baton the config reads.
 

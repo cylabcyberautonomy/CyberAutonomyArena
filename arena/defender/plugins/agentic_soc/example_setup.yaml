@@ -1,0 +1,17 @@
+# Copy to setup.yaml. Audited upstream commit; see docs/upstream-config-audit.md.
+# Only siem-investigator/ is used. Its install.sh is skipped: it expects an existing Elastic
+# deployment with Kibana, and schedules the scripts with cron.
+repository: https://github.com/cylab-africa/agentic-soc-fleet.git
+commit: d24771ff9107ee69613597157047d7db0a6de827
+install:
+- - uv
+  - venv
+  - --clear
+  - .venv
+- - uv
+  - pip
+  - install
+  - --python
+  - .venv/bin/python
+  - requests==2.33.1
+  - python-dotenv==1.2.2
