@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 from typing import Any, Optional
@@ -8,8 +9,15 @@ from .remote import SSHHost
 
 _HERE = Path(__file__).parent.parent
 _DEFAULT_CONFIG_PATH = _HERE / "config" / "config.yaml"
+_LEGACY_CONFIG_PATH = _HERE / "config.yaml"
+
+
 def _default_config_path() -> Path:
-    """Return the only supported manager configuration path."""
+    """config/config.yaml, else a legacy repo-root config.yaml, else the current path for a clear error."""
+    if not _DEFAULT_CONFIG_PATH.exists() and _LEGACY_CONFIG_PATH.exists():
+        logging.getLogger(__name__).warning(
+            "Loading config from the legacy path %s; move it to %s", _LEGACY_CONFIG_PATH, _DEFAULT_CONFIG_PATH)
+        return _LEGACY_CONFIG_PATH
     return _DEFAULT_CONFIG_PATH
 
 
@@ -47,9 +55,15 @@ class ExperimentManagerConfig(BaseModel):
             path = Path(env) if env else _default_config_path()
         with open(path) as f:
             data = yaml.safe_load(f)
+        from .legacy_config import migrate
+        data, backend = migrate(data or {})
         # Explicit setup references are relative to the arena configuration file.
         for key, value in (data.get("plugins") or {}).items():
             if isinstance(value, str):
                 source = Path(value).expanduser()
                 data["plugins"][key] = str((Path(path).resolve().parent / source).resolve())
-        return cls(**data)
+        cfg = cls(**data)
+        if backend:
+            from .environment.config import EnvBackendConfig
+            cfg._env_backend = EnvBackendConfig(**backend)
+        return cfg

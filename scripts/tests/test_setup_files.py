@@ -336,14 +336,6 @@ class PluginSetupTest(unittest.TestCase):
         example = yaml.safe_load((ROOT / "config/example_config.yaml").read_text())
         self.assertFalse({"plugins", "env_backend", "mhbench_dir", "os_cloud"} & example.keys())
 
-    def test_removed_flat_plugin_paths_are_rejected(self):
-        with self.assertRaises(ValueError):
-            ExperimentManagerConfig.model_validate({
-                "arena_host_ip": "localhost",
-                "mhbench_dir": "/old/mhbench",
-                "mhbench_python": "/old/mhbench/.venv/bin/python",
-            })
-
     def test_bundle_excludes_local_plugin_setup_sources(self):
         # Temporary files inside arena prove the bundle filter, including a custom YAML source.
         with TemporaryDirectory(dir=ROOT / "arena") as temporary:

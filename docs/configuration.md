@@ -260,10 +260,22 @@ Abrupt termination or an unreachable VM can leave private files for later cleanu
 
 ## Compatibility
 
-Direct experiment submissions and Hydra file submissions are supported. Legacy flat
-checkout/interpreter fields, legacy top-level MHBench backend fields, and the old
-repository-root `config.yaml` path are not supported; use each plugin's explicit
-`setup.yaml`, selected complete config file, and `config/config.yaml` instead.
+Direct experiment submissions and Hydra file submissions are supported.
+
+Older arena config files still load. Each legacy setting is translated when the file is
+read and logs a warning naming its replacement:
+
+| Older setting | Now read as |
+| --- | --- |
+| `env_backend` section, or its fields at the top level | MHBench's `arena_vars.backend` |
+| `<plugin>_dir`, `<plugin>_python` | That plugin's `checkout` and `python` |
+| `plugins.<key>.config_file`, `config_destination` | That plugin's `config_files` |
+| `config.yaml` in the repository root | `config/config.yaml`, when that file is absent |
+
+Current settings win over legacy ones, and unknown keys are still rejected. Translation
+covers the arena file only: each selected plugin still needs its `.env` and, where it has
+one, its complete native config before an experiment is accepted.
+
 Choose either the Hydra file submission or the direct request format in one request.
 
 ## Placement and lifecycle
