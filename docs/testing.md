@@ -24,6 +24,7 @@ cloud credentials, plugin checkouts, or LLM API keys.
 | `scripts/tests/test_batch_submission.py` | Named plugin files, precedence, batch queueing, snapshots, and rollback | File selection leaks between runs, an invalid member partially queues a batch, a failed write leaves entries behind, or the active-experiment limit is ignored |
 | `scripts/tests/test_plugin_boundaries.py` | Plugin imports, registration access, and lifecycle calls | Framework code imports a concrete plugin or bypasses the remote lifecycle wrappers |
 | `scripts/tests/test_experiment_orchestration.py` | Changes to submission, API routes, manager state, scheduling, execution, retries, and cleanup | An attacker starts before the defender is ready, deletion leaves a task running, or provisioning failure loses a concurrency slot |
+| `scripts/tests/test_runtime_egress.py` | GCP runtime egress policy, firewall planning, and sealing | An unlisted destination becomes reachable, an exception reopens the management subnet, or a failed seal lets the attacker start |
 | `scripts/tests/test_environment_config.py` | Explicit environment config options and parallel orchestration on one installed checkout | An environment omits its config-path contract, a lifecycle command falls back to a shared config, or one worker blocks or overwrites another worker's inputs |
 
 The orchestration tests use the real Arena manager and lifecycle driver with fake

@@ -115,6 +115,31 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         from .collect import collect_environment
         await collect_environment(experiment, cfg)
 
+    async def seal(self, experiment, cfg):
+        import asyncio
+        import json
+        import subprocess
+        from .deployer import resolve_topology_path
+        from ....experiment_log import output_root
+        from .config import RuntimeEgressPolicy
+        settings = Settings.load(cfg)
+        raw_policy = settings.experiment_defaults.get("runtime_egress")
+        policy = RuntimeEgressPolicy.model_validate(raw_policy) if raw_policy is not None else self.runtime_egress
+        if policy is None:
+            return
+        command = [str(settings.interpreter()), str(Path(__file__).with_name("egress.py")),
+                   str(settings.runtime_config_path()), str(resolve_topology_path(self.environment_spec, cfg)),
+                   experiment.experiment_name, policy.model_dump_json()]
+        result = await asyncio.to_thread(subprocess.run, command, capture_output=True, text=True,
+                                         timeout=900, cwd=str(settings.directory()))
+        path = output_root(experiment.experiment_name, cfg) / experiment.experiment_name / "orchestration" / "egress.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.with_suffix(".log").write_text(result.stderr)
+        if result.returncode:
+            raise RuntimeError("Runtime egress sealing failed; attacker execution was refused")
+        receipt = json.loads(result.stdout)
+        path.write_text(json.dumps(receipt, indent=2))
+
     @classmethod
     async def clean_slate(cls, cfg: ExperimentManagerConfig) -> None:
         # Backend reset at startup: sets OS_CLOUD and wipes leftover OpenStack resources, or no-ops on GCP.

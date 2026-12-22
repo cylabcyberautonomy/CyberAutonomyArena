@@ -210,6 +210,10 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> 
                 return
 
     try:
+        # Setup may need Internet access. Runtime isolation must finish before START_RUN.
+        seal = getattr(experiment.environment, "seal", None)
+        if seal is not None:
+            await seal(experiment, cfg)
         await attacker_lc.send(AttackerCommand.START_RUN)
         process = await run_attacker(experiment.attacker, experiment, cfg, prepared)
     except Exception as e:

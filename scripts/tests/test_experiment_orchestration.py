@@ -408,7 +408,7 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((status, data), (200, []))
         self.assertIsNot(other.state.manager.tasks, self.tasks)
 
-    async def drive_attempt(self, *, timed_out=False, defender_fails=False, deploy_fails=False):
+    async def drive_attempt(self, *, timed_out=False, defender_fails=False, deploy_fails=False, seal_fails=False):
         """Run the real lifecycle driver with fake environment and actor contracts."""
         events = []
         attacker_process = SimpleNamespace(pid=12345, wait=AsyncMock(return_value=0))
@@ -455,7 +455,10 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
             attacker_spec=Mock(return_value=object()), attacker_setup_access=Mock(return_value=[]),
             defender_spec=Mock(return_value=object()), defender_setup_access=Mock(return_value=[]),
             collect=action("host logs"), teardown=action("environment teardown"),
+            seal=action("seal egress"),
         )
+        if seal_fails:
+            environment.seal.side_effect = RuntimeError("egress failed")
         if deploy_fails:
             environment.provision.side_effect = RuntimeError("provision failed")
         experiment = self.experiment(attacker=attacker, defender=defender)
@@ -475,12 +478,22 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         experiment, events, attacker, environment = await self.drive_attempt()
         self.assertEqual(experiment.status, ExperimentStatus.FINISHED)
         self.assertLess(events.index("defender ready"), events.index("attacker start"))
+        self.assertLess(events.index("defender ready"), events.index("seal egress"))
+        self.assertLess(events.index("seal egress"), events.index("attacker start"))
         self.assertLess(events.index("attacker start"), events.index("defender stop"))
         self.assertLess(events.index("host logs"), events.index("environment teardown"))
         self.assertLess(events.index("defender logs"), events.index("environment teardown"))
         attacker.run_stop.assert_not_awaited()
         result = json.loads((self.root / "run/experiment/experiment_result.json").read_text())
         self.assertEqual(result["experiment"]["status"], "Finished")
+        self.assertIsNotNone(experiment.teardown_finished_at)
+
+    async def test_failed_egress_sealing_never_starts_the_attacker(self):
+        with self.assertLogs("experiment.run", level="ERROR"):
+            experiment, events, attacker, environment = await self.drive_attempt(seal_fails=True)
+        self.assertEqual(experiment.status, ExperimentStatus.ERROR)
+        self.assertNotIn("attacker start", events)
+        environment.teardown.assert_awaited_once()
         self.assertIsNotNone(experiment.teardown_finished_at)
 
     async def test_attacker_timeout_stops_actor_and_finishes_teardown(self):
