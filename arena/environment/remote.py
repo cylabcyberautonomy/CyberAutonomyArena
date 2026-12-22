@@ -189,9 +189,6 @@ class RemoteEnvironment:
     def attacker_spec(self, deployed, cfg):
         return self._call("attacker_spec", cfg, deployed=deployed)
 
-    async def seal(self, experiment, cfg):
-        await asyncio.to_thread(self._call, "seal", cfg, experiment)
-
     def defender_spec(self, deployed, cfg):
         return self._call("defender_spec", cfg, deployed=deployed)
 
