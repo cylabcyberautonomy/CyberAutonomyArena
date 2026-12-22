@@ -97,7 +97,7 @@ def install_plugin(plugin, cfg):
 ENVIRONMENT_OPERATIONS = {
     "resolve_spec", "list_specs", "capacity", "provision", "configure", "collect", "teardown",
     "attacker_spec", "defender_spec", "attacker_setup_access", "defender_setup_access",
-    "provides_defender_box", "program_ingress", "handle_env_request", "clean_slate",
+    "provides_defender_box", "program_ingress", "handle_env_request", "clean_slate", "seal",
 }
 
 
@@ -138,7 +138,7 @@ async def environment_call(payload):
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         lock = lock_path.open("w")
         fcntl.flock(lock, fcntl.LOCK_EX)
-    tracked = operation in {"provision", "configure", "collect", "teardown"} and "experiment" in arguments
+    tracked = operation in {"provision", "configure", "collect", "teardown", "seal"} and "experiment" in arguments
     if tracked:
         environment_operation_evidence(cfg, name, operation, "started")
     try:

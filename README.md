@@ -2,6 +2,9 @@
 
 A dashboard and backend for running attacker/defender experiments across network environments.
 
+GCP runs can opt in to [runtime egress restrictions](docs/runtime-egress.md), which
+block outbound traffic from attacker and target VMs before the attack starts.
+
 ## Architecture overview
 
 ```

@@ -77,6 +77,10 @@ class EnvironmentPlugin(BaseModel):
         """Pull host logs into the experiment's output tree before teardown. Best-effort."""
         raise NotImplementedError(f"{type(self).__name__} must implement collect()")
 
+    async def seal(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> None:
+        """Apply runtime isolation after setup and before attacker execution; failure aborts the run."""
+        return None
+
     @classmethod
     async def clean_slate(cls, cfg: ExperimentManagerConfig) -> None:
         """Reset this backend's global state at manager startup. Default: no-op. Must be best-effort."""

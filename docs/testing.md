@@ -29,6 +29,7 @@ cloud credentials, plugin checkouts, or LLM API keys.
 | `scripts/tests/test_repository_inputs.py` | Private configuration staging and redaction | A fresh clone loses private configuration or cleanup overwrites an original file |
 | `scripts/tests/test_chain_smoke.py` | Deterministic chain validation and environment receipts | A live-run verifier accepts missing lateral movement or defender response |
 | `scripts/tests/test_legacy_config.py` | Older arena config files | A deployed config stops loading, a legacy value is dropped or overrides a current one, or a typo is silently accepted |
+| `scripts/tests/test_runtime_egress.py` | GCP runtime egress policy, firewall planning, and sealing | An unlisted destination becomes reachable, an exception reopens the management subnet, or a failed seal lets the attacker start |
 | `scripts/tests/test_environment_config.py` | Explicit environment config options and parallel orchestration on one installed checkout | An environment omits its config-path contract, a lifecycle command falls back to a shared config, or one worker blocks or overwrites another worker's inputs |
 
 The orchestration tests use the real Arena manager and lifecycle driver with fake
