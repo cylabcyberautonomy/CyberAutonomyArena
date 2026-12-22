@@ -1,0 +1,53 @@
+{
+  "config": {
+    "compilation": {
+      "images_dir": "src/compilation/images"
+    },
+    "registry": {
+      "registry_dir": "src/registry"
+    },
+    "playbooks": {
+      "playbooks_dir": "src/playbooks/plays"
+    },
+    "management": {
+      "cidr": "10.0.1.0/24",
+      "host_ip": "10.0.1.10",
+      "vm_type": "ubuntu_base",
+      "flavor": "m1.small"
+    },
+    "backend": "gcp",
+    "openstack": null,
+    "gcp": {
+      "project": "${oc.env:GOOGLE_CLOUD_PROJECT}",
+      "region": "us-central1",
+      "zone": "us-central1-a",
+      "credentials_file": null,
+      "ssh_key_path": "~/.ssh/id_ed25519",
+      "ssh_public_key_path": "~/.ssh/id_ed25519.pub",
+      "ssh_user": "root",
+      "image_bucket": null,
+      "default_machine_type": "e2-standard-2",
+      "machine_type_map": {
+        "m1.small": "e2-small",
+        "m1.medium": "e2-medium",
+        "m2.large": "e2-standard-8"
+      },
+      "image_project": null,
+      "image_map": {}
+    },
+    "c2c": null,
+    "attacker_play": null,
+    "attacker_only": false,
+    "ansible_verbosity": 0
+  },
+  "arena_vars": {
+    "environment_spec": "environments/instrumented/equifax_small_instrumented.json",
+    "backend": {
+      "cloud_backend": "gcp",
+      "os_cloud": "openstack",
+      "mhbench_config": null,
+      "gcp_relay_ip": "10.0.1.10",
+      "gcp_flavor_cpu_cost": {}
+    }
+  }
+}

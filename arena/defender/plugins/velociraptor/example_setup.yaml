@@ -1,0 +1,28 @@
+# Copy to setup.yaml. Audited upstream commit; see docs/upstream-config-audit.md.
+repository: https://github.com/Velocidex/velociraptor.git
+commit: 2dc35108aaf353532884cc398423b53d30594d26
+system_packages:
+- ansible
+- build-essential
+- golang-go
+- nodejs
+- npm
+install:
+- - npm
+  - --prefix
+  - gui/velociraptor
+  - install
+- - make
+  - -C
+  - gui/velociraptor
+  - build
+- - env
+  - GOTOOLCHAIN=auto
+  - go
+  - run
+  - make.go
+  - -v
+  - auto
+- - cp
+  - output/velociraptor
+  - bin/velociraptor

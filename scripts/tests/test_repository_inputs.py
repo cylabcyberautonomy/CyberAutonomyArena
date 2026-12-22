@@ -20,7 +20,6 @@ from arena import remote, remote_agents
 
 class Settings(ExternalCodeSettings):
     plugin_key = "input_test"
-    python_required = False
 
 
 class NativeSettings(PluginSettings):
@@ -33,7 +32,7 @@ class RepositoryInputsTest(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.config = self.root / "private-config.yaml"
-        self.config.write_text('database:\n  password: "CONFIG_ONLY_TEST_SECRET_83746"\n')
+        self.config.write_text('{"database": {"password": "CONFIG_ONLY_TEST_SECRET_83746"}}\n')
         self.env = self.root / "private.env"
         self.env.write_text('TEST_TOKEN=ENV_ONLY_TEST_SECRET_83746\nLITERAL="$(must-not-execute)"\n')
         self.addCleanup(secrets.cleanup)
@@ -46,10 +45,10 @@ class RepositoryInputsTest(unittest.TestCase):
         subprocess.run(["git", "-C", str(source), "add", ".gitignore"], check=True)
         subprocess.run(["git", "-C", str(source), "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                         "commit", "-qm", "fixture"], check=True)
-        revision = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+        commit = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
         target = self.root / "checkout"
-        settings = Settings(repository=str(source), revision=revision, checkout=target,
-                            config_file=self.config, env_file=self.env)
+        settings = Settings(repository=str(source), commit=commit, checkout=target,
+                            config_files={"config/config.json": self.config}, env_file=self.env)
         with patch.dict(os.environ, {"ARENA_REMOTE_WORKER": "1"}):
             for attempt in range(2):
                 with self.subTest(clone=attempt):
@@ -68,7 +67,7 @@ class RepositoryInputsTest(unittest.TestCase):
         target.parent.mkdir(parents=True)
         target.write_text("original configuration")
         target.chmod(0o640)
-        settings = NativeSettings(config_file=self.config)
+        settings = NativeSettings(config_files={"config/config.json": self.config})
         materialize(settings, root)
         # A plugin can independently mark this file as secret; restoration must still win.
         secrets.register_secret_file(target, target.read_bytes())
@@ -77,7 +76,9 @@ class RepositoryInputsTest(unittest.TestCase):
         self.assertEqual(target.stat().st_mode & 0o777, 0o640)
 
     def test_multiple_files_and_native_plugin_directory(self):
-        settings = NativeSettings(config_directory=self.root / "native", env_file=self.env,
+        source = self.root / "native-source"
+        source.mkdir()
+        settings = Settings(checkout=self.root / "native", source_checkout=source, env_file=self.env,
                                   config_files={"settings/full.yaml": self.config})
         with patch.dict(os.environ, {"ARENA_REMOTE_WORKER": "1"}):
             settings.prepare()
@@ -86,7 +87,7 @@ class RepositoryInputsTest(unittest.TestCase):
 
     def test_actor_snapshot_keeps_original_file_contents(self):
         cfg = SimpleNamespace(output_dir=self.root / "output")
-        settings = NativeSettings(config_file=self.config, env_file=self.env)
+        settings = NativeSettings(config_files={"config/config.json": self.config}, env_file=self.env)
         expected = self.config.read_bytes()
         remote_agents.snapshot_environment("queued", cfg, "attacker", settings)
         self.config.write_text("changed: after-submission\n")
@@ -95,7 +96,7 @@ class RepositoryInputsTest(unittest.TestCase):
 
     def test_missing_input_and_path_escape_are_rejected(self):
         with self.assertRaises(ValueError):
-            source_files(NativeSettings(config_file=self.root / "missing"))
+            source_files(NativeSettings(config_files={"config/config.json": self.root / "missing"}))
         for destination in ("../escape.yaml", "/tmp/escape.yaml", ".git/config"):
             with self.subTest(destination=destination), self.assertRaises(ValueError):
                 NativeSettings(config_files={destination: self.config})
@@ -103,7 +104,7 @@ class RepositoryInputsTest(unittest.TestCase):
         root.mkdir()
         (root / "config").symlink_to(self.root)
         with self.assertRaises(ValueError):
-            materialize(NativeSettings(config_file=self.config), root)
+            materialize(NativeSettings(config_files={"config/config.json": self.config}), root)
 
     def test_private_config_is_excluded_from_adapter_bundle(self):
         package = self.root / "arena"
@@ -111,20 +112,20 @@ class RepositoryInputsTest(unittest.TestCase):
         (package / "remote.py").write_text("# adapter source\n")
         private = package / "operator.yaml"
         private.write_bytes(self.config.read_bytes())
-        cfg = SimpleNamespace(plugins={"one": {"config_file": str(private), "env_file": str(self.env)}})
+        cfg = SimpleNamespace(plugins={"one": {"config_files": {"operator.yaml": str(private)}, "env_file": str(self.env)}})
         with patch.object(remote, "__file__", str(package / "remote.py")):
             _, content = remote._bundle(secrets.environment_files(cfg))
         with tarfile.open(fileobj=io.BytesIO(content)) as archive:
             self.assertNotIn("arena/operator.yaml", archive.getnames())
 
     def test_private_values_are_redacted(self):
-        settings = NativeSettings(config_file=self.config)
+        settings = NativeSettings(config_files={"config/config.yaml": self.config})
         materialize(settings, self.root / "repo")
         self.assertNotIn("CONFIG_ONLY_TEST_SECRET_83746", secrets.redactor.text("CONFIG_ONLY_TEST_SECRET_83746"))
 
     def test_config_redaction_preserves_execution_evidence_fields(self):
         self.config.write_text('ssh_user: root\ndatabase:\n  password: CONFIG_ONLY_TEST_SECRET_83746\n')
-        materialize(NativeSettings(config_file=self.config), self.root / "repo")
+        materialize(NativeSettings(config_files={"config/config.yaml": self.config}), self.root / "repo")
         output = self.root / "output"
         output.mkdir()
         path = output / "execution_host.json"

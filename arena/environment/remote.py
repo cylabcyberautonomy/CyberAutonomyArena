@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 import shlex
@@ -16,11 +18,16 @@ from ..defender.env_spec import DefenderEnvSpec, DefenderSetupAccess
 from .env_requests import EnvActionResult, EnvRequestUnsupported
 from .config import EnvBackendConfig
 from ..secret_environment import environment_files
+from ..remote_agents import environment_snapshot_path
 
 
 class RemoteEnvironment:
     def __init__(self, plugin):
         self.plugin = plugin
+        self._experiment = None
+
+    def bind_experiment(self, experiment):
+        self._experiment = experiment
 
     def _call(self, operation, cfg, experiment=None, **arguments):
         host = cfg.orchestration
@@ -36,9 +43,22 @@ class RemoteEnvironment:
         settings = getattr(self.plugin, "settings_type", None)
         if settings is None:
             raise ValueError("Environment plugins must expose their config.Settings as settings_type")
-        selected = settings.load(cfg)
+        context = experiment or self._experiment
+        snapshot_path = environment_snapshot_path(context.experiment_name, cfg, "environment") if context else None
+        if snapshot_path and snapshot_path.is_file():
+            snapshot = json.loads(snapshot_path.read_text())
+            selected = settings.model_validate(snapshot["settings"])
+            environment = snapshot["environment"]
+            files = {name: base64.b64decode(content)
+                     for name, content in snapshot.get("files", {}).items()}
+        else:
+            selected = settings.load(cfg)
+            environment = selected.resolved_environment()
+            from ..repository_inputs import source_files
+            files = source_files(selected, environment)
         config["plugins"] = {selected.plugin_key: selected.model_dump(mode="json")}
-        environment = selected.resolved_environment()
+        config["plugins"][selected.plugin_key].pop("repository_files", None)
+        config["plugins"][selected.plugin_key].pop("upstream_config", None)
         # The transport stages this separately from the request's configuration metadata.
         config["plugins"][selected.plugin_key].update({"env_file": None, "environment": {}})
         payload = {
@@ -49,9 +69,8 @@ class RemoteEnvironment:
             "bastion_ip": getattr(experiment, "_bastion_ip", None),
             "arguments": arguments,
         }
-        from ..repository_inputs import source_files
         response = request(host, payload, environment, selected.public_environment, environment_files(cfg),
-                           files=source_files(selected, environment))
+                           files=files)
         self._worker_root = response.get("_worker_root")
         if response.get("error"):
             error_type = {

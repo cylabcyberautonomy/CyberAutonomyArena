@@ -5,7 +5,7 @@ import asyncio
 import logging
 import os
 
-from ...config import env_backend
+from .config import env_backend
 
 logger = logging.getLogger(__name__)
 
