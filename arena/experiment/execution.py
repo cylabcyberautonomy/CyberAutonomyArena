@@ -111,8 +111,8 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> 
             manager.deploy_buffer.release()   # release the deploy slot on any exit before configure started
 
     # Interface-contract validation (the arena's job). A configured defender requires a defender box.
-    if experiment.defender is not None and not experiment.environment.provides_defender_box(
-            experiment.deployed_environment, cfg):
+    if experiment.defender is not None and not await asyncio.to_thread(
+            experiment.environment.provides_defender_box, experiment.deployed_environment, cfg):
         await handle_failure(manager,
             experiment,
             "Interface contract violated: a defender is configured but the environment provides no "
@@ -139,9 +139,11 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> 
     )
     experiment._attacker_lifecycle = attacker_lc
     # The environment produces the agent-facing AttackerEnvSpec and the harness-only scoped SetupAccess.
-    experiment._attacker_env_spec = experiment.environment.attacker_spec(experiment.deployed_environment, cfg)
-    attacker_access = experiment.environment.attacker_setup_access(experiment.deployed_environment, bastion_ip, cfg)
     try:
+        experiment._attacker_env_spec = await asyncio.to_thread(
+            experiment.environment.attacker_spec, experiment.deployed_environment, cfg)
+        attacker_access = await asyncio.to_thread(
+            experiment.environment.attacker_setup_access, experiment.deployed_environment, bastion_ip, cfg)
         # Gate C2 bring-up (requires_docker) under manager.attacker_setup_gate. Shell agents run ungated.
         await attacker_lc.send(AttackerCommand.START_SETUP)
         if getattr(experiment.attacker, "requires_docker", False):
@@ -164,8 +166,10 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> 
                 experiment._defender_lifecycle = defender_lc
                 await defender_lc.send(DefenderCommand.START_SETUP)
                 # The environment produces the defender's agent-facing spec and harness-only setup access.
-                experiment._defender_env_spec = experiment.environment.defender_spec(experiment.deployed_environment, cfg)
-                experiment._defender_access = experiment.environment.defender_setup_access(experiment.deployed_environment, bastion_ip, cfg)
+                experiment._defender_env_spec = await asyncio.to_thread(
+                    experiment.environment.defender_spec, experiment.deployed_environment, cfg)
+                experiment._defender_access = await asyncio.to_thread(
+                    experiment.environment.defender_setup_access, experiment.deployed_environment, bastion_ip, cfg)
                 experiment._bastion_ip = bastion_ip
                 # Open exactly the box ingress the defender declares. {} opens nothing.
                 _ingress = getattr(experiment.defender, "box_ingress", lambda: {})()

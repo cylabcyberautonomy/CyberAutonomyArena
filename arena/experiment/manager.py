@@ -47,7 +47,8 @@ class ExperimentManager:
         from ..remote import ensure_worker
         from ..secret_environment import environment_files
         await asyncio.to_thread(ensure_worker, self.cfg.orchestration, True, environment_files(self.cfg))
-        await self.capacity.initialize()
+        # Cloud SDKs and credentials belong on the orchestration VM. Admission uses the
+        # configured VM/CPU caps rather than querying local OpenStack tooling.
         await self.clean_slate()
 
     async def clean_slate(self) -> None:
@@ -63,7 +64,10 @@ class ExperimentManager:
                 except Exception:
                     logger.exception("Explicit manager teardown did not complete")
             else:
-                await self.clean_slate()
+                try:
+                    await self.clean_slate()
+                except Exception:
+                    logger.exception("Clean-slate on shutdown failed")
         finally:
             logging.shutdown()
 

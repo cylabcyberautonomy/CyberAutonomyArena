@@ -106,6 +106,7 @@ These checks enforce source conventions without importing arena plugins. The plu
 Run the full suite with project dependencies installed using
 `uv run python -m unittest discover -s scripts/tests`. It also checks API requests and mocked
 experiment lifecycles without SSH, cloud resources, or LLM calls.
+See [testing Arena changes](docs/testing.md) for CI and regression coverage.
 
 ## Layout
 

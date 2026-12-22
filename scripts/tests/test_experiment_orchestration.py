@@ -19,6 +19,7 @@ from arena.defender.lifecycle import DefenderSignal
 from arena.environment import DeployedEnvironment
 from arena.environment.capacity import CapacityTracker
 from arena.remote import SSHHost
+from arena.remote_agents import environment_snapshot_path
 from arena.experiment.manager import ExperimentManager
 from arena.experiment import manager as manager_module
 
@@ -112,10 +113,45 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         archived = list((self.root / "replaced").glob("*/experiment/result.json"))
         self.assertEqual([p.read_text() for p in archived], ["old results"])
 
-    async def test_snapshot_failure_rolls_back_registration(self):
-        with patch("arena.remote_agents.snapshot_environment", side_effect=ValueError("bad snapshot")):
-            status, _ = await request(self.app, "POST", "/experiments", self.submission())
+    async def test_submission_snapshots_credentials_and_persists_output_provenance(self):
+        environment = self.root / "submission.env"
+        environment.write_text("API_TOKEN=submission-fixture\n")
+        self.cfg.plugins["openshell"] = {"env_file": str(environment)}
+        config_path = self.root / "openshell.json"
+        config_path.write_text("{}")
+        output_dir = self.root / "custom-output"
+        submission = self.submission(attacker_config=str(config_path), output_dir=str(output_dir))
+        submission.pop("attacker_spec")
+        self.manager.registry = Registry(self.cfg.registry_path)
+        with patch.object(manager_module, "run_experiment_gated", side_effect=self.idle):
+            status, _ = await request(self.app, "POST", "/experiments", submission)
+        self.assertEqual(status, 201)
+        snapshot = environment_snapshot_path("submitted", self.cfg, "attacker")
+        self.assertEqual(json.loads(snapshot.read_text())["environment"], {"API_TOKEN": "submission-fixture"})
+        self.assertEqual(snapshot.stat().st_mode & 0o777, 0o600)
+        restored = Registry(self.cfg.registry_path).get("submitted")
+        self.assertEqual(restored.attacker_config, str(config_path.resolve()))
+        self.assertEqual(restored.metadata["experiment"]["output_dir"], str(output_dir.resolve()))
+
+    async def test_invalid_installation_returns_422_before_registration(self):
+        with patch("arena.plugin_config.PluginSettings.validate_setup", side_effect=ValueError("missing installation")):
+            status, data = await request(self.app, "POST", "/experiments", self.submission())
+        self.assertEqual((status, data["detail"]), (422, "missing installation"))
+        self.assertEqual(self.registry.load(), [])
+        self.assertEqual(self.tasks, {})
+
+    async def test_snapshot_failure_rolls_back_registration_and_private_files(self):
+        from arena.remote_agents import snapshot_environment
+
+        def fail_after_snapshot(*args):
+            snapshot_environment(*args)
+            raise ValueError("cannot stage configuration")
+
+        with patch("arena.remote_agents.snapshot_environment", side_effect=fail_after_snapshot):
+            status, data = await request(self.app, "POST", "/experiments", self.submission())
         self.assertEqual(status, 409)
+        self.assertIn("cannot stage configuration", data["detail"])
+        self.assertFalse(environment_snapshot_path("submitted", self.cfg, "attacker").exists())
         self.assertEqual(self.registry.load(), [])
         self.assertEqual(self.tasks, {})
 
@@ -135,6 +171,8 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_submission_and_plugin_schemas(self):
         status, _ = await request(self.app, "POST", "/experiments", self.submission(experiment_name="../bad"))
+        self.assertEqual(status, 422)
+        status, _ = await request(self.app, "POST", "/experiments", self.submission(attacker_plugin="missing-plugin"))
         self.assertEqual(status, 422)
         status, data = await request(self.app, "GET", "/plugin-schemas")
         self.assertEqual(status, 200)
@@ -241,15 +279,28 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         task = self.tasks["run"] = asyncio.create_task(running())
         await asyncio.sleep(0)
 
-        async def teardown(manager, experiment):
+        async def destroy(actual_experiment, actual_cfg, *, lc):
+            self.assertIs(actual_experiment, experiment)
+            self.assertIs(actual_cfg, self.cfg)
             self.assertTrue(stopped.is_set())
-            return True
 
-        with patch.object(cleanup, "teardown", side_effect=teardown):
+        with patch("arena.experiment.models.build_environment", return_value=SimpleNamespace(
+                collect=AsyncMock(), teardown=AsyncMock(side_effect=destroy))):
             status, data = await request(self.app, "DELETE", "/experiments/run")
         self.assertEqual((status, data["status"]), (200, "cancelled"))
+        self.assertTrue(stopped.is_set())
         self.assertTrue(task.cancelled())
         self.assertEqual(self.registry.load(), [])
+
+    async def test_delete_reports_incomplete_remote_cleanup(self):
+        experiment = self.experiment()
+        await self.registry.add(experiment)
+        with patch.object(cleanup, "teardown", return_value=False):
+            status, data = await request(self.app, "DELETE", "/experiments/run")
+        self.assertEqual(status, 503)
+        self.assertIn("cleanup is incomplete", data["detail"])
+        self.assertIs(self.registry.get("run"), experiment)
+        self.assertEqual(experiment.status, ExperimentStatus.ERROR)
 
     async def test_failed_delete_keeps_range_tracked(self):
         experiment = self.experiment()
@@ -391,14 +442,22 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events, ["start", "close"])
         constructor.assert_called_once_with(self.cfg)
 
-    async def test_manager_start_prepares_worker_before_capacity_and_cleanup(self):
-        self.cfg.orchestration = SSHHost(host="test-orchestrator")
+    async def test_manager_start_prepares_worker_before_cleanup_without_local_cloud_probe(self):
         events = []
-        with patch("arena.remote.ensure_worker", side_effect=lambda *args: events.append("worker")), \
-             patch.object(self.capacity, "initialize", new=AsyncMock(side_effect=lambda: events.append("capacity"))), \
-             patch.object(self.manager, "clean_slate", new=AsyncMock(side_effect=lambda: events.append("cleanup"))):
+        self.cfg.orchestration = SSHHost(host="orchestration.invalid")
+        with patch.object(self.manager, "clean_slate", new=AsyncMock(side_effect=lambda: events.append("cleanup"))), \
+             patch("arena.remote.ensure_worker", side_effect=lambda *args: events.append("worker")), \
+             patch("arena.secret_environment.environment_files", return_value={}), \
+             patch.object(self.capacity, "initialize", new=AsyncMock()) as initialize:
             await self.manager.start()
-        self.assertEqual(events, ["worker", "capacity", "cleanup"])
+        self.assertEqual(events, ["worker", "cleanup"])
+        initialize.assert_not_awaited()
+
+    async def test_manager_start_requires_orchestration_host(self):
+        with patch.object(self.manager, "clean_slate", new=AsyncMock()) as clean:
+            with self.assertRaisesRegex(ValueError, "orchestration.host"):
+                await self.manager.start()
+        clean.assert_not_awaited()
 
     async def test_applications_do_not_share_registry_or_tasks(self):
         other = main.create_app()

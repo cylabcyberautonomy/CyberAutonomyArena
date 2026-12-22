@@ -48,8 +48,8 @@ A concrete illustration: the environment may *know* it's running on OpenStack vs
 | `arena/experiment/results.py` | Result persistence and provider-refusal classification |
 | `arena/experiment/models.py` and `registry.py` | Experiment models and persisted state |
 
-Orchestration receives the manager explicitly and has no dependency on FastAPI or `arena_vars.main`.
-The API keeps the existing paths and response shapes. Starting the app still uses `arena_vars.main:app`.
+Orchestration receives the manager explicitly and has no dependency on FastAPI or `arena.main`.
+The API keeps the existing paths and response shapes. Starting the app still uses `arena.main:app`.
 
 ## How a matchup is specified
 

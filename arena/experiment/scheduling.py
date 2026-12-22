@@ -4,10 +4,11 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
-from .cleanup import handle_experiment_timeout
+from .cleanup import handle_experiment_timeout, handle_failure
 from .execution import run_experiment
 from .gates import gate_priority
 from .models import Experiment, ExperimentStatus
+from ..experiment_log import get_logger
 
 if TYPE_CHECKING:
     from .manager import ExperimentManager
@@ -28,6 +29,9 @@ async def run_experiment_gated(manager: ExperimentManager, experiment: Experimen
             except asyncio.TimeoutError:
                 await handle_experiment_timeout(manager, experiment)
 
+    except Exception as error:
+        get_logger(experiment.experiment_name).exception("Unexpected experiment failure")
+        await handle_failure(manager, experiment, f"Experiment failed — {error}")
     finally:
         if experiment.status != ExperimentStatus.RETRYING:
             from ..remote_agents import cleanup_environment_snapshots

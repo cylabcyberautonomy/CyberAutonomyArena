@@ -89,6 +89,7 @@ async def handle_failure(manager: ExperimentManager, experiment: Experiment, rea
     if reason:
         experiment.error = reason
     tore_down = await teardown(manager, experiment)
+    experiment.status = ExperimentStatus.ERROR
     write_result(experiment, cfg)
 
     # Archive this attempt's output so the retry starts clean and each try stays inspectable.
