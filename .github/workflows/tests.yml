@@ -37,7 +37,7 @@ jobs:
           cache-dependency-glob: uv.lock
 
       - name: Install locked test dependencies
-        run: uv sync --locked
+        run: uv sync --locked --extra mcp
 
       - name: Run plugin checks and regression tests
         run: |

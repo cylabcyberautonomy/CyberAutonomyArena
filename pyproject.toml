@@ -19,6 +19,7 @@ environment = [
     "cryptography>=42.0.0",
     "openstacksdk>=2.0.0",
 ]
+mcp = ["mcp>=2.0.0,<3"]
 
 [project.scripts]
 serve = "uvicorn arena.main:app --reload"

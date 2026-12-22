@@ -52,6 +52,9 @@ uses two real Arena worker and CLI subprocesses with a local upstream fixture. B
 must reach a barrier concurrently, receive separate configs/credentials/keys, and
 reuse one installation without changing its native config or `.env`.
 
+MCP matrix planning and protocol tests live in `scripts/tests/test_mcp_interface.py`.
+CI installs the MCP extra so these checks run alongside the orchestration suite.
+
 ## When to change or add a test
 
 - **Adding a plugin:** the existing plugin checks discover plugin packages on every run.
@@ -77,7 +80,7 @@ on a new integration.
 Run the same dependency installation and test commands as CI from the repository root:
 
 ```sh
-uv sync --locked
+uv sync --locked --extra mcp
 uv run --no-sync python -m arena.plugin_experiments
 uv run --no-sync python -m unittest discover -s scripts/tests -v
 ```

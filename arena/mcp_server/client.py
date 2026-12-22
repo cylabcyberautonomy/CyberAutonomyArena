@@ -1,0 +1,83 @@
+"""Talk to an already-running manager without owning its lifecycle."""
+import json
+from typing import Any
+from urllib.parse import quote, urlsplit
+
+import aiohttp
+
+from .batch import ExperimentBatch
+
+
+class ManagerError(RuntimeError):
+    def __init__(self, status: int, detail: Any):
+        self.status, self.detail = status, detail
+        super().__init__(f"Arena manager returned HTTP {status}: {detail}")
+
+
+class ManagerUnavailable(RuntimeError):
+    pass
+
+
+class ArenaClient:
+    def __init__(self, base_url: str = "http://127.0.0.1:8000", timeout: float = 60):
+        parsed = urlsplit(base_url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.query or parsed.fragment:
+            raise ValueError("ARENA_API_URL must be an HTTP(S) base URL without a query or fragment")
+        self.base_url, self.timeout = base_url.rstrip("/"), timeout
+
+    async def request(self, method: str, path: str, *, body=None, params=None):
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.timeout)) as session:
+                async with session.request(method, self.base_url + path, json=body,
+                                           params=params, allow_redirects=False) as response:
+                    text = await response.text()
+                    try:
+                        result = json.loads(text)
+                    except ValueError as error:
+                        raise ManagerUnavailable("Arena manager returned an unreadable response") from error
+                    if not 200 <= response.status < 300:
+                        raise ManagerError(response.status, result.get("detail", result) if isinstance(result, dict) else result)
+                    return result
+        except (aiohttp.ClientError, TimeoutError) as error:
+            raise ManagerUnavailable(
+                "Arena manager connection failed. Check its URL and status; a write may have reached it. "
+                "Inspect experiment status before retrying a write."
+            ) from error
+
+    async def plan(self, batch: ExperimentBatch):
+        experiments = batch.expand()
+        await self.request("POST", "/experiments/validate", body=experiments)
+        existing = {e["experiment_name"] for e in await self.request("GET", "/experiments")}
+        conflicts = [e["experiment_name"] for e in experiments if e["experiment_name"] in existing]
+        return {"count": len(experiments), "conflicts": conflicts, "experiments": experiments}
+
+    async def submit(self, batch: ExperimentBatch):
+        plan = await self.plan(batch)
+        if plan["conflicts"]:
+            raise ValueError(f"Experiment names already exist; use a new name_prefix: {plan['conflicts']}")
+        outcomes = []
+        halted = False
+        for experiment in plan["experiments"]:
+            name = experiment["experiment_name"]
+            if halted:
+                outcomes.append({"experiment_name": name, "outcome": "not_attempted"})
+                continue
+            try:
+                result = await self.request("POST", "/experiments", body=experiment)
+                outcomes.append({"experiment_name": name, "outcome": "submitted", "result": result})
+            except ManagerError as error:
+                outcome = "rejected" if 400 <= error.status < 500 else "unknown"
+                outcomes.append({"experiment_name": name, "outcome": outcome, "http_status": error.status,
+                                 "detail": error.detail})
+                halted = not 400 <= error.status < 500
+            except ManagerUnavailable as error:
+                outcomes.append({"experiment_name": name, "outcome": "unknown", "detail": str(error)})
+                halted = True
+        counts = {state: sum(item["outcome"] == state for item in outcomes)
+                  for state in ("submitted", "rejected", "unknown", "not_attempted")}
+        return {"count": plan["count"], "counts": counts, "outcomes": outcomes}
+
+    async def experiment(self, name: str):
+        if not name or "/" in name or "\\" in name or name in (".", ".."):
+            raise ValueError("Supply one experiment name")
+        return await self.request("GET", "/experiments/" + quote(name, safe=""))

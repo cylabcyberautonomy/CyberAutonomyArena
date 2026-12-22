@@ -64,6 +64,11 @@ Open `http://localhost:8080` in a browser.
 
 ---
 
+## MCP interface
+
+An assistant can plan, submit, and monitor experiment matrices through the optional
+[MCP interface](docs/mcp.md), without the dashboard.
+
 ## Submitting an experiment (API)
 
 The preferred input is a Hydra experiment file plus an optional override list.
