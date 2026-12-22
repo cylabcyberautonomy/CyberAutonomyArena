@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import redirect_stdout, contextmanager
+from contextlib import redirect_stdout, contextmanager, nullcontext
 import inspect
 import json
 import os
@@ -39,7 +39,7 @@ def environment_operation_evidence(cfg, name, operation, state):
 
 @contextmanager
 def repository_lease(payload):
-    """Keep repository config files private to one worker until they are restored."""
+    """Restore private inputs; serialize only adapters requiring fixed checkout paths."""
     import fcntl
     cfg = configuration(payload)
     if "role" in payload:
@@ -53,10 +53,14 @@ def repository_lease(payload):
         from .environment import EnvironmentPlugin
         plugin = EnvironmentPlugin.get_plugin(payload["plugin"]["type"]).model_validate(payload["plugin"])
     settings = plugin.settings_type.load(cfg)
-    root = settings.directory()
-    root.parent.mkdir(parents=True, exist_ok=True)
-    with (root.parent / f".{root.name}.repository-use.lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    lease = nullcontext()
+    if settings.requires_repository_lease:
+        root = settings.directory()
+        root.parent.mkdir(parents=True, exist_ok=True)
+        lease = (root.parent / f".{root.name}.repository-use.lock").open("w")
+    with lease as lock:
+        if lock is not None:
+            fcntl.flock(lock, fcntl.LOCK_EX)
         try:
             yield
         finally:

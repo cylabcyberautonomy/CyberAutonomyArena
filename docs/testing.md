@@ -24,6 +24,7 @@ cloud credentials, plugin checkouts, or LLM API keys.
 | `scripts/tests/test_batch_submission.py` | Named plugin files, precedence, batch queueing, snapshots, and rollback | File selection leaks between runs, an invalid member partially queues a batch, a failed write leaves entries behind, or the active-experiment limit is ignored |
 | `scripts/tests/test_plugin_boundaries.py` | Plugin imports, registration access, and lifecycle calls | Framework code imports a concrete plugin or bypasses the remote lifecycle wrappers |
 | `scripts/tests/test_experiment_orchestration.py` | Changes to submission, API routes, manager state, scheduling, execution, retries, and cleanup | An attacker starts before the defender is ready, deletion leaves a task running, or provisioning failure loses a concurrency slot |
+| `scripts/tests/test_environment_config.py` | Explicit environment config options and parallel orchestration on one installed checkout | An environment omits its config-path contract, a lifecycle command falls back to a shared config, or one worker blocks or overwrites another worker's inputs |
 
 The orchestration tests use the real Arena manager and lifecycle driver with fake
 environment and actor implementations. For example, a fake defender announces
@@ -38,6 +39,13 @@ plugin transport. No upstream repository or cloud access is used.
 
 These tests check the experiment-running setup. They do not measure an attacker's
 effectiveness or verify that a particular plugin installs and runs correctly on a VM.
+
+The environment config linter requires `Settings.config_argument` and
+`Settings.runtime_config_path()` for each environment plugin. This checks the adapter
+contract; it does not inspect an installed upstream CLI. The MHBench concurrency test
+uses two real Arena worker and CLI subprocesses with a local upstream fixture. Both
+must reach a barrier concurrently, receive separate configs/credentials/keys, and
+reuse one installation without changing its native config or `.env`.
 
 ## When to change or add a test
 

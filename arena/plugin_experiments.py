@@ -1,5 +1,6 @@
 """Read and lint complete plugin configurations selected by file path."""
 import argparse
+import ast
 from pathlib import Path
 import re
 from urllib.parse import urlsplit
@@ -50,6 +51,8 @@ def load_experiment_config(directory, name):
 def lint_directory(directory):
     """Check setup links and experiment files without importing plugins or contacting upstreams."""
     failures = []
+    if directory.parent.name == "plugins" and directory.parent.parent.name == "environment":
+        failures.extend(lint_environment(directory))
     for path in sorted(directory.iterdir()):
         if not path.is_file() or path.suffix not in {".json", ".yaml", ".yml"}:
             continue
@@ -60,6 +63,27 @@ def lint_directory(directory):
             read_experiment_config(path)
         except ValueError as error:
             failures.append(f"{path}: {error}")
+    return failures
+
+
+def lint_environment(directory):
+    """Require an environment adapter to expose explicit runtime config selection."""
+    path = directory / "config.py"
+    try:
+        tree = ast.parse(path.read_text())
+        settings = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Settings")
+    except (OSError, UnicodeError, SyntaxError, StopIteration):
+        return [f"{path}: environment must define Settings with an explicit config_argument and runtime_config_path()"]
+    argument = None
+    for node in settings.body:
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "config_argument":
+            argument = node.value.value if isinstance(node.value, ast.Constant) else None
+    failures = []
+    if not isinstance(argument, str) or not re.fullmatch(r"--[a-z][a-z0-9-]*", argument):
+        failures.append(f"{path}: environment Settings must declare config_argument: ClassVar[str] = '--config' "
+                        "(or its CLI's explicit config-path option) for parallel orchestration")
+    if not any(isinstance(node, ast.FunctionDef) and node.name == "runtime_config_path" for node in settings.body):
+        failures.append(f"{path}: environment Settings must implement runtime_config_path() for its private request config")
     return failures
 
 

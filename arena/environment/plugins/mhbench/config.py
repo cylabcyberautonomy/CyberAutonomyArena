@@ -2,9 +2,13 @@ from ....plugin_config import PluginRunConfig
 from ....plugin_config import ExternalCodeSettings
 from pydantic import BaseModel, Field
 from ...config import EnvBackendConfig
+from pathlib import Path
+from typing import ClassVar
 
 
 class Settings(ExternalCodeSettings):
+    config_argument: ClassVar[str] = "--config"
+    requires_repository_lease: ClassVar[bool] = False
     adapter_defaults = {'environment_spec': 'environments/instrumented/equifax_small_instrumented.json'}
     plugin_key = "mhbench"
     native_config_filename = "repository.yaml"
@@ -57,11 +61,54 @@ class Settings(ExternalCodeSettings):
         super().prepare()
         os.environ["OS_CLOUD"] = self.backend.os_cloud
 
+    def input_directory(self):
+        # The SSH transport gives each request its own env_file and staged inputs.
+        return Path(self.env_file).resolve().parent / "mhbench-inputs"
+
+    def input_path(self, name):
+        if name in self.resolved_files():
+            return self.input_directory() / name
+        path = Path(name).expanduser()
+        return path if path.is_absolute() else self.directory() / path
+
+    def runtime_config_path(self):
+        return self.input_path(self.config_destination())
+
+    def prepare_inputs(self, destination):
+        """Use request-private files; never replace the shared checkout's config or .env."""
+        import yaml
+        from ....secret_environment import stage_repository_file, remember_config
+        files = self.resolved_files()
+        paths = {name: self.input_directory() / name for name in files if name != ".env"}
+
+        def redirect(value):
+            if isinstance(value, dict):
+                return {key: redirect(item) for key, item in value.items()}
+            if isinstance(value, list):
+                return [redirect(item) for item in value]
+            if isinstance(value, str) and str(Path(value)) in paths:
+                return str(paths[str(Path(value))])
+            return value
+
+        for name, path in paths.items():
+            if not path.resolve().is_relative_to(self.input_directory().resolve()):
+                raise ValueError("MHBench input path escapes its request directory")
+            content = files[name]
+            if name == self.config_destination():
+                native = yaml.safe_load(content)
+                remember_config(native)
+                content = yaml.safe_dump(redirect(native), sort_keys=False)
+            stage_repository_file(path, content.encode())
+        # Provider libraries also select credential/config files via environment
+        # variables. Redirect supplied relative input paths in this process only.
+        self.model_copy(update={"env_file": None, "environment": {
+            key: redirect(value) for key, value in self.resolved_environment().items()
+        }}).apply_environment()
+
     def dependency_extras(self):
-        from ....plugin_config import read_config_object
-        name = self.config_destination()
-        native = read_config_object(self.resolved_files()[name], name)
-        return [*super().dependency_extras(), *(["gcp"] if native.get("backend") == "gcp" else [])]
+        # A shared installation supports either backend without another run's sync
+        # removing its optional dependencies midway through execution.
+        return [*super().dependency_extras(), "gcp"]
 
     @classmethod
     def load(cls, cfg, **kwargs):

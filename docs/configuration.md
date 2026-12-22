@@ -222,17 +222,37 @@ See [the concrete GCP Equifax Small workflow](gcp-equifax-small.md).
 
 ## Credentials and materialization
 
-Each actor job and each environment experiment receive isolated VM checkouts.
-Native files and `.env` are written atomically with mode `0600` before installation,
-including cached preparation. Only the selected plugin receives its credentials;
-other plugins' setup and config sources stay outside shared adapter bundles.
+Actor jobs run on their assigned VMs. Environment experiments share one installed
+MHBench checkout and interpreter on the orchestration VM. Each environment request
+receives private native config and auxiliary files with mode `0600`; every MHBench
+command selects that config with `--config`. Credentials are applied to the worker
+process environment without rewriting the checkout's `.env`. Scoped actor SSH keys
+live under the experiment's output directory and are removed after successful teardown.
+The pinned MHBench CLI hardcodes its key directory, so Arena redirects key generation
+inside the CLI child process without modifying upstream source files.
+
+Only acquisition and installation use the shared MHBench install lock. Request paths,
+credentials, and native config contents do not invalidate the installation cache.
+The shared installation includes both supported cloud backends' dependencies, so a
+backend change does not replace dependencies used by another experiment. Built-in
+actors and MHBench requests do not hold a repository lock during execution. Other
+external integrations that require fixed config paths retain that lease until adapted.
+Only the selected plugin receives its credentials; other plugins' setup and config
+sources stay outside shared adapter bundles.
+
+Environment plugin settings must declare an explicit CLI config option, for example
+`config_argument: ClassVar[str] = "--config"`, and implement `runtime_config_path()`.
+`python -m arena.plugin_experiments` checks this contract without installing or
+executing upstream code. Integration tests must additionally verify that every command
+uses that path and that concurrent workers do not overwrite shared runtime files.
 
 Dotenv files are parsed without shell execution or variable interpolation. Supplied
 environment values are secret unless explicitly listed in `public_environment`.
 Credential fields, credential-bearing URLs, and known values are redacted from previews,
 streamed logs, and text exports where supported. Opaque artifacts and staged key/env
 files are excluded from exports. Arbitrary transformed secrets cannot be detected.
-Original source files remain unchanged. Materialized files remain in private VM workspaces.
+Original source files remain unchanged. Environment request inputs are removed after
+the request; retained ranges keep their snapshotted inputs for subsequent operations.
 
 Actor input snapshots are removed after execution. Environment snapshots remain while
 a range is retained or teardown has failed, so later cleanup uses the original target.

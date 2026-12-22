@@ -97,11 +97,16 @@ class PluginSettings(BaseModel):
     runtime_config_paths: ClassVar[dict[str, tuple[str, ...]]] = {}
     adapter_defaults: ClassVar[dict] = {}
     native_config_filename: ClassVar[str] = "repository.json"
+    requires_repository_lease: ClassVar[bool] = False
     _config_directory: Path | None = PrivateAttr(default=None)
 
     @classmethod
     def package_directory(cls):
         return Path(inspect.getfile(cls)).parent
+
+    def directory(self) -> Path:
+        """Location of this bundled plugin's code."""
+        return self.package_directory()
 
     @classmethod
     def native_config_name(cls):
@@ -330,6 +335,7 @@ class PluginSettings(BaseModel):
 
 class ExternalCodeSettings(PluginSettings):
     requires_checkout: ClassVar[bool] = True
+    requires_repository_lease: ClassVar[bool] = True
     # Additional managed tool directories for non-Python runtimes. Paths are
     # relative to the plugin checkout unless absolute.
     runtime_bin_dirs: list[Path] = Field(default_factory=list)
@@ -409,6 +415,30 @@ class ExternalCodeSettings(PluginSettings):
         if missing:
             raise RuntimeError(f"Plugin {self.plugin_key} runtime PATH omits: {', '.join(missing)}")
 
+    def prepare_inputs(self, destination):
+        """Stage inputs for integrations that require fixed paths in their checkout."""
+        from .secret_environment import env_bytes, read_env, remember_config, stage_repository_file
+        files = self.resolved_files()
+        targets = {name: destination / name for name in (*files, ".env")}
+        for target in targets.values():
+            if not target.resolve().is_relative_to(destination.resolve()):
+                raise ValueError("Repository config destination escapes the checkout through a symlink")
+        for name, content in files.items():
+            if Path(name).suffix in (".yaml", ".yml", ".json"):
+                remember_config(yaml.safe_load(content))
+            stage_repository_file(targets[name], content.encode())
+        effective = {**read_env(targets[".env"] if targets[".env"].is_file() else None),
+                     **self.resolved_environment()}
+        stage_repository_file(targets[".env"], env_bytes(effective))
+        self.apply_environment(targets[".env"])
+
+    def installation_settings(self):
+        """Runtime config contents and request paths do not invalidate shared installations."""
+        return self.model_dump(mode="json", include={
+            "repository", "commit", "checkout", "python", "source_checkout", "system_packages",
+            "install", "python_extras", "runtime_bin_dirs",
+        })
+
     def prepare(self):
         """Acquire and install the selected upstream on the VM, serialized across requests."""
         import fcntl
@@ -447,21 +477,7 @@ class ExternalCodeSettings(PluginSettings):
                     ["git", "-C", str(destination), "rev-parse", "--verify", self.commit + "^{commit}"]).strip()
                 if actual != expected:
                     raise ValueError(f"{destination} has a different commit. Use a separate checkout.")
-            # Gitignored inputs must exist before dependency installation or setup reads them.
-            from .secret_environment import private_write, env_bytes, read_env, remember_config, stage_repository_file
-            files = self.resolved_files()
-            targets = {name: destination / name for name in (*files, ".env")}
-            for target in targets.values():
-                if not target.resolve().is_relative_to(destination.resolve()):
-                    raise ValueError("Repository config destination escapes the checkout through a symlink")
-            for name, content in files.items():
-                if Path(name).suffix in (".yaml", ".yml", ".json"):
-                    remember_config(yaml.safe_load(content))
-                stage_repository_file(targets[name], content.encode())
-            effective = {**read_env(targets[".env"] if targets[".env"].is_file() else None),
-                         **self.resolved_environment()}
-            stage_repository_file(targets[".env"], env_bytes(effective))
-            self.apply_environment(targets[".env"])
+            self.prepare_inputs(destination)
             manifests = [destination / name for name in
                          ("uv.lock", "pyproject.toml", "requirements.txt", "setup.py")]
             # Keep the worker process compatible with upstream child processes.
@@ -469,7 +485,7 @@ class ExternalCodeSettings(PluginSettings):
             os.environ.update(self.runtime_environment())
             extras = sorted(set(self.dependency_extras()))
             def installation_fingerprint():
-                fingerprint = hashlib.sha256(json.dumps(self.model_dump(mode="json", exclude={"env_file", "environment", "public_environment", "config_files", "repository_files", "upstream_config", "experiment_defaults"}), sort_keys=True).encode())
+                fingerprint = hashlib.sha256(json.dumps(self.installation_settings(), sort_keys=True).encode())
                 fingerprint.update(json.dumps(extras).encode())
                 for path in manifests:
                     if path.exists():

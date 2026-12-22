@@ -266,6 +266,10 @@ class PluginSetupTest(unittest.TestCase):
             for folder, cls in plugin_settings():
                 if not issubclass(cls, ExternalCodeSettings):
                     continue
+                if not cls.requires_repository_lease:
+                    # Explicit config-path integrations have their own concurrent
+                    # process tests; their checkout must not receive runtime inputs.
+                    continue
                 with self.subTest(plugin=folder.name), patch.dict(os.environ, {"ARENA_REMOTE_WORKER": "1"}):
                     checkout = root / cls.plugin_key
                     contents = {name: json.dumps({"nested": {"value": folder.name}})

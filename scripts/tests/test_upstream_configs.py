@@ -226,23 +226,24 @@ class UpstreamConfigTest(unittest.TestCase):
                 calls = []
                 def install(command, **kwargs):
                     calls.append(command)
-                    self.assertTrue((checkout / ".env").exists())
-                    self.assertTrue((checkout / "config/config.yaml").exists())
+                    self.assertFalse((checkout / ".env").exists())
+                    self.assertFalse((checkout / "config/config.yaml").exists())
+                    self.assertTrue(settings.runtime_config_path().is_file())
                     settings.interpreter().parent.mkdir(parents=True, exist_ok=True)
                     settings.interpreter().touch()
                     (checkout / "uv.lock").write_text("fixture-lock")
                 with patch.dict(os.environ, {"ARENA_REMOTE_WORKER": "1"}), patch("subprocess.run", side_effect=install):
                     settings.prepare()
-                    self.assertEqual(calls, [["uv", "sync", *(["--locked"] if locked else []), "--no-dev"]])
+                    self.assertEqual(calls, [["uv", "sync", *(["--locked"] if locked else []), "--no-dev", "--extra", "gcp"]])
                     settings.prepare()
                     self.assertEqual(len(calls), 1, "A newly created lockfile must not force another install")
                     native = native_example("environment/mhbench")
                     native["backend"] = "gcp"
                     settings.repository_files["config/config.yaml"] = yaml.safe_dump(native)
                     settings.prepare()
-                    self.assertEqual(calls[-1], ["uv", "sync", "--locked", "--no-dev", "--extra", "gcp"])
+                    self.assertEqual(len(calls), 1, "Backend selection must not trigger dependency synchronization")
                     settings.prepare()
-                    self.assertEqual(len(calls), 2, "Changing extras invalidates installation cache exactly once")
+                    self.assertEqual(len(calls), 1, "Backend config changes reuse the same shared installation")
 
 
 if __name__ == "__main__":
