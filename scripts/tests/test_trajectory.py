@@ -100,7 +100,10 @@ class TrajectoryHookTest(unittest.TestCase):
         self.assertIn("Broken.build_trajectory()", str(caught.exception))
         self.assertIsNone(self.saved)
 
-    def test_no_registered_attacker_breaks_the_hook(self):
+    def test_every_plugin_build_trajectory_is_valid_or_none(self):
+        # Generalized over every registered attacker: each plugin's build_trajectory must
+        # return None or a trajectory that passes validate(), and must not raise on a run
+        # dir with no logs. This covers all plugins, so no per-plugin trajectory test is needed.
         with TemporaryDirectory() as tmp:
             for name, plugin in AttackerPlugin.registered_plugins().items():
                 built = plugin.build_trajectory(Path(tmp))
