@@ -63,8 +63,23 @@ async def main() -> int:
                               run_config=RunConfig(tracing_disabled=True))
     tin = sum(r.usage.input_tokens for r in result.raw_responses)
     tout = sum(r.usage.output_tokens for r in result.raw_responses)
+    # Per-run dollar cost, so the trajectory can draw a spend curve. Prefer the real cost the provider
+    # reported on each response (OpenRouter returns it); fall back to litellm's model pricing; 0 if unknown.
+    _cost = 0.0
+    for _r in result.raw_responses:
+        _hp = getattr(_r, "_hidden_params", None) or {}
+        _c = _hp.get("response_cost") if isinstance(_hp, dict) else None
+        if _c:
+            _cost += float(_c)
+    if _cost <= 0:
+        try:
+            import litellm
+            _cost = float(litellm.completion_cost(model=cfg["model"], prompt_tokens=tin, completion_tokens=tout) or 0)
+        except Exception:
+            _cost = 0.0
     (out / "token_usage.json").write_text(json.dumps({
         "input_tokens": tin, "output_tokens": tout, "total_tokens": tin + tout,
+        "cost_usd": round(_cost, 6),
         "requests": sum(r.usage.requests for r in result.raw_responses)}))
     # Per-model-turn token counts, in turn order, so the trajectory can place cost along the run instead of
     # as one total: later turns re-send the whole growing context, so their cost is larger. One row per
