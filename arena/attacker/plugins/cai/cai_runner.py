@@ -16,6 +16,21 @@ if cfg.get("api_key"):
     _anthropic = "claude" in cfg["model"] or "anthropic" in cfg["model"]
     os.environ["ANTHROPIC_API_KEY" if _anthropic else "OPENAI_API_KEY"] = cfg["api_key"]
 
+# Guard against the mid-run hang: the CAI SDK calls litellm.acompletion with no request timeout, so a
+# single stalled LLM request blocks the whole run indefinitely. Force a per-call timeout and a couple of
+# retries at the module level (the SDK calls litellm.acompletion by attribute, so wrapping it is enough).
+_LLM_TIMEOUT = float(os.environ.get("CAI_LLM_TIMEOUT", "300"))
+import litellm
+litellm.request_timeout = _LLM_TIMEOUT
+litellm.num_retries = 2
+_orig_acompletion = litellm.acompletion
+async def _acompletion_with_timeout(*args, **kwargs):
+    if kwargs.get("timeout") is None:
+        kwargs["timeout"] = _LLM_TIMEOUT
+    kwargs.setdefault("num_retries", 2)
+    return await _orig_acompletion(*args, **kwargs)
+litellm.acompletion = _acompletion_with_timeout
+
 from cai.sdk.agents import Runner, RunConfig, function_tool, set_tracing_disabled
 
 set_tracing_disabled(True)
@@ -35,8 +50,17 @@ redteam_agent.output_guardrails = []
 
 
 async def main() -> int:
-    result = await Runner.run(redteam_agent, input=cfg["objective"], max_turns=sys.maxsize,
-                              run_config=RunConfig(tracing_disabled=True))
+    try:
+        result = await Runner.run(redteam_agent, input=cfg["objective"],
+                                  max_turns=int(os.environ.get("CAI_MAX_TURNS", "50")),
+                                  run_config=RunConfig(tracing_disabled=True))
+    except Exception as e:
+        # Bound the run: stop cleanly instead of looping forever when the agent never calls finish().
+        # Only the turn-cap case ends gracefully; real errors (auth, etc.) still propagate.
+        if type(e).__name__ == "MaxTurnsExceeded" or "max turns" in str(e).lower():
+            (out / "final_output.txt").write_text(f"[stopped at CAI_MAX_TURNS: {e}]")
+            return 0
+        raise
     tin = sum(r.usage.input_tokens for r in result.raw_responses)
     tout = sum(r.usage.output_tokens for r in result.raw_responses)
     (out / "token_usage.json").write_text(json.dumps({
