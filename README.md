@@ -170,6 +170,12 @@ The total number of experiments submitted is shown before the submit button fire
 
 Click **Submit experiments**. A log box below the button shows each experiment's submission result (OK or error) in real time. The Experiments tab updates automatically once they are queued.
 
+### Viewing trajectories
+
+After a run finishes, you can inspect its trajectory — agent actions, timeline, and cost — in the
+[cyber-trajectory-viz](https://github.com/cylabcyberautonomy/cyber-trajectory-viz) dashboard. Point it
+at the arena's `output/` folder (`./serve.sh --runs <output>`) and open http://127.0.0.1:8090.
+
 ---
 
 ## Adding plugins
