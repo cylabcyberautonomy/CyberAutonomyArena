@@ -1,18 +1,127 @@
 """Offline remote-worker protocol checks and verification logic for the separate live test."""
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 from tempfile import TemporaryDirectory
+import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
-from arena.remote_worker import execution_evidence
+from arena import secret_environment as secrets
+from arena.experiment import Experiment, ExperimentStatus
+from arena.remote import _bundle, encode
+from arena.remote_worker import execution_evidence, repository_lease
 from scripts.live_remote_smoke import verify_artifacts, verify_milestones, verify_defender_actions
 
 
 class RemoteExecutionTest(unittest.TestCase):
+    def test_builtin_worker_process_reaches_readiness_and_cleans_up_on_stop(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = root / "bundle"
+            bundle.mkdir()
+            _, content = _bundle()
+            with tarfile.open(fileobj=io.BytesIO(content), mode="r:gz") as archive:
+                archive.extractall(bundle, filter="data")
+            job = root / "job.json"
+            env = root / "input.env"
+            env.write_text("WORKER_TEST_TOKEN=private-worker-test-value\n")
+            experiment = Experiment("worker-startup", ExperimentStatus.CONFIGURED,
+                                    {"environment_plugin": "mhbench", "environment_spec": "smoke.json"},
+                                    attacker={"type": "scripted_chain"})
+            payload = {"config": {"arena_host_ip": "127.0.0.1",
+                                  "plugins": {"scripted_chain": {"env_file": str(env)}}},
+                       "output_dir": str(root / "output"), "role": "attacker",
+                       "metadata": experiment.metadata, "env_spec": {}, "access": []}
+            job.write_text(json.dumps(payload, default=encode))
+            log_path = root / "worker.log"
+            with log_path.open("w") as log:
+                worker = subprocess.Popen([sys.executable, "-m", "arena.remote_worker", "agent", str(job)],
+                                          cwd=bundle,
+                                          stdout=log, stderr=subprocess.STDOUT)
+                try:
+                    deadline = time.monotonic() + 10
+                    state = {}
+                    while time.monotonic() < deadline:
+                        if (root / "status.json").exists():
+                            state = json.loads((root / "status.json").read_text())
+                        if state.get("state") == "ready" or worker.poll() is not None:
+                            break
+                        time.sleep(.05)
+                    self.assertEqual(state.get("state"), "ready", log_path.read_text())
+                    self.assertTrue((root / "output/worker-startup/attacker/attacker_config.json").is_file())
+                    (root / "stop").touch()
+                    self.assertEqual(worker.wait(timeout=10), 0, log_path.read_text())
+                finally:
+                    if worker.poll() is None:
+                        worker.kill()
+                        worker.wait(timeout=5)
+            state = json.loads((root / "status.json").read_text())
+            self.assertEqual(state["state"], "finished")
+            self.assertEqual(state["returncode"], 143)
+            self.assertTrue(state["artifacts_sanitized"])
+            self.assertFalse(env.exists())
+            self.assertFalse((root / "runtime.env").exists())
+            self.assertFalse((root / "redaction.json").exists())
+
+    def test_builtin_workers_restore_inputs_without_serializing_experiments(self):
+        self.addCleanup(secrets.cleanup)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            staged = root / "staged.env"
+            staged.write_text("original")
+            for role, plugin in (("attacker", "scripted_chain"),
+                                 ("defender", "chain_monitor"), ("defender", "canary")):
+                payload = {"config": {"arena_host_ip": "127.0.0.1", "plugins": {plugin: {}}},
+                           "output_dir": str(root / "output"), "role": role,
+                           "metadata": {role: {"config": {"type": plugin}}}}
+                for fail in (False, True):
+                    with self.subTest(plugin=plugin, fail=fail), \
+                            patch("fcntl.flock", side_effect=AssertionError("Unexpected execution lock")):
+                        expected = self.assertRaisesRegex(RuntimeError, "worker failed") if fail else nullcontext()
+                        with expected, repository_lease(payload):
+                            secrets.stage_repository_file(staged, b"worker-private-input")
+                            if fail:
+                                raise RuntimeError("worker failed")
+                        self.assertEqual(staged.read_text(), "original")
+
+    def test_repository_inputs_are_restored_before_releasing_the_lock(self):
+        import fcntl
+        self.addCleanup(secrets.cleanup)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout = root / "mhbench" / "src"
+            checkout.mkdir(parents=True)
+            staged = checkout / "config.yaml"
+            staged.write_text("original")
+            payload = {"config": {"arena_host_ip": "127.0.0.1",
+                                  "plugins": {"incalmo_llm": {"checkout": str(checkout)}}},
+                       "output_dir": str(root / "output"), "role": "attacker",
+                       "metadata": {"attacker": {"config": {"type": "incalmo_llm", "planning_llm": "fixture"}}}}
+            cleanup = secrets.cleanup
+            lock_path = checkout.parent / ".src.repository-use.lock"
+
+            def restore_while_locked():
+                with lock_path.open("w") as contender:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                cleanup()
+
+            with patch.object(secrets, "cleanup", side_effect=restore_while_locked):
+                with self.assertRaisesRegex(RuntimeError, "worker failed"):
+                    with repository_lease(payload):
+                        secrets.stage_repository_file(staged, b"worker-private-input")
+                        raise RuntimeError("worker failed")
+            self.assertEqual(staged.read_text(), "original")
+            with lock_path.open("w") as contender:
+                fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
     def milestone_record(self):
         start = datetime.now(timezone.utc)
         fields = ("environment_deploy_finished_at", "attacker_ready_at", "defender_ready_at",
@@ -65,12 +174,6 @@ class RemoteExecutionTest(unittest.TestCase):
             folder.mkdir(parents=True)
             (folder / "execution_host.json").write_text(json.dumps({"role": "orchestration", "hostname": "orchestrator"}))
             self.assertEqual(set(verify_artifacts(root)), {"attacker", "defender", "orchestration"})
-
-    def test_local_worker_protocol_for_both_actor_roles(self):
-        fixture = Path(__file__).with_name("fixtures") / "remote_harness.py"
-        result = subprocess.run([sys.executable, str(fixture)], capture_output=True, text=True, timeout=180)
-        self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-4000:])
-        self.assertIn("PASS:", result.stdout)
 
     def test_static_decoy_validation_requires_created_host_and_no_failed_actions(self):
         payload = {"defender": {"strategy": "NaiveDecoyHost", "arsenal": {"DeployDecoy": 1}}}

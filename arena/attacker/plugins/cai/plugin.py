@@ -7,6 +7,7 @@ from .config import Settings, RunConfig
 import asyncio
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 from typing import ClassVar, Literal, Optional
@@ -66,13 +67,17 @@ class CAIAttacker(RunConfig, AttackerPlugin, config_type="cai_llm"):
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip: Optional[str], access=None) -> PreparedAttacker:
         base = self.primary_access(access).ssh_base()
+        repository, commit = Settings.load(cfg).source_reference(
+            "https://github.com/aliasrobotics/cai.git", "6dc79257777f5f1c9500b4d2319935d34a47412e")
+        requirement = shlex.quote(f"cai-framework @ git+{repository}@{commit}")
         install = (
             "set -e; mkdir -p /opt/cai/logs; "
             "export PATH=$HOME/.local/bin:$PATH; "
             "command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh; "
             "export PATH=$HOME/.local/bin:$PATH; "
             "test -d /opt/cai/venv || uv venv /opt/cai/venv --python 3.12; "
-            "uv pip install --python /opt/cai/venv/bin/python cai-framework; "
+            "uv pip install --python /opt/cai/venv/bin/python "
+            + requirement + "; "
             # Two known breakages in the published cai-framework, re-applied on every fresh install
             # (the arena installs CAI anew per run, so an edit to site-packages would not survive):
             # 1. cai.sdk.agents.mcp does not re-export its server classes, so `from ... import MCPServer`

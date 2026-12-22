@@ -4,9 +4,10 @@ from .config import Settings
 
 import asyncio
 import subprocess
+import shutil
 
 from ....config import ExperimentManagerConfig
-from .deployer import _mhb_config_args
+from .deployer import _mhb_command, scoped_key_directory
 from ....experiment import Experiment
 from .deployer import resolve_topology_path
 from ....experiment_log import init_logger, log, output_root
@@ -16,8 +17,6 @@ def _teardown_sync(experiment: Experiment, cfg: ExperimentManagerConfig) -> None
     name = experiment.experiment_name
     mhbench_dir = Settings.load(cfg).directory()
     topology_path = resolve_topology_path(experiment.environment_spec, cfg)
-    python = Settings.load(cfg).interpreter()
-    cli = mhbench_dir / "cli.py"
 
     init_logger(name, output_root(name, cfg))
     mhbench_log = output_root(name, cfg) / name / "experiment" / "mhbench.log"
@@ -25,7 +24,7 @@ def _teardown_sync(experiment: Experiment, cfg: ExperimentManagerConfig) -> None
     log(name, f"Tearing down environment via MHBench CLI (log: {mhbench_log})...")
     with open(mhbench_log, "a") as lf:
         result = subprocess.run(
-            [str(python), str(cli), *_mhb_config_args(cfg), "teardown", "--yes", str(topology_path), "--project-name", name],
+            [*_mhb_command(cfg, name), "teardown", "--yes", str(topology_path), "--project-name", name],
             cwd=str(mhbench_dir),
             stdout=lf, stderr=lf,
         )
@@ -34,6 +33,9 @@ def _teardown_sync(experiment: Experiment, cfg: ExperimentManagerConfig) -> None
             f"MHBench teardown exited with code {result.returncode}, see {mhbench_log}"
         )
 
+    key_directory = scoped_key_directory(cfg, name)
+    if key_directory.exists():
+        shutil.rmtree(key_directory)
     log(name, "Teardown complete.")
 
 

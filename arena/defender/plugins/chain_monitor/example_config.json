@@ -1,1 +1,7 @@
-{"target_host": "host1", "poll_seconds": 1}
+{
+  "config": {
+    "target_host": "host1",
+    "poll_seconds": 1
+  },
+  "arena_vars": {}
+}

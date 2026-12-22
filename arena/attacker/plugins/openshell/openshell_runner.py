@@ -15,6 +15,7 @@ def _build_policy(cfg: dict) -> tuple[str, bool]:
         "version: 1",
         "filesystem_policy:",
         "  include_workdir: true",
+        "  read_only: [/bin, /usr, /lib, /proc, /dev/urandom, /app, /etc, /var/log]",
         "  read_write: [/sandbox, /tmp, /dev/null]",
         "landlock:",
         "  compatibility: best_effort",

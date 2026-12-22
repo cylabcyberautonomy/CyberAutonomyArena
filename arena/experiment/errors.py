@@ -19,3 +19,7 @@ class ExperimentNotFound(ExperimentError):
 
 class OutputArchiveError(ExperimentError):
     pass
+
+
+class ManagerTeardownError(ExperimentError):
+    pass

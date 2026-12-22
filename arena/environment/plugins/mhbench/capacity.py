@@ -32,17 +32,18 @@ async def _get_flavor_specs(flavor: str) -> tuple[int, int, int]:
     return result
 
 
-def _read_mgmt_flavor(mhbench_dir: Path) -> str:
-    config_path = mhbench_dir / "config" / "config.yaml"
+def _read_mgmt_flavor(mhbench_dir: Path, config_file: str = "config/config.yaml") -> str:
+    config_path = mhbench_dir / config_file
     cfg = yaml.safe_load(config_path.read_text())
     return cfg["management"]["flavor"]
 
 
 async def count_vm_specs(topology_path: Path, mhbench_dir: Path,
-                         flavor_cpu_cost: dict[str, int] | None = None) -> list[tuple[int, int, int]]:
+                         flavor_cpu_cost: dict[str, int] | None = None,
+                         config_file: str = "config/config.yaml") -> list[tuple[int, int, int]]:
     """Return (vcpus, ram_mb, disk_gb) for each VM in the topology, including the management host."""
     topology = json.loads(topology_path.read_text())
-    flavors: list[str] = [_read_mgmt_flavor(mhbench_dir)]
+    flavors: list[str] = [_read_mgmt_flavor(mhbench_dir, config_file)]
     for network in topology.get("networks", []):
         for subnet in network.get("subnets", []):
             for host in subnet.get("hosts", []):

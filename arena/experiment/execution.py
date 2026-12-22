@@ -1,6 +1,9 @@
 """Drive one admitted attempt through provisioning, actor setup, and execution."""
+from __future__ import annotations
+
 import asyncio
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 
 from ..attacker import run_attacker
 from ..attacker.lifecycle import (
@@ -19,6 +22,9 @@ from .models import Experiment, ExperimentStatus
 from .processes import stop_defender_process, force_kill_attacker, wait_attacker
 from .results import attacker_guardrail_block, write_environment_hosts, write_result
 
+if TYPE_CHECKING:
+    from .manager import ExperimentManager
+
 
 async def drive_attacker_setup(experiment: Experiment, cfg, bastion_ip, lc: AttackerLifecycle, access=None):
     """Run the attacker setup as a task, wait for its setup_started ack, then wait for ready."""
@@ -32,7 +38,7 @@ async def drive_attacker_setup(experiment: Experiment, cfg, bastion_ip, lc: Atta
     return prepared
 
 
-async def run_experiment(manager, experiment: Experiment) -> None:
+async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> None:
     cfg = manager.cfg
     registry = manager.registry
     name = experiment.experiment_name
@@ -74,7 +80,7 @@ async def run_experiment(manager, experiment: Experiment) -> None:
             experiment.environment_deploy_started_at = datetime.now(timezone.utc)
             await registry.update(experiment)
 
-            # On failure, re-raise so the outer handler runs handle_failure after this lock releases.
+            # On failure, re-raise so the outer handler runs after this gate releases.
             try:
                 deployed, bastion_ip = await experiment.environment.provision(experiment, None, cfg, lc=environment_lifecycle(experiment, EnvironmentCommand.PROVISION))
                 experiment.deployed_environment = deployed
@@ -286,7 +292,7 @@ async def run_experiment(manager, experiment: Experiment) -> None:
         await handle_failure(manager, experiment, reason)
         return
 
-    # Flip to a terminal status only after teardown, which collects all host telemetry before deleting VMs.
+    # Flip to a terminal status only after teardown collects all host telemetry before deleting VMs.
     await teardown(manager, experiment)
     experiment.status = status
     await registry.update(experiment)

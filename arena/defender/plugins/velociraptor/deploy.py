@@ -22,7 +22,7 @@ API_USER = "harness-api"
 def _bin(velociraptor_dir: Path) -> Path:
     b = Path(velociraptor_dir) / "bin" / "velociraptor"
     if not b.exists():
-        raise RuntimeError(f"velociraptor binary not found at {b} (set cfg.velociraptor_dir)")
+        raise RuntimeError(f"velociraptor binary not found at {b} (configure the plugin checkout in setup.yaml)")
     return b
 
 

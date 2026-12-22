@@ -56,13 +56,29 @@ def env_bytes(values: dict[str, str]) -> bytes:
 
 
 def environment_files(cfg):
-    """Keep every private local input outside adapter bundles."""
-    paths = []
-    for settings in cfg.plugins.values():
-        paths.extend(settings[key] for key in ("env_file", "config_file")
-                     if isinstance(settings.get(key), (str, Path)))
-        paths.extend(settings.get("config_files", {}).values())
-    return [Path(path).expanduser().resolve() for path in paths]
+    """Keep setup files and private repository inputs outside adapter bundles."""
+    import yaml
+    files = []
+    defaults = Path(__file__).parent.glob("*/plugins/*/setup.yaml")
+    legacy = Path(__file__).parent.glob("*/plugins/*/repository.yaml")
+    sources = [*defaults, *legacy, *cfg.plugins.values()]
+    for source in sources:
+        parent = Path.cwd()
+        if isinstance(source, (str, Path)):
+            path = Path(source).expanduser().resolve()
+            files.append(path)
+            parent = path.parent
+            try:
+                source = yaml.safe_load(path.read_text())
+            except (OSError, UnicodeError, yaml.YAMLError):
+                continue
+        if not isinstance(source, dict):
+            continue
+        paths = [source.get("env_file"), *(source.get("config_files") or {}).values()]
+        for item in paths:
+            if isinstance(item, (str, Path)):
+                files.append((parent / Path(item).expanduser()).resolve())
+    return files
 
 
 def private_write(path: Path, data: bytes):

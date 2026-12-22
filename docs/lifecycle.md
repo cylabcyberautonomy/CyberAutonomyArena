@@ -64,6 +64,9 @@ handing an undefended range to the attacker — an undefended run is never repor
 - Defender lifecycle (SETUP_STARTED → READY → RUNNING → STOPPING → STOPPED, arming in `setup()`):
   `arena/defender/plugins/base.py` (`run_setup` / `run_start`), a mirror of `AttackerPlugin`.
 - The driver that sequences all of it: `arena/experiment/execution.py`.
+- Shared configuration, tasks, and gates: `arena/experiment/manager.py`.
+- Overall timeout and admission gate: `arena/experiment/scheduling.py`.
+- Collection, teardown, cancellation, and retries: `arena/experiment/cleanup.py`.
 
 See [plugins.md](plugins.md) for what each plugin must implement at each stage, and
 [architecture.md](architecture.md) for the arena/plugin boundary.

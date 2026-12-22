@@ -1,16 +1,85 @@
 """Experiment HTTP endpoints; lifecycle work belongs to ExperimentManager."""
+import asyncio
+
 from fastapi import APIRouter, HTTPException
+from pydantic import ValidationError
 
 from ..experiment import ExperimentSpecs
 from .dependencies import Manager
+from ..composition import (
+    HydraSubmission, HydraBatchSubmission, HydraBatchFile,
+    compose_experiment, compose_batch, batch_preview,
+)
 
 router = APIRouter()
 
 
 @router.post("/experiments", status_code=201)
-async def add_experiment(data: ExperimentSpecs, manager: Manager):
+async def add_experiment(data: HydraSubmission | ExperimentSpecs, manager: Manager):
     experiment = await manager.submit(data)
     return {"experiment_name": experiment.experiment_name, "status": experiment.status}
+
+
+@router.post("/experiments/validate")
+async def validate_experiment(data: HydraSubmission | list[dict], manager: Manager):
+    """Preview one experiment file, or check a list of direct specifications. Nothing is queued."""
+    from ..experiment.errors import InvalidExperiment
+    if isinstance(data, list):
+        return await asyncio.to_thread(_validate_specifications, data, manager.cfg)
+    try:
+        result = await asyncio.to_thread(compose_experiment, data, manager.cfg)
+        return result.preview()
+    except ValueError as error:
+        raise InvalidExperiment(str(error)) from error
+
+
+def _validate_specifications(payloads, cfg):
+    """Apply submission's own checks to every specification without registering any of them."""
+    if not 1 <= len(payloads) <= 1000:
+        raise HTTPException(status_code=422, detail="Supply between 1 and 1000 experiment specifications")
+    errors = []
+    names = set()
+    for index, payload in enumerate(payloads):
+        try:
+            experiment = ExperimentSpecs.model_validate(payload)
+            if experiment.experiment_name in names:
+                errors.append({"index": index, "detail": "Duplicate experiment name in batch"})
+            names.add(experiment.experiment_name)
+            experiment.resolve_plugins(cfg)
+        except ValidationError as error:
+            errors.append({"index": index, "errors": error.errors(include_input=False, include_context=False)})
+        except ValueError as error:
+            errors.append({"index": index, "detail": str(error)})
+    if errors:
+        raise HTTPException(status_code=422, detail=errors)
+    return {"valid": True, "count": len(payloads)}
+
+
+async def _batch_submission(data):
+    if isinstance(data, HydraBatchFile):
+        from ..experiment.errors import InvalidExperiment
+        try:
+            return await asyncio.to_thread(HydraBatchSubmission.load, data.batch)
+        except ValueError as error:
+            raise InvalidExperiment(str(error)) from error
+    return data
+
+
+@router.post("/experiments/batch", status_code=201)
+async def add_batch(data: HydraBatchSubmission | HydraBatchFile, manager: Manager):
+    experiments = await manager.submit_batch(await _batch_submission(data))
+    return {"experiments": [{"experiment_name": experiment.experiment_name, "status": experiment.status}
+                            for experiment in experiments]}
+
+
+@router.post("/experiments/batch/validate")
+async def validate_batch(data: HydraBatchSubmission | HydraBatchFile, manager: Manager):
+    from ..experiment.errors import InvalidExperiment
+    submission = await _batch_submission(data)
+    try:
+        return batch_preview(await asyncio.to_thread(compose_batch, submission, manager.cfg))
+    except ValueError as error:
+        raise InvalidExperiment(str(error)) from error
 
 
 @router.post("/experiments/{experiment_name}/priority")

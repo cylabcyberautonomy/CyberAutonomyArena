@@ -11,8 +11,6 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from arena import main
-from arena.remote_agents import environment_snapshot_path
-from arena.remote import SSHHost
 from arena.config import ExperimentManagerConfig
 from arena.experiment import Experiment, ExperimentStatus, Registry
 from arena.experiment import cleanup, execution, scheduling
@@ -20,6 +18,8 @@ from arena.attacker.lifecycle import AttackerSignal
 from arena.defender.lifecycle import DefenderSignal
 from arena.environment import DeployedEnvironment
 from arena.environment.capacity import CapacityTracker
+from arena.remote import SSHHost
+from arena.remote_agents import environment_snapshot_path
 from arena.experiment.manager import ExperimentManager
 from arena.experiment import manager as manager_module
 
@@ -56,6 +56,13 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         self.root = Path(self.temporary.name)
         self.cfg = ExperimentManagerConfig(arena_host_ip="127.0.0.1", output_dir=self.root,
                                            registry_path=self.root / "registry.json", max_retries=1)
+        environment = self.root / "openshell.env"
+        environment.write_text("")
+        self.cfg.plugins["openshell"] = {"env_file": str(environment)}
+        self.cfg.plugins["mhbench"] = {
+            "env_file": str(environment), "checkout": "/fixture/MHBench",
+            "upstream_config": {"config/config.yaml": {"management": {"flavor": "fixture"}}},
+        }
         self.registry = Registry()
         self.capacity = Mock(reprioritize=AsyncMock(return_value=True))
         self.manager = ExperimentManager(self.cfg, self.registry)
@@ -94,8 +101,22 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
             status, data = await request(self.app, "GET", "/experiments")
             self.assertEqual((status, len(data)), (200, 1))
 
+    async def test_overwrite_archives_existing_results(self):
+        previous = self.root / "submitted" / "experiment"
+        previous.mkdir(parents=True)
+        (previous / "result.json").write_text("old results")
+        status, _ = await request(self.app, "POST", "/experiments", self.submission())
+        self.assertEqual(status, 409)
+        with patch.object(manager_module, "run_experiment_gated", side_effect=self.idle):
+            status, _ = await request(self.app, "POST", "/experiments", self.submission(overwrite=True))
+        self.assertEqual(status, 201)
+        archived = list((self.root / "replaced").glob("*/experiment/result.json"))
+        self.assertEqual([p.read_text() for p in archived], ["old results"])
+
     async def test_submission_snapshots_credentials_and_persists_output_provenance(self):
-        self.cfg.plugins["openshell"] = {"environment": {"API_TOKEN": "submission-fixture"}}
+        environment = self.root / "submission.env"
+        environment.write_text("API_TOKEN=submission-fixture\n")
+        self.cfg.plugins["openshell"] = {"env_file": str(environment)}
         config_path = self.root / "openshell.json"
         config_path.write_text("{}")
         output_dir = self.root / "custom-output"
@@ -113,7 +134,7 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(restored.metadata["experiment"]["output_dir"], str(output_dir.resolve()))
 
     async def test_invalid_installation_returns_422_before_registration(self):
-        with patch("arena.remote_agents.validate_installation", side_effect=ValueError("missing installation")):
+        with patch("arena.plugin_config.PluginSettings.validate_setup", side_effect=ValueError("missing installation")):
             status, data = await request(self.app, "POST", "/experiments", self.submission())
         self.assertEqual((status, data["detail"]), (422, "missing installation"))
         self.assertEqual(self.registry.load(), [])
@@ -134,38 +155,6 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.registry.load(), [])
         self.assertEqual(self.tasks, {})
 
-    async def test_environment_specs_uses_application_manager(self):
-        with patch("arena.api.plugins.build_environment", return_value=SimpleNamespace(
-                list_specs=Mock(return_value=["chain_2hosts"]))):
-            status, data = await request(self.app, "GET", "/environment-specs")
-        self.assertEqual((status, data), (200, ["chain_2hosts"]))
-        with patch("arena.api.plugins.build_environment", side_effect=ValueError("unknown environment")):
-            status, data = await request(self.app, "GET", "/environment-specs")
-        self.assertEqual((status, data["detail"]), (422, "unknown environment"))
-
-    async def test_delete_reports_incomplete_remote_cleanup(self):
-        experiment = self.experiment()
-        await self.registry.add(experiment)
-        with patch.object(cleanup, "teardown", return_value=False):
-            status, data = await request(self.app, "DELETE", "/experiments/run")
-        self.assertEqual(status, 503)
-        self.assertIn("cleanup is incomplete", data["detail"])
-        self.assertIs(self.registry.get("run"), experiment)
-        self.assertEqual(experiment.status, ExperimentStatus.ERROR)
-
-    async def test_overwrite_archives_existing_results(self):
-        previous = self.root / "submitted" / "experiment"
-        previous.mkdir(parents=True)
-        (previous / "result.json").write_text("old results")
-        status, _ = await request(self.app, "POST", "/experiments", self.submission())
-        self.assertEqual(status, 409)
-        with patch.object(manager_module, "run_experiment_gated", side_effect=self.idle):
-            status, _ = await request(self.app, "POST", "/experiments", self.submission(overwrite=True))
-        self.assertEqual(status, 201)
-        archived = list((self.root / "replaced").glob("*/experiment/result.json"))
-        self.assertEqual([p.read_text() for p in archived], ["old results"])
-
-
     async def test_priority_and_missing_experiments(self):
         experiment = self.experiment()
         await self.registry.add(experiment)
@@ -181,12 +170,100 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status, 404)
 
     async def test_invalid_submission_and_plugin_schemas(self):
+        status, _ = await request(self.app, "POST", "/experiments", self.submission(experiment_name="../bad"))
+        self.assertEqual(status, 422)
         status, _ = await request(self.app, "POST", "/experiments", self.submission(attacker_plugin="missing-plugin"))
         self.assertEqual(status, 422)
         status, data = await request(self.app, "GET", "/plugin-schemas")
         self.assertEqual(status, 200)
         self.assertIn("openshell", data["attacker"])
         self.assertIn("llm_soc", data["defender"])
+
+    async def test_experiment_file_merges_repository_defaults_and_snapshots_native_overrides(self):
+        from arena.remote_agents import environment_snapshot_path
+        self.cfg.plugins["incalmo_llm"] = {
+            "env_file": self.cfg.plugins["openshell"]["env_file"], "checkout": "/fixture/Incalmo",
+            "experiment_defaults": {"planning_llm": "default-model", "abstraction": "incalmo"},
+            "upstream_config": {"config/config.json": {"strategy": {"planning_llm": "base-model"},
+                                                       "nested": {"keep": True, "limit": 10}}},
+        }
+        source = self.root / "experiment.yaml"
+        source.write_text("repository_overrides:\n  config/config.json:\n    strategy:\n      planning_llm: experiment-model\n    nested:\n      limit: 20\n")
+        submission = self.submission(attacker_plugin="incalmo_llm", attacker_config=str(source))
+        submission.pop("attacker_spec")
+        with patch.object(manager_module, "run_experiment_gated", side_effect=self.idle):
+            status, response = await request(self.app, "POST", "/experiments", submission)
+        self.assertEqual(status, 201, response)
+        experiment = self.registry.get("submitted")
+        self.assertEqual(experiment.attacker.planning_llm, "experiment-model")
+        self.assertEqual(experiment.attacker.abstraction, "incalmo")
+        source.unlink()
+        snapshot = json.loads(environment_snapshot_path("submitted", self.cfg, "attacker").read_text())
+        native = json.loads(snapshot["repository_files"]["config/config.json"])
+        self.assertEqual(native["nested"], {"keep": True, "limit": 20})
+        self.assertEqual(native["strategy"]["planning_llm"], "experiment-model")
+        persistent = Registry(self.root / "snapshot-registry.json")
+        await persistent.add(experiment)
+        with patch.dict("arena.experiment_log._output_roots", clear=True):
+            restored = Registry(self.root / "snapshot-registry.json").get("submitted")
+        self.assertEqual(restored.attacker.planning_llm, "experiment-model")
+
+    async def test_empty_experiment_config_uses_repository_runtime_defaults(self):
+        self.cfg.plugins["openshell"]["experiment_defaults"] = {"model": "repository-model", "max_turns": 42}
+        with patch.object(manager_module, "run_experiment_gated", side_effect=self.idle):
+            status, data = await request(self.app, "POST", "/experiments", self.submission())
+        self.assertEqual(status, 201, data)
+        actor = self.registry.get("submitted").attacker
+        self.assertEqual((actor.model, actor.max_turns), ("repository-model", 42))
+
+    async def test_retained_range_keeps_environment_snapshot_after_execution(self):
+        from datetime import datetime, timezone
+        from arena.remote_agents import environment_snapshot_path, snapshot_environment
+        from arena.attacker import AttackerPlugin
+        experiment = self.experiment(teardown=False)
+        experiment.environment_deploy_started_at = datetime.now(timezone.utc)
+        experiment.status = ExperimentStatus.FINISHED
+        settings = AttackerPlugin.get_plugin("openshell").settings_type.load(self.cfg)
+        for role in ("attacker", "defender", "environment"):
+            snapshot_environment("run", self.cfg, role, settings)
+        with patch.object(scheduling, "run_experiment", new_callable=AsyncMock):
+            await scheduling.run_experiment_gated(self.manager, experiment)
+        self.assertTrue(environment_snapshot_path("run", self.cfg, "environment").is_file())
+        self.assertFalse(environment_snapshot_path("run", self.cfg, "attacker").exists())
+
+    async def test_invalid_experiment_override_is_rejected_before_queueing(self):
+        source = self.root / "invalid.json"
+        source.write_text('{"runtime": {"max_turns": "not-an-integer"}}')
+        submission = self.submission(attacker_config=str(source))
+        submission.pop("attacker_spec")
+        status, _ = await request(self.app, "POST", "/experiments", submission)
+        self.assertEqual(status, 422)
+        self.assertEqual(self.registry.load(), [])
+        self.assertEqual(self.tasks, {})
+
+    async def test_environment_uses_captured_experiment_config_for_all_operations(self):
+        self.cfg.orchestration = SSHHost(host="fixture")
+        source = self.root / "environment.json"
+        source.write_text(json.dumps({"repository_overrides": {"config/config.yaml": {
+            "backend": "gcp", "management": {"flavor": "experiment-flavor"}}}}))
+        environment = {"environment_plugin": "mhbench", "environment_spec": "test.json",
+                       "environment_config": str(source)}
+        with patch.object(manager_module, "run_experiment_gated", side_effect=self.idle):
+            status, data = await request(self.app, "POST", "/experiments", self.submission(environment=environment))
+        self.assertEqual(status, 201, data)
+        source.unlink()
+        self.cfg.plugins["mhbench"] = "/missing/changed-repository.yaml"
+        experiment = self.registry.get("submitted")
+        with patch("arena.environment.remote.request", return_value={"result": "/vm/test.json"}) as remote_request:
+            self.assertEqual(experiment.environment.resolve_spec(self.cfg), "/vm/test.json")
+        payload = remote_request.call_args.args[1]
+        settings = payload["config"]["plugins"]["mhbench"]
+        self.assertEqual(settings["backend"]["cloud_backend"], "gcp")
+        import yaml
+        native = yaml.safe_load(remote_request.call_args.kwargs["files"]["config/config.yaml"])
+        self.assertEqual(native["management"]["flavor"], "experiment-flavor")
+        self.assertNotIn("repository_files", settings)
+        self.assertIsNone(payload["metadata"])
 
     async def test_delete_cancels_task_before_teardown(self):
         experiment = self.experiment()
@@ -215,6 +292,24 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(task.cancelled())
         self.assertEqual(self.registry.load(), [])
 
+    async def test_delete_reports_incomplete_remote_cleanup(self):
+        experiment = self.experiment()
+        await self.registry.add(experiment)
+        with patch.object(cleanup, "teardown", return_value=False):
+            status, data = await request(self.app, "DELETE", "/experiments/run")
+        self.assertEqual(status, 503)
+        self.assertIn("cleanup is incomplete", data["detail"])
+        self.assertIs(self.registry.get("run"), experiment)
+        self.assertEqual(experiment.status, ExperimentStatus.ERROR)
+
+    async def test_failed_delete_keeps_range_tracked(self):
+        experiment = self.experiment()
+        await self.registry.add(experiment)
+        with patch.object(cleanup, "teardown", return_value=False):
+            await cleanup.cancel_and_remove(self.manager, "run")
+        self.assertEqual(self.registry.get("run").status, ExperimentStatus.ERROR)
+        self.assertTrue(experiment.teardown)
+
     async def test_teardown_collects_logs_before_destroying_range(self):
         events = []
 
@@ -236,12 +331,12 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         with patch("arena.experiment.models.build_environment", return_value=environment):
             with self.assertLogs("experiment.run", level="ERROR"):
                 self.assertTrue(await cleanup.teardown(self.manager, experiment))
-        self.assertEqual(events, ["attacker teardown", "defender teardown", "host logs", "attacker logs",
-                                  "defender logs", "environment teardown"])
+        self.assertEqual(events, ["attacker teardown", "defender teardown", "host logs",
+                                  "attacker logs", "defender logs", "environment teardown"])
         self.assertIsNotNone(experiment.teardown_finished_at)
         self.capacity.release.assert_called_with("run")
 
-    async def test_preserved_range_collects_logs_without_destroying_range(self):
+    async def test_preserved_range_is_collected_but_not_destroyed(self):
         environment = SimpleNamespace(collect=AsyncMock(), teardown=AsyncMock())
         experiment = self.experiment(teardown=False)
         await self.registry.add(experiment)
@@ -276,18 +371,35 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         result = json.loads((self.root / "run/experiment/experiment_result.json").read_text())
         self.assertEqual(result["experiment"]["status"], "ExperimentTimedOut")
 
-    async def test_gated_timeout_releases_slot(self):
+    async def test_gated_timeout_releases_slot_and_removes_snapshots(self):
         self.cfg.experiment_timeout_seconds = 0.01
         experiment = self.experiment()
         with patch.object(scheduling, "run_experiment", side_effect=self.idle), \
-             patch.object(scheduling, "handle_experiment_timeout") as timeout:
+             patch.object(scheduling, "handle_experiment_timeout") as timeout, \
+             patch("arena.remote_agents.cleanup_environment_snapshots") as cleanup:
             await scheduling.run_experiment_gated(self.manager, experiment)
         timeout.assert_awaited_once_with(self.manager, experiment)
+        cleanup.assert_called_once_with("run", self.cfg, keep_environment=False)
         async with asyncio.timeout(0.1):
             async with self.manager.inflight_gate.acquire():
                 pass
 
+    async def test_shutdown_preserves_opted_out_ranges(self):
+        experiment = self.experiment(teardown=False)
+        await self.registry.add(experiment)
+        with patch.object(self.manager, "cancel") as cancel:
+            await self.manager.clean_slate()
+        cancel.assert_awaited_once_with("run", force=False)
 
+    async def test_environment_spec_discovery_uses_manager_configuration(self):
+        environment = SimpleNamespace(list_specs=Mock(return_value=["test.json"]))
+        with patch("arena.api.plugins.build_environment", return_value=environment):
+            status, data = await request(self.app, "GET", "/environment-specs")
+        self.assertEqual((status, data), (200, ["test.json"]))
+        environment.list_specs.assert_called_once_with(self.cfg)
+        with patch("arena.api.plugins.build_environment", side_effect=ValueError("unknown environment")):
+            status, data = await request(self.app, "GET", "/environment-specs")
+        self.assertEqual((status, data["detail"]), (422, "unknown environment"))
 
     async def test_archive_failure_preserves_original_output(self):
         previous = self.root / "submitted"
@@ -300,6 +412,20 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((previous / "result.json").read_text(), "keep this")
         self.assertEqual(self.registry.load(), [])
 
+    async def test_retry_retains_snapshots_and_cancellation_releases_gate(self):
+        experiment = self.experiment()
+        experiment.status = ExperimentStatus.RETRYING
+        with patch.object(scheduling, "run_experiment", side_effect=self.idle), \
+             patch("arena.remote_agents.cleanup_environment_snapshots") as cleanup_snapshots:
+            task = asyncio.create_task(scheduling.run_experiment_gated(self.manager, experiment))
+            await asyncio.sleep(0)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        cleanup_snapshots.assert_not_called()
+        async with asyncio.timeout(0.1):
+            async with self.manager.inflight_gate.acquire():
+                pass
 
     async def test_application_lifespan_starts_and_closes_its_manager(self):
         events = []
@@ -316,6 +442,22 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events, ["start", "close"])
         constructor.assert_called_once_with(self.cfg)
 
+    async def test_manager_start_prepares_worker_before_cleanup_without_local_cloud_probe(self):
+        events = []
+        self.cfg.orchestration = SSHHost(host="orchestration.invalid")
+        with patch.object(self.manager, "clean_slate", new=AsyncMock(side_effect=lambda: events.append("cleanup"))), \
+             patch("arena.remote.ensure_worker", side_effect=lambda *args: events.append("worker")), \
+             patch("arena.secret_environment.environment_files", return_value={}), \
+             patch.object(self.capacity, "initialize", new=AsyncMock()) as initialize:
+            await self.manager.start()
+        self.assertEqual(events, ["worker", "cleanup"])
+        initialize.assert_not_awaited()
+
+    async def test_manager_start_requires_orchestration_host(self):
+        with patch.object(self.manager, "clean_slate", new=AsyncMock()) as clean:
+            with self.assertRaisesRegex(ValueError, "orchestration.host"):
+                await self.manager.start()
+        clean.assert_not_awaited()
 
     async def test_applications_do_not_share_registry_or_tasks(self):
         other = main.create_app()
@@ -422,35 +564,6 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(0.1):
             for _ in range(self.cfg.max_deployed):
                 await self.manager.deploy_buffer.acquire()
-
-    async def test_manager_start_prepares_worker_before_cleanup_without_local_cloud_probe(self):
-        events = []
-        self.cfg.orchestration = SSHHost(host="orchestration.invalid")
-        with patch.object(self.manager, "clean_slate", new=AsyncMock(side_effect=lambda: events.append("cleanup"))), \
-             patch("arena.remote.ensure_worker", side_effect=lambda *args: events.append("worker")), \
-             patch("arena.secret_environment.environment_files", return_value={}), \
-             patch.object(self.capacity, "initialize", new=AsyncMock()) as initialize:
-            await self.manager.start()
-        self.assertEqual(events, ["worker", "cleanup"])
-        initialize.assert_not_awaited()
-
-    async def test_manager_start_requires_orchestration_host(self):
-        with patch.object(self.manager, "clean_slate", new=AsyncMock()) as clean:
-            with self.assertRaisesRegex(ValueError, "orchestration.host"):
-                await self.manager.start()
-        clean.assert_not_awaited()
-
-    async def test_cancelling_execution_releases_active_slot(self):
-        experiment = self.experiment()
-        with patch.object(scheduling, "run_experiment", side_effect=self.idle):
-            task = asyncio.create_task(scheduling.run_experiment_gated(self.manager, experiment))
-            await asyncio.sleep(0)
-            task.cancel()
-            with self.assertRaises(asyncio.CancelledError):
-                await task
-        async with asyncio.timeout(0.1):
-            async with self.manager.inflight_gate.acquire():
-                pass
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ import subprocess
 
 from ....config import ExperimentManagerConfig
 from ....experiment import Experiment
-from .deployer import resolve_topology_path
+from .deployer import resolve_topology_path, _mhb_command
 from ....experiment_log import init_logger, log, output_root
 
 
@@ -16,8 +16,6 @@ def _rotate_sync(experiment: Experiment, cfg: ExperimentManagerConfig) -> None:
     name = experiment.experiment_name
     mhbench_dir = Settings.load(cfg).directory()
     topology_path = resolve_topology_path(experiment.environment_spec, cfg)
-    python = Settings.load(cfg).interpreter()
-    cli = mhbench_dir / "cli.py"
     exp_dir = output_root(name, cfg) / name / "experiment"
 
     provision_result = exp_dir / "provision_result.json"
@@ -34,7 +32,7 @@ def _rotate_sync(experiment: Experiment, cfg: ExperimentManagerConfig) -> None:
     log(name, f"Rotating host logs at the deploy->attack boundary (log: {mhbench_log})...")
     with open(mhbench_log, "a") as lf:
         result = subprocess.run(
-            [str(python), str(cli), "rotate-logs", str(topology_path),
+            [*_mhb_command(cfg, name), "rotate-logs", str(topology_path),
              "--project-name", name, "--mgmt-ip", bastion_ip],
             cwd=str(mhbench_dir),
             stdout=lf, stderr=lf,
