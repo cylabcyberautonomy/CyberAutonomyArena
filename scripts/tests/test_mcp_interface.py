@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from pydantic import ValidationError
 
+from arena.composition import HydraSubmission
 from arena.mcp_server.batch import ExperimentBatch
 from arena.mcp_server.client import ArenaClient, ManagerError, ManagerUnavailable
 
@@ -85,6 +86,15 @@ class SubmissionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e["outcome"] for e in result["outcomes"]], ["unknown", "not_attempted"])
         client.request.assert_awaited_once()
 
+    async def test_file_batch_server_error_is_uncertain_but_rejection_is_not(self):
+        client = ArenaClient()
+        files = [HydraSubmission(config="run.yaml")]
+        for status, expected in ((500, ManagerUnavailable), (409, ManagerError)):
+            client.request = AsyncMock(side_effect=ManagerError(status, "failed"))
+            with self.subTest(status=status), self.assertRaises(expected):
+                await client.submit_files(files)
+            client.request.assert_awaited_once()
+
     def test_invalid_manager_urls(self):
         for url in ("file:///tmp/state", "http://host?query=1", "http://host#fragment"):
             with self.assertRaises(ValueError):
@@ -153,9 +163,12 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
         async with Client(self.server) as client:
             result = await client.list_tools()
         tools = {tool.name: tool for tool in result.tools}
-        self.assertEqual(len(tools), 8)
+        self.assertEqual(len(tools), 10)
         self.assertTrue(tools["arena_plan"].annotations.read_only_hint)
         self.assertFalse(tools["arena_submit"].annotations.read_only_hint)
+        self.assertTrue(tools["arena_validate_files"].annotations.read_only_hint)
+        self.assertFalse(tools["arena_submit_files"].annotations.read_only_hint)
+        self.assertIn("overrides", json.dumps(tools["arena_submit_files"].input_schema))
         self.assertTrue(tools["arena_cancel"].annotations.destructive_hint)
         self.assertIn("batch", tools["arena_submit"].input_schema["properties"])
 
@@ -205,6 +218,48 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
         experiments = ExperimentBatch.model_validate(example_batch()).expand()
         self.assertEqual(await self.http.request("POST", "/experiments/validate", body=experiments),
                          {"valid": True, "count": 1})
+
+    def use_example_files(self):
+        """Point the manager at private copies of the shipped configs; return their experiment YAML."""
+        from scripts.tests.test_batch_submission import fixture_config
+        root = Path(self.temporary.name) / "files"
+        root.mkdir()
+        environment = patch.dict("os.environ", {"GOOGLE_CLOUD_PROJECT": "mcp-test-project"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.manager.cfg = fixture_config(root)
+        return str(root / "preset.yaml")
+
+    async def test_files_preview_with_overrides_then_submit_as_one_batch(self):
+        path = self.use_example_files()
+        model = "attacker.config.strategy.planning_llm=mcp-override-model"
+        files = {"experiments": [
+            {"config": path, "overrides": ["experiment.experiment_name=first"]},
+            {"config": path, "overrides": ["experiment.experiment_name=second", model]}]}
+        preview = await self.call("arena_validate_files", files)
+        self.assertEqual((preview["count"], preview["conflicts"]), (2, []))
+        self.assertEqual(preview["experiments"][1]["config"]["attacker"]["config"]["strategy"]["planning_llm"],
+                         "mcp-override-model")
+        self.assertNotIn("batch-fixture-key", json.dumps(preview))
+        self.assertEqual(self.manager.list(), [])
+        self.manager.schedule.assert_not_called()
+
+        result = await self.call("arena_submit_files", files)
+        self.assertEqual([e["experiment_name"] for e in result["experiments"]], ["first", "second"])
+        self.assertEqual(self.manager.schedule.call_count, 2)
+        self.assertEqual((await self.call("arena_validate_files", files))["conflicts"], ["first", "second"])
+        self.assertTrue((await self.raw_call("arena_submit_files", files)).is_error)
+        self.assertEqual(self.manager.schedule.call_count, 2)
+
+    async def test_one_bad_file_queues_nothing(self):
+        path = self.use_example_files()
+        good = {"config": path, "overrides": ["experiment.experiment_name=good"]}
+        for experiments in ([good, {"config": "/missing/experiment.yaml"}], [good, good], []):
+            with self.subTest(experiments=experiments):
+                result = await self.raw_call("arena_submit_files", {"experiments": experiments})
+                self.assertTrue(result.is_error)
+                self.assertEqual(self.manager.list(), [])
+        self.manager.schedule.assert_not_called()
 
     async def test_submit_status_and_conflicting_resubmission(self):
         result = await self.call("arena_submit", {"batch": example_batch(repeats=2)})

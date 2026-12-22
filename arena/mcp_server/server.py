@@ -1,13 +1,19 @@
 """MCP tools for a running Arena manager. Standard output is protocol-only."""
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import quote
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
+from pydantic import Field
 
-from .batch import ExperimentBatch
+from ..composition import HydraSubmission
+from .batch import ExperimentBatch, MAX_BATCH_SIZE
 from .client import ArenaClient, ManagerError, ManagerUnavailable
+
+ExperimentFiles = Annotated[list[HydraSubmission], Field(min_length=1, max_length=MAX_BATCH_SIZE, description=(
+    "Experiment YAML files. config is a path on the manager's machine; overrides are optional Hydra "
+    "assignments applied last, such as experiment.experiment_name=run2."))]
 
 
 async def invoke(operation):
@@ -22,7 +28,8 @@ def create_server(client: ArenaClient | None = None) -> MCPServer:
     server = MCPServer("CyberAutonomy Arena", instructions=(
         "Discover plugin configuration schemas and environment specs before constructing experiments. "
         "Use arena_plan to inspect a matrix without launching it. Use arena_submit when the user asks "
-        "to run that matrix. Submissions provision resources and may incur cloud and LLM costs. "
+        "to run that matrix. For experiment YAML files the user already has, use arena_validate_files and "
+        "arena_submit_files instead of rebuilding their settings as a matrix. Submissions provision resources and may incur cloud and LLM costs. "
         "Never automatically retry an unknown write outcome; inspect the named experiment first. "
         "This server connects to an existing manager; disconnecting does not stop experiments."
     ))
@@ -57,6 +64,23 @@ def create_server(client: ArenaClient | None = None) -> MCPServer:
         Return one outcome per experiment, including partial failures and uncertain network outcomes.
         """
         return await invoke(client.submit(batch))
+
+    @server.tool(annotations=read)
+    async def arena_validate_files(experiments: ExperimentFiles) -> dict[str, Any]:
+        """Validate experiment YAML files and preview their effective settings without launching them.
+
+        Credentials are redacted. Repeat a file with different overrides to vary it; every
+        experiment needs a unique experiment.experiment_name. Report names already registered.
+        """
+        return await invoke(client.validate_files(experiments))
+
+    @server.tool(annotations=write)
+    async def arena_submit_files(experiments: ExperimentFiles) -> dict[str, Any]:
+        """Submit experiment YAML files together as one batch; this launches real workloads.
+
+        The manager queues every experiment or none. Existing names are never overwritten.
+        """
+        return await invoke(client.submit_files(experiments))
 
     @server.tool(annotations=read)
     async def arena_experiments(name_prefix: str = "") -> dict[str, Any]:

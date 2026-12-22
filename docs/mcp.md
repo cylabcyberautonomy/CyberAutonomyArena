@@ -52,6 +52,8 @@ For another MCP host, configure the same `uv` command and argument list as a std
 | `arena_environment_specs` | List available topology paths for an environment plugin |
 | `arena_plan` | Expand the matrix, validate specifications against the manager, and report existing registry names; launches nothing |
 | `arena_submit` | Validate the matrix, then submit experiments through the existing API |
+| `arena_validate_files` | Validate experiment YAML files, preview their effective settings with credentials redacted, and report existing registry names; launches nothing |
+| `arena_submit_files` | Submit experiment YAML files as one batch: all are queued or none are |
 | `arena_experiments` | List status summaries, optionally filtered by name prefix |
 | `arena_experiment` | Inspect the configuration and runtime state of a named experiment |
 | `arena_set_priority` | Change a named experiment's queue priority |
@@ -67,7 +69,30 @@ After inspecting the plan, a request such as “Run those six experiments” aut
 calling `arena_submit`. Use `arena_experiments` with the prefix to check their progress.
 The assistant can also submit directly when the user has already specified and authorized the runs.
 
-## Batch input and submission results
+## Choose files or a matrix
+
+Use `arena_validate_files` and `arena_submit_files` for experiments saved as YAML
+([configuration](configuration.md)). Use `arena_plan` and `arena_submit` to compare many
+combinations without writing a file for each. Both file tools take the same list:
+
+```json
+{
+  "experiments": [
+    {"config": "config/experiments/example_named_configs.yaml",
+     "overrides": ["experiment.experiment_name=sonnet_run"]},
+    {"config": "config/experiments/example_named_configs.yaml",
+     "overrides": ["experiment.experiment_name=second_run",
+                   "attacker.config.strategy.planning_llm=other-model"]}
+  ]
+}
+```
+
+Paths refer to files on the machine running the manager; relative paths resolve from the
+manager's working directory. Each experiment needs a unique name, and `overwrite: true`
+is rejected. If the manager returns a server error or the connection drops, list
+experiments before retrying.
+
+## Matrix input and submission results
 
 [examples/experiment_batch.json](../examples/experiment_batch.json) contains a six-run example.
 Pass it as the `batch` argument to `arena_plan` or `arena_submit`. Discover real plugin
@@ -95,8 +120,8 @@ an uncertain outcome and stops the remaining writes. Inspect the uncertain exper
 by name before deciding whether to retry; the MCP bridge never automatically retries writes.
 
 `POST /experiments/validate` accepts this list of specifications as well as the single
-experiment-file envelope. MCP builds a matrix of direct specifications; to submit experiment
-YAML files together, use `POST /experiments/batch` ([configuration](configuration.md)).
+experiment-file envelope. The matrix tools send direct specifications. The file tools use
+`POST /experiments/batch/validate` and `POST /experiments/batch`.
 
 The added discovery/validation HTTP endpoints are `GET /plugin-configs`,
 `GET /environment-specs`, and `POST /experiments/validate`. Validation does not register

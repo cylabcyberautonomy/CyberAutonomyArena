@@ -5,6 +5,7 @@ from urllib.parse import quote, urlsplit
 
 import aiohttp
 
+from ..composition import HydraSubmission
 from .batch import ExperimentBatch
 
 
@@ -76,6 +77,28 @@ class ArenaClient:
         counts = {state: sum(item["outcome"] == state for item in outcomes)
                   for state in ("submitted", "rejected", "unknown", "not_attempted")}
         return {"count": plan["count"], "counts": counts, "outcomes": outcomes}
+
+    @staticmethod
+    def _files_body(experiments: list[HydraSubmission]):
+        return {"experiments": [item.model_dump(mode="json") for item in experiments]}
+
+    async def validate_files(self, experiments: list[HydraSubmission]):
+        """Preview experiment files on the manager's machine and report names already registered."""
+        preview = await self.request("POST", "/experiments/batch/validate", body=self._files_body(experiments))
+        names = [item["config"]["experiment"]["experiment_name"] for item in preview["experiments"]]
+        existing = {e["experiment_name"] for e in await self.request("GET", "/experiments")}
+        return {**preview, "count": len(names), "conflicts": [name for name in names if name in existing]}
+
+    async def submit_files(self, experiments: list[HydraSubmission]):
+        """Queue every file or none of them; the manager validates the whole batch first."""
+        try:
+            result = await self.request("POST", "/experiments/batch", body=self._files_body(experiments))
+        except ManagerError as error:
+            if error.status < 500:
+                raise
+            raise ManagerUnavailable(
+                f"{error}. The outcome is uncertain; list experiments before retrying this batch.") from error
+        return {"count": len(result["experiments"]), **result}
 
     async def experiment(self, name: str):
         if not name or "/" in name or "\\" in name or name in (".", ".."):
