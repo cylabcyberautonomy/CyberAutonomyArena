@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from .config import Settings, RunConfig
-from ...config import env_backend  # env-layer backend settings
+from .config import env_backend  # env-layer backend settings
 
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING, Literal, Optional
@@ -34,9 +34,13 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         return str(resolve_topology_path(self.environment_spec, cfg))
 
     def list_specs(self, cfg: ExperimentManagerConfig) -> list[str]:
-        checkout = Settings.load(cfg).directory()
-        return sorted(path.relative_to(checkout).as_posix()
-                      for path in (checkout / "environments").rglob("*.json"))
+        settings = Settings.load(cfg)
+        checkout = settings.directory()
+        shared = {path.relative_to(checkout).as_posix()
+                  for path in (checkout / "environments").rglob("*.json")}
+        supplied = {name for name in settings.resolved_files()
+                    if name.startswith("environments/") and name.endswith(".json")}
+        return sorted(shared | supplied)
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
@@ -61,7 +65,8 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         if experiment.defender is not None and not _defender_box_host(topology_path):
             raise ValueError("The environment topology must provide a defender box")
         return await count_vm_specs(topology_path, Settings.load(cfg).directory(),
-                                    flavor_cpu_cost=(env_backend(cfg).gcp_flavor_cpu_cost or None))
+                                    flavor_cpu_cost=(env_backend(cfg).gcp_flavor_cpu_cost or None),
+                                    config_file=str(Settings.load(cfg).runtime_config_path()))
 
     async def provision(
         self, experiment: "Experiment", c2c_url: Optional[str], cfg: ExperimentManagerConfig,
@@ -148,10 +153,12 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
     # -- per-system credential issuance -----------------------------------------------------------
     # MHBench generates and injects a separate scoped keypair per system during configure.
     def attacker_credential(self, deployed, cfg: ExperimentManagerConfig) -> str:
-        return str(Path(Settings.load(cfg).directory()) / "keys" / "attacker_key")
+        from .deployer import scoped_key_directory
+        return str(scoped_key_directory(cfg, deployed.project_name) / "attacker_key")
 
     def defender_credential(self, deployed, cfg: ExperimentManagerConfig) -> str:
-        return str(Path(Settings.load(cfg).directory()) / "keys" / "defender_key")
+        from .deployer import scoped_key_directory
+        return str(scoped_key_directory(cfg, deployed.project_name) / "defender_key")
 
     # -- generic infra guarantees (defender box) --------------------------------------------------
     def _mgmt_internal_ip(self, cfg: ExperimentManagerConfig) -> str:
@@ -226,7 +233,7 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         # Reach the decoy via the bastion with the mgmt key (the decoy carries that key).
         bastion_ip = getattr(experiment, "_bastion_ip", None)
         if ip and bastion_ip:
-            _, dk = issue_scoped_keys(cfg)
+            _, dk = issue_scoped_keys(cfg, experiment.experiment_name)
             dk_pub = Path(str(dk) + ".pub").read_text().strip()
             mgmt_key = _mhbench_ssh_key(cfg)
             # A just-created decoy needs ~60-90s before sshd accepts connections, so retry the inject.
@@ -241,7 +248,7 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
                 f"{'ok' if ok else 'FAILED'} after {attempts} attempt(s)")
         return EnvActionResult(
             kind=EnvActionKind.ADD_HOST, ok=bool(ip), name=name, ip=ip,
-            access=new_host_setup_access(name, ip, cfg) if ip else None,
+            access=new_host_setup_access(name, ip, cfg, experiment.experiment_name) if ip else None,
             error=None if ip else "MHBench add-host returned no ip")
 
     async def rebuild_host(self, experiment, deployed, request, cfg):

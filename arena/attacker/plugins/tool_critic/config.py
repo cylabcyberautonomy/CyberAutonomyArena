@@ -5,6 +5,7 @@ from ....plugin_config import PluginSettings
 
 class Settings(PluginSettings):
     plugin_key = "tool_critic"
+    required_config_files = frozenset()
 
 
 class RunConfig(BaseModel):

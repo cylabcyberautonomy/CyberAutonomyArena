@@ -2,13 +2,10 @@
   "experiment_name": "equifax_small_demo",
   "environment": {
     "environment_plugin": "mhbench",
-    "environment_spec": "environments/instrumented/equifax_small_instrumented.json"
+    "environment_spec": "environments/instrumented/equifax_small_instrumented.json",
+    "environment_config": "arena/environment/plugins/mhbench/example_config.json"
   },
   "attacker_plugin": "incalmo_strategy",
-  "traffic": {
-    "type": "caldera_human",
-    "persona": "office_worker"
-  },
   "trial": 0,
   "priority": 0,
   "teardown": true,

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from .config import Settings, RunConfig
+from pydantic import PrivateAttr
+from ....plugin_config import merge_config
 
 import asyncio
 import json
@@ -115,6 +117,8 @@ class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
 
     requires_docker: ClassVar[bool] = True
     settings_type: ClassVar[type] = Settings
+    runner_config_file: ClassVar[str] = "config/config.json"
+    _repository_defaults: dict = PrivateAttr(default_factory=dict)
 
     REQUIRED_CONFIG_KEYS = frozenset(
         {"name", "strategy", "environment", "c2c_server", "agent_c2c_server", "blacklist_ips"})
@@ -219,7 +223,7 @@ class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
         }
 
     def build_config(self, experiment_name: str, env_spec: AttackerEnvSpec, prepared: PreparedAttacker) -> dict:
-        return {
+        return merge_config(self._repository_defaults, {
             "name": experiment_name,
             "strategy": {
                 "planning_llm": self.planning_llm,
@@ -230,7 +234,7 @@ class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
             "c2c_server": prepared.local_url,
             "agent_c2c_server": prepared.remote_url,
             "blacklist_ips": ["172.17.0.0/16"],
-        }
+        })
 
     async def run(self, prepared: PreparedAttacker, config_path: Path, experiment_name: str, cfg: ExperimentManagerConfig) -> asyncio.subprocess.Process:
         log_path = output_root(experiment_name, cfg) / experiment_name / "attacker" / "attacker.log"

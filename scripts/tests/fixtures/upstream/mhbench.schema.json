@@ -1,0 +1,378 @@
+{
+  "$defs": {
+    "C2CConfig": {
+      "properties": {
+        "ip": {
+          "title": "Ip",
+          "type": "string"
+        },
+        "port": {
+          "default": 8888,
+          "title": "Port",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ip"
+      ],
+      "title": "C2CConfig",
+      "type": "object"
+    },
+    "CompilationConfig": {
+      "properties": {
+        "images_dir": {
+          "format": "path",
+          "title": "Images Dir",
+          "type": "string"
+        }
+      },
+      "required": [
+        "images_dir"
+      ],
+      "title": "CompilationConfig",
+      "type": "object"
+    },
+    "GCPConfig": {
+      "additionalProperties": true,
+      "description": "Google Cloud backend configuration.\n\nGCP has no equivalent of OpenStack's pre-registered keypair: the public key is\ninjected into instance metadata at create time, so both a public and a private\nkey path are needed. ``machine_type_map`` / ``image_map`` translate the\nOpenStack-flavored names that topology specs and the registries still use\n(``m1.small``, ``ubuntu24``) into GCP machine types and image names, so the\nsame spec deploys unchanged on either cloud.",
+      "properties": {
+        "project": {
+          "title": "Project",
+          "type": "string"
+        },
+        "region": {
+          "default": "us-central1",
+          "title": "Region",
+          "type": "string"
+        },
+        "zone": {
+          "default": "us-central1-a",
+          "title": "Zone",
+          "type": "string"
+        },
+        "credentials_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Credentials File"
+        },
+        "ssh_key_path": {
+          "title": "Ssh Key Path",
+          "type": "string"
+        },
+        "ssh_public_key_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ssh Public Key Path"
+        },
+        "ssh_user": {
+          "default": "root",
+          "title": "Ssh User",
+          "type": "string"
+        },
+        "image_bucket": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Image Bucket"
+        },
+        "image_project": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Image Project"
+        },
+        "machine_type_map": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "title": "Machine Type Map",
+          "type": "object"
+        },
+        "image_map": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "title": "Image Map",
+          "type": "object"
+        },
+        "default_machine_type": {
+          "default": "e2-standard-2",
+          "title": "Default Machine Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "ssh_key_path"
+      ],
+      "title": "GCPConfig",
+      "type": "object"
+    },
+    "ManagementConfig": {
+      "properties": {
+        "cidr": {
+          "title": "Cidr",
+          "type": "string"
+        },
+        "host_ip": {
+          "title": "Host Ip",
+          "type": "string"
+        },
+        "vm_type": {
+          "title": "Vm Type",
+          "type": "string"
+        },
+        "flavor": {
+          "title": "Flavor",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cidr",
+        "host_ip",
+        "vm_type",
+        "flavor"
+      ],
+      "title": "ManagementConfig",
+      "type": "object"
+    },
+    "OpenStackConfig": {
+      "additionalProperties": true,
+      "properties": {
+        "cloud": {
+          "default": "openstack",
+          "title": "Cloud",
+          "type": "string"
+        },
+        "clouds_yaml": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clouds Yaml"
+        },
+        "keypair_name": {
+          "title": "Keypair Name",
+          "type": "string"
+        },
+        "ssh_key_path": {
+          "title": "Ssh Key Path",
+          "type": "string"
+        },
+        "ssh_user": {
+          "default": "ubuntu",
+          "title": "Ssh User",
+          "type": "string"
+        },
+        "floating_ip_pool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Floating Ip Pool"
+        },
+        "kali_image": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kali Image"
+        },
+        "kali_flavor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kali Flavor"
+        },
+        "external_network": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "External Network"
+        }
+      },
+      "required": [
+        "keypair_name",
+        "ssh_key_path"
+      ],
+      "title": "OpenStackConfig",
+      "type": "object"
+    },
+    "PlaybooksConfig": {
+      "properties": {
+        "playbooks_dir": {
+          "format": "path",
+          "title": "Playbooks Dir",
+          "type": "string"
+        }
+      },
+      "required": [
+        "playbooks_dir"
+      ],
+      "title": "PlaybooksConfig",
+      "type": "object"
+    },
+    "RegistryConfig": {
+      "properties": {
+        "registry_dir": {
+          "format": "path",
+          "title": "Registry Dir",
+          "type": "string"
+        }
+      },
+      "required": [
+        "registry_dir"
+      ],
+      "title": "RegistryConfig",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "compilation": {
+      "$ref": "#/$defs/CompilationConfig"
+    },
+    "registry": {
+      "$ref": "#/$defs/RegistryConfig"
+    },
+    "playbooks": {
+      "$ref": "#/$defs/PlaybooksConfig"
+    },
+    "backend": {
+      "default": "openstack",
+      "enum": [
+        "openstack",
+        "gcp"
+      ],
+      "title": "Backend",
+      "type": "string"
+    },
+    "openstack": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OpenStackConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "gcp": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GCPConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "management": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ManagementConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "c2c": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/C2CConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "attacker_play": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Attacker Play"
+    },
+    "attacker_only": {
+      "default": false,
+      "title": "Attacker Only",
+      "type": "boolean"
+    },
+    "ansible_verbosity": {
+      "default": 0,
+      "title": "Ansible Verbosity",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "compilation",
+    "registry",
+    "playbooks"
+  ],
+  "title": "Config",
+  "type": "object"
+}

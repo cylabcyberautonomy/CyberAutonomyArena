@@ -1,9 +1,12 @@
 {
-  "execution": "state",
-  "bind_host": "127.0.0.1",
-  "port": 8766,
-  "environment_id": "arena-defender-tool-critic",
-  "objective": "",
-  "env_action_url": "",
-  "env_action_token": ""
+  "config": {
+    "execution": "state",
+    "bind_host": "127.0.0.1",
+    "port": 8766,
+    "environment_id": "arena-defender-tool-critic",
+    "objective": "",
+    "env_action_url": "",
+    "env_action_token": ""
+  },
+  "arena_vars": {}
 }

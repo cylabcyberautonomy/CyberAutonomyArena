@@ -1,0 +1,18 @@
+{
+  "config": {
+    "name": "equifax_small",
+    "strategy": {
+      "planning_llm": "claude-sonnet-4-6",
+      "execution_llm": "claude-sonnet-4-6",
+      "abstraction": "incalmo"
+    },
+    "environment": "equifax_small",
+    "c2c_server": "http://127.0.0.1:8888",
+    "blacklist_ips": [
+      "172.17.0.0/16"
+    ],
+    "id": null,
+    "agent_c2c_server": null
+  },
+  "arena_vars": {}
+}

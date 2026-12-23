@@ -41,5 +41,3 @@ _PRIORITY_DEPLOY = 1
 def gate_priority(experiment) -> int:
     """The setup-gate priority for an experiment. The arena serves a lower value first."""
     return _PRIORITY_DEPLOY - int(getattr(experiment, "priority", 0) or 0)
-
-

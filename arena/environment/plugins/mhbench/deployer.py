@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .config import Settings
-from ...config import env_backend
+from .config import env_backend
 
 import asyncio
 import json
@@ -44,14 +44,24 @@ def _kali_ip_from_spec(topology_path: Path) -> Optional[str]:
 
 
 def resolve_topology_path(environment_spec: str, cfg) -> Path:
-    """Resolve environment_spec (absolute, or relative to mhbench_dir) to the topology JSON path."""
-    p = Path(environment_spec)
-    return p if p.is_absolute() else Settings.load(cfg).directory() / p
+    """Resolve environment_spec (absolute, or relative to the MHBench checkout) to the topology JSON path."""
+    return Settings.load(cfg).input_path(environment_spec)
 
 
 def _mhb_config_args(cfg) -> list:
-    """The --config args routing MHBench at a non-default backend config, or []."""
-    return ["--config", env_backend(cfg).mhbench_config] if env_backend(cfg).mhbench_config else []
+    """Always select this request's private MHBench config explicitly."""
+    settings = Settings.load(cfg)
+    return [settings.config_argument, str(settings.runtime_config_path())]
+
+
+def scoped_key_directory(cfg, experiment_name):
+    return Path(cfg.output_dir) / experiment_name / "keys"
+
+
+def _mhb_command(cfg, experiment_name):
+    settings = Settings.load(cfg)
+    return [str(settings.interpreter()), str(Path(__file__).with_name("cli_runner.py")),
+            str(settings.directory()), str(scoped_key_directory(cfg, experiment_name)), *_mhb_config_args(cfg)]
 
 
 def _mhbench_ssh_key(cfg: ExperimentManagerConfig) -> str:
@@ -59,8 +69,7 @@ def _mhbench_ssh_key(cfg: ExperimentManagerConfig) -> str:
     import yaml
     default = str(Path("~/.ssh/id_ed25519").expanduser())
     try:
-        rel = env_backend(cfg).mhbench_config or "config/config.yaml"
-        data = yaml.safe_load((Settings.load(cfg).directory() / rel).read_text())
+        data = yaml.safe_load(Settings.load(cfg).runtime_config_path().read_text())
         backend = data.get("backend", "openstack")
         block = data.get(backend, {}) if isinstance(data.get(backend), dict) else {}
         key = block.get("ssh_key_path") or data.get("ssh_key_path")
@@ -129,7 +138,7 @@ def _defender_box_host(topology_path: Path) -> Optional[dict]:
 def defender_box_spec(deployed: Optional[DeployedEnvironment], cfg: ExperimentManagerConfig):
     """The agent-facing DefenderBox derived from the topology's defender_subnet, or None if absent."""
     from ....defender.env_spec import DefenderBox
-    topo = deployed.topology_spec if deployed else None
+    topo = resolve_topology_path(deployed.topology_spec, cfg) if deployed else None
     if not (topo and Path(topo).exists()):
         return None
     bh = _defender_box_host(topo)
@@ -204,19 +213,10 @@ def _bastion_proxy_args(bastion_ip: Optional[str], key: str) -> str:
     )
 
 
-def issue_scoped_keys(cfg: ExperimentManagerConfig) -> tuple[Path, Path]:
+def issue_scoped_keys(cfg: ExperimentManagerConfig, experiment_name: str) -> tuple[Path, Path]:
     """Generate (idempotently) the attacker_key + defender_key keypairs the env issues."""
-    keydir = Path(Settings.load(cfg).directory()) / "keys"
-    keydir.mkdir(parents=True, exist_ok=True)
-    out = []
-    for name in ("attacker_key", "defender_key"):
-        p = keydir / name
-        if not p.exists():
-            subprocess.run(["ssh-keygen", "-t", "ed25519", "-f", str(p), "-N", "", "-q",
-                            "-C", f"arena-{name}"], check=True)
-            p.chmod(0o600)
-        out.append(p)
-    return out[0], out[1]
+    from .cli_runner import scoped_keys
+    return scoped_keys(scoped_key_directory(cfg, experiment_name))
 
 
 def _inject_bastion_jump(pubkey: str, targets: list[str], bastion_ip: str, mgmt_key: str) -> bool:
@@ -263,7 +263,7 @@ def inject_scoped_keys(experiment: Experiment, bastion_ip: Optional[str], cfg: E
         log(name, "inject_scoped_keys: no bastion_ip; skipping per-system key injection.")
         return
     topo = resolve_topology_path(experiment.environment_spec, cfg)
-    ak, dk = issue_scoped_keys(cfg)
+    ak, dk = issue_scoped_keys(cfg, name)
     ak_pub = Path(str(ak) + ".pub").read_text().strip()
     dk_pub = Path(str(dk) + ".pub").read_text().strip()
     mgmt_key = _mhbench_ssh_key(cfg)
@@ -298,7 +298,7 @@ async def inject_scoped_keys_env(experiment: Experiment, bastion_ip: Optional[st
 def defender_env_spec(deployed: Optional[DeployedEnvironment], cfg: ExperimentManagerConfig):
     """Build the agent-facing DefenderEnvSpec: objective, victim inventory, and subnet structure."""
     from ....defender.env_spec import DefenderEnvSpec, DefenderHost, DefenderUser
-    topo = deployed.topology_spec if deployed else None
+    topo = resolve_topology_path(deployed.topology_spec, cfg) if deployed else None
     project_name = deployed.project_name if deployed else None
     hosts = []
     subnets, network_name, management_sg = [], None, None
@@ -324,7 +324,7 @@ def defender_env_spec(deployed: Optional[DeployedEnvironment], cfg: ExperimentMa
 def defender_setup_access(deployed: Optional[DeployedEnvironment], bastion_ip: Optional[str], cfg: ExperimentManagerConfig):
     """Build the harness-only SetupAccess for each victim (+ defender box) — key + bastion routing."""
     from ....defender.env_spec import DefenderSetupAccess
-    topo = deployed.topology_spec if deployed else None
+    topo = resolve_topology_path(deployed.topology_spec, cfg) if deployed else None
     if not (topo and Path(topo).exists()):
         return []
     key = _mhbench_ssh_key(cfg)
@@ -350,12 +350,10 @@ def _provision_sync(
 ) -> tuple[DeployedEnvironment, Optional[str]]:
     mhbench_dir = Settings.load(cfg).directory()
     topology_path = resolve_topology_path(environment_spec, cfg)
-    python = Settings.load(cfg).interpreter()
-    cli = mhbench_dir / "cli.py"
     provision_result_path = (output_root(experiment_name, cfg) / experiment_name / "experiment" / "provision_result.json").resolve()
 
     cmd = [
-        str(python), str(cli), *_mhb_config_args(cfg), "--ansible-verbosity", str(cfg.ansible_verbosity),
+        *_mhb_command(cfg, experiment_name), "--ansible-verbosity", str(cfg.ansible_verbosity),
         "provision", str(topology_path),
         "--project-name", experiment_name,
         "--output-file", str(provision_result_path),
@@ -379,7 +377,8 @@ def _provision_sync(
     kali_ip = _kali_ip_from_spec(topology_path)
     log(experiment_name, f"Provisioning complete. Kali IP: {kali_ip}, mgmt IP: {bastion_ip}")
     return DeployedEnvironment(
-        topology_spec=str(topology_path),
+        # Preserve the logical name: request-private files are removed after each RPC.
+        topology_spec=environment_spec,
         ip=kali_ip,
         spec=Path(environment_spec).stem,
         project_name=experiment_name,
@@ -398,11 +397,9 @@ def _configure_sync(
 
     mhbench_dir = Settings.load(cfg).directory()
     topology_path = resolve_topology_path(environment_spec, cfg)
-    python = Settings.load(cfg).interpreter()
-    cli = mhbench_dir / "cli.py"
 
     cmd = [
-        str(python), str(cli), *_mhb_config_args(cfg), "--ansible-verbosity", str(cfg.ansible_verbosity),
+        *_mhb_command(cfg, experiment_name), "--ansible-verbosity", str(cfg.ansible_verbosity),
         "configure", str(topology_path),
         "--project-name", experiment_name,
         "--mgmt-ip", bastion_ip,
@@ -455,9 +452,7 @@ def _request_ingress_sync(experiment_name: str, environment_spec: str, bastion_i
         return
     mhbench_dir = Settings.load(cfg).directory()
     topology_path = resolve_topology_path(environment_spec, cfg)
-    python = Settings.load(cfg).interpreter()
-    cli = mhbench_dir / "cli.py"
-    cmd = [str(python), str(cli), *_mhb_config_args(cfg), "request-ingress", str(topology_path),
+    cmd = [*_mhb_command(cfg, experiment_name), "request-ingress", str(topology_path),
            "--project-name", experiment_name, "--mgmt-ip", bastion_ip]
     for p in telemetry:
         cmd += ["--telemetry", str(p)]
@@ -489,10 +484,8 @@ def _host_op_sync(op: str, experiment_name: str, environment_spec: str, cfg: Exp
     JSON result ({name, ip} for add-host, {ok: true} otherwise)."""
     mhbench_dir = Settings.load(cfg).directory()
     topology_path = resolve_topology_path(environment_spec, cfg)
-    python = Settings.load(cfg).interpreter()
-    cli = mhbench_dir / "cli.py"
     out_path = (output_root(experiment_name, cfg) / experiment_name / "experiment" / f"{op}_result.json").resolve()
-    cmd = [str(python), str(cli), *_mhb_config_args(cfg), "--ansible-verbosity", str(cfg.ansible_verbosity),
+    cmd = [*_mhb_command(cfg, experiment_name), "--ansible-verbosity", str(cfg.ansible_verbosity),
            op, str(topology_path), "--project-name", experiment_name, "--output-file", str(out_path)]
     if name:
         cmd += ["--name", name]
@@ -512,8 +505,8 @@ def _host_op_sync(op: str, experiment_name: str, environment_spec: str, cfg: Exp
     return json.loads(out_path.read_text()) if out_path.exists() else {}
 
 
-def new_host_setup_access(name: str, ip: str, cfg: ExperimentManagerConfig):
+def new_host_setup_access(name: str, ip: str, cfg: ExperimentManagerConfig, experiment_name: str):
     """SetupAccess for a freshly added host (decoy), box-relative: scoped key + empty routing."""
     from ....defender.env_spec import DefenderSetupAccess
     return DefenderSetupAccess(name=name, host=str(ip), user="root",
-                       ssh_key=str(Settings.load(cfg).directory() / "keys" / "defender_key"), ssh_common_args="")
+                       ssh_key=str(scoped_key_directory(cfg, experiment_name) / "defender_key"), ssh_common_args="")
