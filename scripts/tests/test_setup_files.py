@@ -58,13 +58,13 @@ class PluginSetupTest(unittest.TestCase):
         from arena.composition import registries
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for registry in registries().values():
+            for system, registry in registries().items():
                 for name, plugin_type in registry.registered_plugins().items():
-                    with self.subTest(plugin=name):
+                    with self.subTest(system=system, plugin=name):
                         cls = plugin_type.settings_type
                         folder = cls.package_directory()
-                        target = root / name
-                        target.mkdir()
+                        target = root / system / name
+                        target.mkdir(parents=True)
                         (target / "setup.yaml").write_text((folder / "example_setup.yaml").read_text())
                         (target / ".env").write_text("")
                         cfg = ExperimentManagerConfig(arena_host_ip="localhost", plugins={cls.plugin_key: str(target / "setup.yaml")})
