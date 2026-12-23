@@ -22,6 +22,7 @@ cloud credentials, plugin checkouts, or LLM API keys.
 | `scripts/tests/test_experiment_config.py` | Repository defaults, experiment overrides, and workspace isolation | Nested defaults disappear, list overrides append unexpectedly, native model changes are ignored, or one run modifies another run's config |
 | `scripts/tests/test_hydra_composition.py` | Hydra composition, concurrent requests, offline validation, and queued snapshots | The concrete GCP preset changes the wrong native file, leaks a credential, starts a worker during validation, or shares overrides between requests |
 | `scripts/tests/test_batch_submission.py` | Named plugin files, precedence, batch queueing, snapshots, and rollback | File selection leaks between runs, an invalid member partially queues a batch, a failed write leaves entries behind, or the active-experiment limit is ignored |
+| `scripts/tests/test_lifecycle_hooks.py` | Adding a plugin, or renaming or changing a base-class hook | A plugin keeps its install step in a method the arena no longer calls, a defender inherits the empty `setup()` and is reported ready without arming, or a hook takes its arguments in a different order from the base |
 | `scripts/tests/test_plugin_boundaries.py` | Plugin imports, registration access, and lifecycle calls | Framework code imports a concrete plugin or bypasses the remote lifecycle wrappers |
 | `scripts/tests/test_experiment_orchestration.py` | Changes to submission, API routes, manager state, scheduling, execution, retries, and cleanup | An attacker starts before the defender is ready, deletion leaves a task running or hides incomplete remote cleanup, submission loses credential snapshots, or provisioning failure loses a concurrency slot |
 | `scripts/tests/test_remote_execution.py` | Worker protocol, artifact collection, and live-run verification | A worker loses runtime configuration or exports unredacted credentials |
@@ -62,6 +63,9 @@ CI installs the MCP extra so these checks run alongside the orchestration suite.
   behavior that can run without remote services. Name the file `test_<plugin>.py`
   under `scripts/tests/`; CI discovers it automatically. The shared orchestration tests
   usually stay unchanged.
+  `test_lifecycle_hooks.py` also fails if the arena can never reach one of the plugin's methods.
+  It cannot tell whether `setup()` really waits until the plugin is armed. Add a test that
+  makes installation or arming fail and checks that `setup()` raises.
 - **Changing how experiments run:** add or extend an orchestration test for the behavior
   you are changing. For example, a new retry rule needs a test showing when a retry
   should happen and when it should not.
