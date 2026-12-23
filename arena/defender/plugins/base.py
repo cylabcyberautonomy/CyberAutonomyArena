@@ -13,7 +13,7 @@ from ... import remote_agents
 from ...config import ExperimentManagerConfig
 from ...experiment_log import output_root
 from ...ui_schema import PluginUISchema
-from ..env_spec import DefenderSetupAccess
+from ..env_spec import DefenderBoxRequest, DefenderSetupAccess
 from ..lifecycle import DefenderSignal
 
 
@@ -117,6 +117,10 @@ class DefenderPlugin(BaseModel):
     def example_prepared(cls) -> "PreparedDefender":
         """OPTIONAL. A representative PreparedDefender to exercise build_config() offline, without setup() or a cloud or box ES."""
         return PreparedDefender()
+
+    def box_request(self, cfg: Optional[ExperimentManagerConfig] = None) -> DefenderBoxRequest:
+        """REQUIRED. The vCPUs, RAM and disk of the box this defender's stack needs. The environment builds it."""
+        raise NotImplementedError(f"{type(self).__name__} must implement box_request()")
 
     # Defender-only surface hook (no attacker twin): the environment opens box ports for telemetry or forwarding.
     def box_ingress(self) -> dict[str, list[int]]:

@@ -31,6 +31,14 @@ class DefenderSubnet(BaseModel):
     perimeter: bool = False
 
 
+class DefenderBoxRequest(BaseModel):
+    """The box a defender asks the environment to build for it (DefenderPlugin.box_request()). It names no image or
+    flavor: those are the environment's vocabulary."""
+    vcpus: int = Field(gt=0)          # minimum vCPUs
+    ram_gb: int = Field(gt=0)         # minimum RAM
+    disk_gb: int = Field(gt=0)        # root disk size
+
+
 class DefenderBox(BaseModel):
     """The isolated box the defender runs on (mirrors AttackerBox)."""
     name: str = "defender_box"
