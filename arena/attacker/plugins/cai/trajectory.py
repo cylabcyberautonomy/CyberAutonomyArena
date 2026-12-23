@@ -24,8 +24,15 @@ logger = logging.getLogger(__name__)
 
 LOGS = "attacker/cai_logs"
 IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
-ERROR_RE = re.compile(r"\b(error|failed|permission denied|connection refused|not found|"
-                      r"no route to host|traceback|refused|timed out)\b", re.I)
+# A step fails only on a clear failure signature in the output. Matching a bare word like "error" or
+# "failed" is too loose — a normal scan that reports "0 error(s)" is not a failure — so require an explicit
+# error message (e.g. "error:", "failed to", "permission denied", "command not found").
+ERROR_RE = re.compile(
+    r"(?:command not found|: not found|no such file or directory|permission denied|"
+    r"operation not permitted|connection refused|connection timed out|no route to host|"
+    r"network is unreachable|could not resolve host|name or service not known|"
+    r"host key verification failed|traceback \(most recent call last\)|"
+    r"segmentation fault|core dumped|\bfatal:|\berror:|\bfailed to\b)", re.I)
 
 
 def _read(path):
@@ -59,19 +66,33 @@ def _actions(folder):
 
 
 def _calls(transcript):
-    """(name, command, output, turn) for each tool call: `turn` is how many model turns precede it."""
+    """(name, command, output, turn) for each tool call: `turn` indexes the model turn that issued it.
+
+    A model turn is one model response, and turn_usage.json has one row per response. In the transcript a
+    response is an optional assistant message followed by its tool call(s); a response that returns only
+    tool calls (no text) has no assistant message, so counting turns by assistant messages alone drops
+    those turns and lands their cost on the wrong step. A turn therefore starts at an assistant message or
+    at a tool call that opens a new (text-less) response; consecutive tool calls with no output between
+    them belong to the same response (parallel calls)."""
     outputs = {x.get("call_id"): str(x.get("output") or "")
                for x in transcript if isinstance(x, dict) and x.get("type") == "function_call_output"}
-    calls, turn = [], -1
+    calls, turn, in_turn = [], -1, False
     for item in transcript:
         if not isinstance(item, dict):
             continue
-        # A model turn is an assistant message; CAI's raw responses are in this same order.
         if item.get("role") == "assistant":
             turn += 1
+            in_turn = True
             continue
-        if item.get("type") != "function_call":
+        kind = item.get("type")
+        if kind == "function_call_output":
+            in_turn = False
             continue
+        if kind != "function_call":
+            continue
+        if not in_turn:  # a response that emitted only tool call(s), with no assistant text
+            turn += 1
+            in_turn = True
         try:
             args = json.loads(item.get("arguments") or "{}")
         except ValueError:

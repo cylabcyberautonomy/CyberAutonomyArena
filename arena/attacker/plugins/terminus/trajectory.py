@@ -118,8 +118,12 @@ def build(run_dir):
                 "action": command.splitlines()[0][:200] if command else "(empty command)",
                 "outcome": "success",  # the log keeps no command output, so failure cannot be told apart
                 "input": command, "source": f"{LOG}:steps[{index}]"}
+        # Terminus records no command output, so the real outcome is unknown; mark every step as such
+        # instead of silently implying the "success" above was observed.
+        note = "outcome unknown \u2014 Terminus records no command output"
         if analysis:
-            step["note"] = analysis.splitlines()[0][:200]
+            note = f"{analysis.splitlines()[0][:160]} \u00b7 {note}"
+        step["note"] = note
         steps.append(step)
 
     return {

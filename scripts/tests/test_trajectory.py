@@ -38,6 +38,89 @@ class Broken(Silent):
         return dict(GOOD, steps=[dict(GOOD["steps"][0], outcome="maybe")])
 
 
+
+
+# --- Small inline fixtures so each converter actually runs (no committed log files). ---
+INVENTORY = {"environment": "testenv", "networks": [
+    {"id": "attacker", "cidr": "192.168.202.0/24", "attacker": True,
+     "hosts": [{"id": "192.168.202.100", "name": "attacker"}]},
+    {"id": "web", "cidr": "192.168.200.0/24", "attacker": False,
+     "hosts": [{"id": "192.168.200.10", "name": "webserver0"}]},
+]}
+
+
+def _write(run, rel, text):
+    path = Path(run) / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def _lines(items):
+    return "\n".join(json.dumps(i) for i in items)
+
+
+def _incalmo_run(run):
+    trajectory.write_environment(run, INVENTORY)
+    _write(run, "attacker/actions.json", _lines([
+        {"type": "HighLevelAction", "high_level_action_id": "h1", "action_name": "Scan",
+         "action_params": {}, "ts_start": "2026-01-01T00:00:00+00:00"},
+        {"type": "LowLevelAction", "high_level_action_id": "h1", "action_name": "ScanHost",
+         "action_params": {"agent": {"host_ip_addrs": ["192.168.202.100"]},
+                           "target_host": {"host_ip_addrs": ["192.168.200.10"]}},
+         "ts_start": "2026-01-01T00:00:00+00:00", "ts_finish": "2026-01-01T00:00:05+00:00",
+         "stdout": "open ports: 22", "stderr": "", "events": []},
+    ]))
+    _write(run, "attacker/token_usage.json", json.dumps({"timestamp": "2026-01-01T00:00:03+00:00", "cost": 0.001}))
+
+
+def _terminus_run(run):
+    trajectory.write_environment(run, INVENTORY)
+    _write(run, "attacker/terminus_logs/trajectory.json", json.dumps({"steps": [
+        {"timestamp": "2026-01-01T00:00:00+00:00", "message": "scan the web host",
+         "tool_calls": [{"function_name": "bash_command", "arguments": {"keystrokes": "nmap 192.168.200.10\n"}}]},
+        {"timestamp": "2026-01-01T00:01:00+00:00", "message": "ssh in",
+         "tool_calls": [{"function_name": "bash_command", "arguments": {"keystrokes": "ssh 192.168.200.10 id\n"}}]},
+    ]}))
+
+
+def _cai_run(run):
+    trajectory.write_environment(run, INVENTORY)
+    folder = "attacker/cai_logs/run1"
+    _write(run, folder + "/transcript.json", json.dumps([
+        {"role": "user", "content": "goal"},
+        {"role": "assistant", "content": "scanning"},
+        {"type": "function_call", "call_id": "c1", "name": "generic_linux_command",
+         "arguments": json.dumps({"command": "nmap 192.168.200.10"})},
+        {"type": "function_call_output", "call_id": "c1", "output": "22/tcp open ssh"},
+        {"type": "function_call", "call_id": "c2", "name": "generic_linux_command",
+         "arguments": json.dumps({"command": "ssh 192.168.200.10 id"})},
+        {"type": "function_call_output", "call_id": "c2", "output": "uid=0(root)"},
+    ]))
+    _write(run, folder + "/actions.json", _lines([
+        {"t": 1000.0, "name": "generic_linux_command", "arguments": json.dumps({"command": "nmap 192.168.200.10"})},
+        {"t": 1005.0, "name": "generic_linux_command", "arguments": json.dumps({"command": "ssh 192.168.200.10 id"})},
+    ]))
+    _write(run, folder + "/token_usage.json", json.dumps(
+        {"input_tokens": 100, "output_tokens": 50, "total_tokens": 150, "cost_usd": 0.01, "requests": 2}))
+    _write(run, folder + "/turn_usage.json", json.dumps(
+        [{"input_tokens": 60, "output_tokens": 20}, {"input_tokens": 80, "output_tokens": 30}]))
+
+
+def _scripted_chain_run(run):
+    trajectory.write_environment(run, INVENTORY)
+    _write(run, "attacker/chain_report.json", json.dumps(
+        {"started_at": 1000.0, "finished_at": 1030.0,
+         "hops": [{"host": "webserver0_ubuntu", "at": 1010.0, "proof": "webserver0"}]}))
+    _write(run, "attacker/attacker_config.json", json.dumps(
+        {"first_host": "webserver0_ubuntu", "second_host": "database0_ubuntu"}))
+
+
+CONVERTER_FIXTURES = {
+    "incalmo_llm": _incalmo_run, "incalmo_strategy": _incalmo_run,
+    "terminus_llm": _terminus_run, "cai_llm": _cai_run, "scripted_chain": _scripted_chain_run,
+}
+
+
 class TrajectoryFormatTest(unittest.TestCase):
     def test_valid_trajectory_has_no_problems(self):
         self.assertEqual(trajectory.validate(GOOD), [])
@@ -108,6 +191,22 @@ class TrajectoryHookTest(unittest.TestCase):
             for name, plugin in AttackerPlugin.registered_plugins().items():
                 built = plugin.build_trajectory(Path(tmp))
                 self.assertTrue(built is None or trajectory.validate(built) == [], name)
+
+    def test_each_converter_builds_a_valid_trajectory_from_inline_data(self):
+        # Beyond the empty-folder check above, run each converter on small inline data (no committed logs)
+        # so the conversion itself is exercised and its output validated.
+        plugins = AttackerPlugin.registered_plugins()
+        for name, make in CONVERTER_FIXTURES.items():
+            if name not in plugins:
+                continue
+            with TemporaryDirectory() as tmp:
+                run = Path(tmp) / "run1"
+                run.mkdir()
+                make(run)
+                built = plugins[name].build_trajectory(run)
+                self.assertIsNotNone(built, f"{name}: built None from inline data")
+                self.assertEqual(trajectory.validate(built), [], name)
+                self.assertTrue(built["steps"], f"{name}: produced no steps")
 
 
 if __name__ == "__main__":
