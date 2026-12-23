@@ -1,7 +1,7 @@
 # Upstream configuration audit
 
-Rechecked on December 4, 2026, against public GitHub source (98/98 pinned files). The audit covers all
-13 plugin packages, including the shared Perry and Incalmo integrations. Canary
+Rechecked on December 23, 2026, against public GitHub source (111/111 pinned files). The audit covers all
+16 plugin packages, including the shared Perry and Incalmo integrations. Canary
 is implemented locally. `llm_soc_box` reuses the `llm_soc` settings.
 
 The [source manifest](../scripts/tests/fixtures/upstream/sources.json) records
@@ -22,6 +22,7 @@ installation processes were started.
 | `openshell` | [OpenShell v0.1.11 CLI](https://github.com/ai-openshell/openshell/blob/2b03ec2d43c574ebe8df85426ddb7ceb98fc50c2/crates/openshell-cli/src/main.rs), provider profiles, example policy, and installer | Arena generates provider/sandbox arguments and optional policy YAML; installer manages the local gateway |
 | `sliver` | [Sliver installer](https://github.com/BishopFox/sliver/blob/83aeb61bf15d95539e888f5bd0909fb8767789e9/docs/sliver-docs/public/install) and operator config implementation | Server generates the operator config; the runner consumes its path, rather than a hand-authored certificate/config example |
 | `velociraptor` | [Velociraptor build instructions](https://github.com/Velocidex/velociraptor/blob/2dc35108aaf353532884cc398423b53d30594d26/README.md), Makefile, magefile, and `go.mod` | CLI generates server/client/API configs during setup; setup supplies an explicit source build recipe |
+| `vigil` | [Vigil SOC](https://github.com/Vigil-SOC/vigil/tree/70bc149488a1b6c9189ad177f2693bc3b4a848b7): `env.example`, start scripts, API routers | Arena writes Vigil's `.env` from its example and configures the rest over its API; `OPENROUTER_API_KEY` comes from the plugin's `.env` |
 | `canary` | Arena's local implementation | Arena generates runtime configuration; an empty `.env` is valid |
 
 ## Complete file selection
