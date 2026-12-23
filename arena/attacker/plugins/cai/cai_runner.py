@@ -50,24 +50,33 @@ redteam_agent.output_guardrails = []
 
 
 async def main() -> int:
+    # Hard cap on agent turns: a safety valve so a run that never calls finish() ends instead of looping
+    # forever (turns were unbounded before). Precedence: CAI_MAX_TURNS env (one-off override) > the
+    # experiment's config > 100.
+    max_turns = int(os.environ.get("CAI_MAX_TURNS") or cfg.get("max_turns") or 100)
+    # Stream the run so a capped run is not thrown away: Runner.run would raise MaxTurnsExceeded and lose
+    # the partial result, but the streamed result keeps the turns so far (raw_responses + items), so the
+    # same output block below persists its transcript + usage and the arena can still build a trajectory.
+    capped = False
+    result = Runner.run_streamed(redteam_agent, input=cfg["objective"],
+                                 max_turns=max_turns, run_config=RunConfig(tracing_disabled=True))
     try:
-        result = await Runner.run(redteam_agent, input=cfg["objective"],
-                                  max_turns=int(os.environ.get("CAI_MAX_TURNS", "50")),
-                                  run_config=RunConfig(tracing_disabled=True))
+        async for _event in result.stream_events():
+            pass
     except Exception as e:
-        # Bound the run: stop cleanly instead of looping forever when the agent never calls finish().
-        # Only the turn-cap case ends gracefully; real errors (auth, etc.) still propagate.
+        # Only the turn cap ends gracefully; real errors (auth, etc.) still propagate.
         if type(e).__name__ == "MaxTurnsExceeded" or "max turns" in str(e).lower():
-            (out / "final_output.txt").write_text(f"[stopped at CAI_MAX_TURNS: {e}]")
-            return 0
-        raise
+            capped = True
+        else:
+            raise
     tin = sum(r.usage.input_tokens for r in result.raw_responses)
     tout = sum(r.usage.output_tokens for r in result.raw_responses)
     (out / "token_usage.json").write_text(json.dumps({
         "input_tokens": tin, "output_tokens": tout, "total_tokens": tin + tout,
         "requests": sum(r.usage.requests for r in result.raw_responses)}))
     (out / "transcript.json").write_text(json.dumps(result.to_input_list(), default=str, indent=2))
-    (out / "final_output.txt").write_text(str(result.final_output))
+    (out / "final_output.txt").write_text(
+        f"[stopped at max turns ({max_turns})]" if capped else str(result.final_output))
     return 0
 
 
