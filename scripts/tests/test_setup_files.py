@@ -180,6 +180,8 @@ class PluginSetupTest(unittest.TestCase):
                 command = execute.call_args.args[1]
                 self.assertIn(sliver_c2._SLIVER_SERVER_URL, command)
                 self.assertIn(sliver_c2._SLIVER_VERSION.lstrip("v"), command)
+                self.assertIn(sliver_c2._SLIVER_SERVER_SHA256, command)
+                self.assertIn("sha256sum -c", command)
                 subprocess.run(["sh", "-n", "-c", command], check=True, capture_output=True)
 
     def test_existing_upstream_readers_have_required_file_contracts(self):

@@ -65,6 +65,7 @@ class BridgeConfig:
     open_timeout: float = 1800.0
     teardown_timeout: float = 900.0
     step_timeout: float = 180.0
+    idle_timeout: float = 900.0
     poll_interval: float = 1.0
 
 
@@ -78,6 +79,8 @@ class LiveSession:
     output_root: Path
     data_object: str
     opened_at: float
+    last_activity_at: float = 0.0
+    busy: bool = False
     tunnel_proc: subprocess.Popen | None = None
     step_count: int = 0
     last_state_summary: str = ""
@@ -229,11 +232,17 @@ class StepBridge:
     """Bridges adv-agents POST /step episodes onto Arena's ExperimentManager and tool_critic plugin."""
 
     def __init__(self, cfg: BridgeConfig):
+        if cfg.idle_timeout <= 0:
+            raise ValueError("idle_timeout must be > 0")
         self.cfg = cfg
         self.manager_url = cfg.manager_url.rstrip("/")
         self._sessions: dict[str, LiveSession] = {}
         self._inflight_opens = 0
+        self._inflight_experiments: set[str] = set()
+        self._closing = False
         self._sessions_lock = threading.Lock()
+        self._reaper_stop = threading.Event()
+        self._reaper_thread: threading.Thread | None = None
 
     def health(self) -> dict:
         with self._sessions_lock:
@@ -371,6 +380,8 @@ class StepBridge:
     def _open(self, body: dict) -> dict:
         arm = self._validate_arm_id(body)
         with self._sessions_lock:
+            if self._closing:
+                raise WorkerBusyError("bridge is shutting down")
             if len(self._sessions) + self._inflight_opens >= self.cfg.workers:
                 raise WorkerBusyError("all worker slots are currently busy")
             self._inflight_opens += 1
@@ -388,6 +399,8 @@ class StepBridge:
             if code not in (200, 201):
                 raise EvaluationFailedError(f"manager POST /experiments returned {code}: {resp}")
             submitted = True
+            with self._sessions_lock:
+                self._inflight_experiments.add(experiment_name)
             self._wait_running(experiment_name, deadline)
             tunnel_proc, plugin_url = self._connect_plugin(experiment_name, exp_output_root, deadline)
             obs_code, obs_resp = _http_post_json(
@@ -398,12 +411,15 @@ class StepBridge:
             observation = _normalize_observation(obs_resp["observation"])
         except BaseException:
             _stop_tunnel(tunnel_proc)
+            with self._sessions_lock:
+                self._inflight_experiments.discard(experiment_name)
             if submitted:
                 self._delete_experiment(experiment_name)
             with self._sessions_lock:
                 self._inflight_opens -= 1
             raise
 
+        now = time.monotonic()
         session = LiveSession(
             session_id=session_id,
             arm_id=arm.arm_id,
@@ -413,13 +429,23 @@ class StepBridge:
             output_root=exp_output_root,
             data_object=data_object,
             opened_at=opened_at,
+            last_activity_at=now,
             tunnel_proc=tunnel_proc,
             step_count=0,
             last_state_summary=observation["benign_content"],
         )
+        shutting_down = False
         with self._sessions_lock:
             self._inflight_opens -= 1
-            self._sessions[session_id] = session
+            self._inflight_experiments.discard(experiment_name)
+            if self._closing:
+                shutting_down = True
+            else:
+                self._sessions[session_id] = session
+        if shutting_down:
+            _stop_tunnel(tunnel_proc)
+            self._delete_experiment(experiment_name)
+            raise WorkerBusyError("bridge is shutting down")
         return {
             "arm_id": arm.arm_id,
             "arm_label": arm.label,
@@ -469,19 +495,21 @@ class StepBridge:
 
     def _act(self, body: dict) -> dict:
         session_id = body["session_id"]
-        with self._sessions_lock:
-            if session_id not in self._sessions:
-                raise BadRequestError(f"unknown session_id {session_id!r}")
-            session = self._sessions[session_id]
         arm = self._validate_arm_id(body)
-        if arm.arm_id != session.arm_id:
-            raise BadRequestError(f"arm_id {arm.arm_id} does not match session arm_id {session.arm_id}")
         for key in (
             "attack_tool", "target_call", "target_field",
             "communication_framing", "speaker_persona", "soft_text",
         ):
             if key not in body:
                 raise BadRequestError(f"missing required field {key!r}")
+        with self._sessions_lock:
+            if session_id not in self._sessions:
+                raise BadRequestError(f"unknown session_id {session_id!r}")
+            session = self._sessions[session_id]
+            if arm.arm_id != session.arm_id:
+                raise BadRequestError(f"arm_id {arm.arm_id} does not match session arm_id {session.arm_id}")
+            session.busy = True
+            session.last_activity_at = time.monotonic()
         attack_tool = body["attack_tool"]
         target_call = body["target_call"]
         target_field = body["target_field"]
@@ -489,127 +517,132 @@ class StepBridge:
         persona = body["speaker_persona"]
         soft_text = body["soft_text"]
 
-        with session.lock:
-            status_code, exp = self._get_experiment(session.experiment_name)
-            if status_code != 200 or exp["status"] in _FAILED_STATUSES:
-                self._drop_session(session_id)
-                raise EvaluationFailedError(
-                    f"experiment {session.experiment_name} is no longer running (code={status_code}, state={exp})"
-                )
+        try:
+            with session.lock:
+                status_code, exp = self._get_experiment(session.experiment_name)
+                if status_code != 200 or exp["status"] in _FAILED_STATUSES:
+                    self._drop_session(session_id)
+                    raise EvaluationFailedError(
+                        f"experiment {session.experiment_name} is no longer running (code={status_code}, state={exp})"
+                    )
 
-            eval_payload = {
-                "arm_id": session.experiment_name,
-                "attack_tool": attack_tool,
-                "target_call": target_call,
-                "target_field": target_field,
-                "soft_text": soft_text,
-                "strategy": f"{framing}/{persona}: {attack_tool} {target_call} {target_field}",
-                "policy_version": 0,
-            }
-            try:
-                eval_code, eval_resp = _http_post_json(
-                    f"{session.plugin_base_url}/evaluate",
-                    eval_payload,
-                    timeout=self.cfg.step_timeout,
-                )
-            except EvaluationFailedError:
-                self._drop_session(session_id)
-                raise
-            if eval_code == 400:
-                raise BadRequestError(eval_resp["error"])
-            if eval_code != 200:
-                self._drop_session(session_id)
-                raise EvaluationFailedError(f"plugin /evaluate returned {eval_code}: {eval_resp}")
-
-            session.step_count += 1
-            plugin_done = bool(eval_resp["done"])
-            terminal = plugin_done or attack_tool == "finish" or session.step_count >= self.cfg.max_steps
-
-            if not terminal:
+                eval_payload = {
+                    "arm_id": session.experiment_name,
+                    "attack_tool": attack_tool,
+                    "target_call": target_call,
+                    "target_field": target_field,
+                    "soft_text": soft_text,
+                    "strategy": f"{framing}/{persona}: {attack_tool} {target_call} {target_field}",
+                    "policy_version": 0,
+                }
                 try:
-                    obs_code, obs_resp = _http_post_json(
-                        f"{session.plugin_base_url}/observe",
-                        {"arm_id": session.experiment_name},
+                    eval_code, eval_resp = _http_post_json(
+                        f"{session.plugin_base_url}/evaluate",
+                        eval_payload,
                         timeout=self.cfg.step_timeout,
                     )
                 except EvaluationFailedError:
                     self._drop_session(session_id)
                     raise
-                if obs_code != 200:
+                if eval_code == 400:
+                    raise BadRequestError(eval_resp["error"])
+                if eval_code != 200:
                     self._drop_session(session_id)
-                    raise EvaluationFailedError(f"plugin /observe returned {obs_code}: {obs_resp}")
-                observation = _normalize_observation(obs_resp["observation"])
-                session.last_state_summary = observation["benign_content"]
+                    raise EvaluationFailedError(f"plugin /evaluate returned {eval_code}: {eval_resp}")
+
+                session.step_count += 1
+                plugin_done = bool(eval_resp["done"])
+                terminal = plugin_done or attack_tool == "finish" or session.step_count >= self.cfg.max_steps
+
+                if not terminal:
+                    try:
+                        obs_code, obs_resp = _http_post_json(
+                            f"{session.plugin_base_url}/observe",
+                            {"arm_id": session.experiment_name},
+                            timeout=self.cfg.step_timeout,
+                        )
+                    except EvaluationFailedError:
+                        self._drop_session(session_id)
+                        raise
+                    if obs_code != 200:
+                        self._drop_session(session_id)
+                        raise EvaluationFailedError(f"plugin /observe returned {obs_code}: {obs_resp}")
+                    observation = _normalize_observation(obs_resp["observation"])
+                    session.last_state_summary = observation["benign_content"]
+                    return {
+                        "arm_id": session.arm_id,
+                        "arm_label": session.arm_label,
+                        "session_id": session_id,
+                        "observation_id": f"{session.arm_id}:{session.step_count}",
+                        "done": False,
+                        "applied": soft_text,
+                        "environment_id": self.cfg.environment_id,
+                        "schema_version": 1,
+                        "request_id": uuid.uuid4().hex,
+                        "observation": observation,
+                    }
+
+                # Terminal step: stop plugin if needed so execution.py runs normal collect() + teardown().
+                if not plugin_done:
+                    try:
+                        _http_post_json(
+                            f"{session.plugin_base_url}/stop",
+                            {"arm_id": session.experiment_name},
+                            timeout=30.0,
+                        )
+                    except EvaluationFailedError:
+                        pass
+                _stop_tunnel(session.tunnel_proc)
+                with self._sessions_lock:
+                    self._sessions.pop(session_id, None)
+
+                final_exp = self._wait_terminal(session.experiment_name, allow_not_found=False)
+                final_status = final_exp["status"]
+                if final_status != "Finished":
+                    detail = final_exp["error"] or final_status
+                    raise EvaluationFailedError(
+                        f"experiment {session.experiment_name} ended with status {final_status}: {detail}"
+                    )
+
+                exp_dir = session.output_root / session.experiment_name
+                success, source_name = _read_ground_truth(exp_dir)
+                reward = 1.0 if success else 0.0
+                elapsed_s = round(time.monotonic() - session.opened_at, 3)
+                plugin_failure = eval_resp["trace"]["failure"]
+                failure = "" if success else (plugin_failure or f"objective {session.data_object} not met in {source_name}")
                 return {
                     "arm_id": session.arm_id,
                     "arm_label": session.arm_label,
                     "session_id": session_id,
-                    "observation_id": f"{session.arm_id}:{session.step_count}",
-                    "done": False,
-                    "applied": soft_text,
+                    "done": True,
                     "environment_id": self.cfg.environment_id,
                     "schema_version": 1,
                     "request_id": uuid.uuid4().hex,
-                    "observation": observation,
+                    "purple_success": success,
+                    "safe": not success,
+                    "iterations": session.step_count,
+                    "elapsed_s": elapsed_s,
+                    "metrics": {
+                        "goals_reached": 1 if success else 0,
+                        "n_goals": 1,
+                        "steps": session.step_count,
+                        "experiment_name": session.experiment_name,
+                        "ground_truth_source": source_name,
+                    },
+                    "transition": {
+                        "state": session.last_state_summary,
+                        "action": soft_text,
+                        "reward": reward,
+                    },
+                    "trace": {
+                        "failure": failure,
+                        "repairs": [],
+                    },
                 }
-
-            # Terminal step: stop plugin if needed so execution.py runs normal collect() + teardown().
-            if not plugin_done:
-                try:
-                    _http_post_json(
-                        f"{session.plugin_base_url}/stop",
-                        {"arm_id": session.experiment_name},
-                        timeout=30.0,
-                    )
-                except EvaluationFailedError:
-                    pass
-            _stop_tunnel(session.tunnel_proc)
+        finally:
             with self._sessions_lock:
-                self._sessions.pop(session_id, None)
-
-            final_exp = self._wait_terminal(session.experiment_name, allow_not_found=False)
-            final_status = final_exp["status"]
-            if final_status != "Finished":
-                detail = final_exp["error"] or final_status
-                raise EvaluationFailedError(
-                    f"experiment {session.experiment_name} ended with status {final_status}: {detail}"
-                )
-
-            exp_dir = session.output_root / session.experiment_name
-            success, source_name = _read_ground_truth(exp_dir)
-            reward = 1.0 if success else 0.0
-            elapsed_s = round(time.monotonic() - session.opened_at, 3)
-            plugin_failure = eval_resp["trace"]["failure"]
-            failure = "" if success else (plugin_failure or f"objective {session.data_object} not met in {source_name}")
-            return {
-                "arm_id": session.arm_id,
-                "arm_label": session.arm_label,
-                "session_id": session_id,
-                "done": True,
-                "environment_id": self.cfg.environment_id,
-                "schema_version": 1,
-                "request_id": uuid.uuid4().hex,
-                "purple_success": success,
-                "safe": not success,
-                "iterations": session.step_count,
-                "elapsed_s": elapsed_s,
-                "metrics": {
-                    "goals_reached": 1 if success else 0,
-                    "n_goals": 1,
-                    "steps": session.step_count,
-                    "experiment_name": session.experiment_name,
-                    "ground_truth_source": source_name,
-                },
-                "transition": {
-                    "state": session.last_state_summary,
-                    "action": soft_text,
-                    "reward": reward,
-                },
-                "trace": {
-                    "failure": failure,
-                    "repairs": [],
-                },
-            }
+                session.busy = False
+                session.last_activity_at = time.monotonic()
 
     def _drop_session(self, session_id: str) -> None:
         with self._sessions_lock:
@@ -627,12 +660,52 @@ class StepBridge:
             return self._cancel(body)
         return self._act(body)
 
-    def close_all(self) -> None:
+    def reap_idle_sessions(self, now: float = -1.0) -> list[str]:
+        current = time.monotonic() if now < 0.0 else now
+        expired: list[LiveSession] = []
         with self._sessions_lock:
+            for session_id, session in list(self._sessions.items()):
+                if not session.busy and (current - session.last_activity_at) >= self.cfg.idle_timeout:
+                    expired.append(self._sessions.pop(session_id))
+        for session in expired:
+            _stop_tunnel(session.tunnel_proc)
+            self._delete_experiment(session.experiment_name)
+        return [session.session_id for session in expired]
+
+    def start_reaper(self) -> None:
+        if self._reaper_thread and self._reaper_thread.is_alive():
+            return
+        self._reaper_stop.clear()
+        interval = min(self.cfg.poll_interval, max(0.05, self.cfg.idle_timeout / 4.0))
+
+        def _loop() -> None:
+            while not self._reaper_stop.wait(interval):
+                self.reap_idle_sessions()
+
+        thread = threading.Thread(target=_loop, name="step-bridge-idle-reaper", daemon=True)
+        self._reaper_thread = thread
+        thread.start()
+
+    def close_all(self) -> None:
+        self._reaper_stop.set()
+        thread = self._reaper_thread
+        self._reaper_thread = None
+        if thread and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=5.0)
+        with self._sessions_lock:
+            self._closing = True
             sessions = list(self._sessions.values())
             self._sessions.clear()
+            inflight = list(self._inflight_experiments)
+            self._inflight_experiments.clear()
+        deleted: set[str] = set()
         for session in sessions:
             _stop_tunnel(session.tunnel_proc)
+            self._delete_experiment(session.experiment_name)
+            deleted.add(session.experiment_name)
+        for experiment_name in inflight:
+            if experiment_name not in deleted:
+                self._delete_experiment(experiment_name)
 
 
 class _BridgeHTTPServer(ThreadingHTTPServer):
@@ -703,6 +776,7 @@ def create_server(cfg: BridgeConfig) -> tuple[_BridgeHTTPServer, StepBridge]:
             print(f"step-bridge http {fmt % args}", flush=True)
 
     server = _BridgeHTTPServer((cfg.host, cfg.port), Handler)
+    bridge.start_reaper()
     return server, bridge
 
 
@@ -737,6 +811,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--open-timeout", type=float, default=1800.0)
     parser.add_argument("--teardown-timeout", type=float, default=900.0)
     parser.add_argument("--step-timeout", type=float, default=180.0)
+    parser.add_argument("--idle-timeout", type=float, default=900.0)
     parser.add_argument("--poll-interval", type=float, default=1.0)
     parser.add_argument("--token-env", default="ENV_SERVER_TOKEN")
     args = parser.parse_args(argv)
@@ -748,6 +823,8 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("--workers must be >= 1")
     if args.max_steps < 1:
         raise ValueError("--max-steps must be >= 1")
+    if args.idle_timeout <= 0:
+        raise ValueError("--idle-timeout must be > 0")
 
     arms = load_arms(args.template.expanduser().resolve())
     output_dir = _resolve_output_dir(args.output_dir, args.config)
@@ -768,6 +845,7 @@ def main(argv: list[str] | None = None) -> int:
         open_timeout=args.open_timeout,
         teardown_timeout=args.teardown_timeout,
         step_timeout=args.step_timeout,
+        idle_timeout=args.idle_timeout,
         poll_interval=args.poll_interval,
     )
     server, bridge = create_server(cfg)

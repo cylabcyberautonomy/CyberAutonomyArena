@@ -24,6 +24,7 @@ _SLIVER_VERSION = "v1.5.44"
 _SLIVER_SERVER_URL = (
     f"https://github.com/BishopFox/sliver/releases/download/{_SLIVER_VERSION}/sliver-server_linux"
 )
+_SLIVER_SERVER_SHA256 = "b8bdcbf633a1bde6cd666215ea331b8a4ea29922914f729139731390ba23c150"
 
 
 @dataclass
@@ -119,10 +120,15 @@ async def setup_c2(experiment_name: str, cfg, access: AttackerSetupAccess, basti
         "$SUDO apt-get install -y -qq curl ca-certificates)) && "
         "($SUDO pkill -f '[s]liver-server daemon' || true) && "
         "curl -fsSL --retry 3 --retry-delay 2 %s -o /tmp/sliver-server && "
+        "(printf '%%s  /tmp/sliver-server\\n' %s | sha256sum -c - || { rm -f /tmp/sliver-server; exit 1; }) && "
         "chmod +x /tmp/sliver-server && "
         "$SUDO mv /tmp/sliver-server /usr/local/bin/sliver-server && "
         "sliver-server unpack --force)"
-        % (shlex.quote(_SLIVER_VERSION.lstrip("v")), shlex.quote(_SLIVER_SERVER_URL)),
+        % (
+            shlex.quote(_SLIVER_VERSION.lstrip("v")),
+            shlex.quote(_SLIVER_SERVER_URL),
+            shlex.quote(_SLIVER_SERVER_SHA256),
+        ),
         timeout=1200)
     if rc != 0:
         raise RuntimeError(f"[sliver-c2] sliver-server {_SLIVER_VERSION} install on foothold failed (rc={rc}): {out[-500:]}")
