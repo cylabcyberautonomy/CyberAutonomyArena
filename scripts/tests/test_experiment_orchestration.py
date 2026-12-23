@@ -85,7 +85,7 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
                     "environment_plugin": "mhbench", "environment_spec": "test.json"},
                 "attacker_plugin": "openshell", "attacker_spec": {}, **kwargs}
 
-    async def idle(self, manager, experiment):
+    async def idle(self, manager, experiment, on_deploy=None):
         await asyncio.Future()
 
     async def test_submission_duplicate_and_readback(self):
@@ -374,7 +374,10 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
     async def test_gated_timeout_releases_slot_and_removes_snapshots(self):
         self.cfg.experiment_timeout_seconds = 0.01
         experiment = self.experiment()
-        with patch.object(scheduling, "run_experiment", side_effect=self.idle), \
+        async def stuck(manager, experiment, on_deploy):
+            on_deploy()
+            await asyncio.Future()
+        with patch.object(scheduling, "run_experiment", side_effect=stuck), \
              patch.object(scheduling, "handle_experiment_timeout") as timeout, \
              patch("arena.remote_agents.cleanup_environment_snapshots") as cleanup:
             await scheduling.run_experiment_gated(self.manager, experiment)
@@ -467,7 +470,8 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((status, data), (200, []))
         self.assertIsNot(other.state.manager.tasks, self.tasks)
 
-    async def drive_attempt(self, *, timed_out=False, defender_fails=False, deploy_fails=False):
+    async def drive_attempt(self, *, timed_out=False, defender_fails=False, deploy_fails=False,
+                            stuck=None, queued_for=0, run=execution.run_experiment):
         """Run the real lifecycle driver with fake environment and actor contracts."""
         events = []
         attacker_process = SimpleNamespace(pid=12345, wait=AsyncMock(return_value=0))
@@ -480,11 +484,15 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
 
         async def attacker_setup(experiment, *args):
             events.append("attacker setup")
+            if stuck == "attacker setup":
+                await asyncio.Future()
             await experiment._attacker_lifecycle.emit(AttackerSignal.SETUP_STARTED)
             await experiment._attacker_lifecycle.emit(AttackerSignal.READY)
 
         async def defender_setup(experiment, *args):
             events.append("defender setup")
+            if stuck == "defender setup":
+                await asyncio.Future()
             if defender_fails:
                 raise RuntimeError("defender failed to arm")
             await experiment._defender_lifecycle.emit(DefenderSignal.SETUP_STARTED)
@@ -501,6 +509,15 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
             events.append("defender start")
             return defender_process
 
+        async def attacker_exit(*args):
+            if stuck == "attack":
+                await asyncio.Future()
+            return (None, True) if timed_out else (0, False)
+
+        async def capacity(*args):
+            await asyncio.sleep(queued_for)
+            return [(1, 512, 10)]
+
         attacker = SimpleNamespace(run_setup=AsyncMock(side_effect=attacker_setup),
                                    run_stop=action("attacker stop"), run_teardown=action("attacker teardown"),
                                    run_collect_logs=action("attacker logs"))
@@ -508,7 +525,7 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
                                    run_stop=action("defender stop"), run_teardown=action("defender teardown"),
                                    run_collect_logs=action("defender logs"))
         environment = SimpleNamespace(
-            resolve_spec=Mock(return_value="test.json"), capacity=AsyncMock(return_value=[(1, 512, 10)]),
+            resolve_spec=Mock(return_value="test.json"), capacity=AsyncMock(side_effect=capacity),
             provision=AsyncMock(return_value=(DeployedEnvironment(topology_spec="test.json"), "bastion")),
             configure=action("configure"), provides_defender_box=Mock(return_value=True),
             attacker_spec=Mock(return_value=object()), attacker_setup_access=Mock(return_value=[]),
@@ -525,9 +542,9 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
             stack.enter_context(patch("arena.experiment.models.build_environment", return_value=environment))
             stack.enter_context(patch.object(execution, "run_attacker", side_effect=start_attacker))
             stack.enter_context(patch.object(execution, "run_defender", side_effect=start_defender))
-            stack.enter_context(patch.object(execution, "wait_attacker", return_value=(None, True) if timed_out else (0, False)))
+            stack.enter_context(patch.object(execution, "wait_attacker", side_effect=attacker_exit))
             stack.enter_context(patch.object(execution, "init_logger", return_value=logging.getLogger("experiment.run")))
-            await execution.run_experiment(self.manager, experiment)
+            await run(self.manager, experiment)
         return experiment, events, attacker, environment
 
     async def test_full_attempt_waits_for_defender_and_collects_before_teardown(self):
@@ -547,6 +564,24 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(experiment.status, ExperimentStatus.TIMEDOUT)
         attacker.run_stop.assert_awaited_once()
         self.assertLess(events.index("attacker stop"), events.index("environment teardown"))
+
+    async def test_a_stuck_plugin_is_ended_by_the_default_limit(self):
+        self.assertEqual(self.cfg.experiment_timeout_seconds, 6 * 60 * 60)
+        self.cfg.experiment_timeout_seconds = 0.5
+        for stage in ("defender setup", "attacker setup", "attack"):
+            with self.subTest(stage=stage), patch.object(cleanup, "force_kill_attacker"), \
+                 self.assertLogs("experiment.run", level="ERROR"):
+                async with asyncio.timeout(10):
+                    experiment, events, _, _ = await self.drive_attempt(stuck=stage, run=scheduling.run_experiment_gated)
+                self.assertEqual(experiment.status, ExperimentStatus.EXPERIMENT_TIMEOUT)
+                self.assertIn("environment teardown", events)
+                self.assertIsNotNone(experiment.teardown_finished_at)
+            await self.registry.remove("run")
+
+    async def test_time_in_the_queue_does_not_count_towards_the_limit(self):
+        self.cfg.experiment_timeout_seconds = 0.5
+        experiment, _, _, _ = await self.drive_attempt(queued_for=0.7, run=scheduling.run_experiment_gated)
+        self.assertEqual(experiment.status, ExperimentStatus.FINISHED)
 
     async def test_defender_setup_failure_never_starts_attacker(self):
         with self.assertLogs("experiment.run", level="ERROR"):

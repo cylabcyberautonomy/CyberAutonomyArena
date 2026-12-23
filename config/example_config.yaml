@@ -60,8 +60,9 @@ max_retries: 3
 
 # ---- Timeouts ----------------------------------------------------------------
 # attacker_timeout_seconds: 2700        # real wall-clock cap on the attacker (scored TimedOut); unset = no cap
-# experiment_timeout_seconds: 7200      # overall cap on the WHOLE run (provision -> ... -> teardown); unset = no cap.
-#                                       # Safety backstop for a total hang: aborts + tears down (ExperimentTimedOut),
+experiment_timeout_seconds: 21600       # overall cap on each attempt (provision -> ... -> teardown); unset = 6 hours, null = no cap.
+#                                       # Time spent queued for machines does not count. Raise it for longer runs.
+#                                       # Safety backstop for a stuck plugin: aborts + tears down (ExperimentTimedOut),
 #                                       # distinct from attacker_timeout_seconds (which is a scored attacker cap).
 defender_ready_timeout_seconds: 1800    # max time for a defender to finish arming
 # ansible_verbosity: 0                  # 0-4 (-vvvv); also reads $ANSIBLE_VERBOSITY

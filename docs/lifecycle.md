@@ -39,7 +39,11 @@ one piece of cross-system timing that matters: the defender-readiness handshake.
    stray-VM cleanup (e.g. sweeping decoy VMs before the network teardown) is the environment's job, done
    as the first step of its own teardown.
 
-Terminal states: `Finished`, `Error`, `TimedOut`, `Blocked`. The environment emits its own signal stream
+Every attempt also has an overall limit, `experiment_timeout_seconds` (6 hours unless configured, `null` for none),
+counted from the start of provisioning. When a plugin gets stuck in any stage, the arena stops the attempt, tears it
+down as usual, and marks it `ExperimentTimedOut`. An experiment that keeps its range (`teardown: false`) keeps it.
+
+Terminal states: `Finished`, `Error`, `TimedOut`, `ExperimentTimedOut`, `Blocked`. The environment emits its own signal stream
 (`DEPLOYING/DEPLOYED/CONFIGURING/CONFIGURED/TEARING_DOWN/TORN_DOWN` + failed-with-reason) so the arena can
 track and surface per-stage status.
 
