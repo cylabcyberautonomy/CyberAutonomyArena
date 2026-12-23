@@ -28,7 +28,7 @@ cloud credentials, plugin checkouts, or LLM API keys.
 | `scripts/tests/test_remote_recovery.py` | Failure, cancellation, persisted range ownership, and restart cleanup | Restart forgets a range whose teardown failed or repeats teardown of a completed range |
 | `scripts/tests/test_repository_inputs.py` | Private configuration staging and redaction | A fresh clone loses private configuration or cleanup overwrites an original file |
 | `scripts/tests/test_chain_smoke.py` | Deterministic chain validation and environment receipts | A live-run verifier accepts missing lateral movement or defender response |
-| `scripts/tests/test_remind_to_merge.py` | Reminders on approved pull requests | An unapproved pull request gets a reminder, or one is reminded every day |
+| `scripts/tests/test_remind_to_merge.py` | Reminders on open pull requests | An unapproved pull request is asked to be merged, or one is reminded every day |
 | `scripts/tests/test_legacy_config.py` | Older arena config files | A deployed config stops loading, a legacy value is dropped or overrides a current one, or a typo is silently accepted |
 | `scripts/tests/test_environment_config.py` | Explicit environment config options and parallel orchestration on one installed checkout | An environment omits its config-path contract, a lifecycle command falls back to a shared config, or one worker blocks or overwrites another worker's inputs |
 
@@ -81,10 +81,15 @@ on a new integration.
 [Merge reminders](../.github/workflows/merge-reminders.yml) runs on weekdays and comments on pull requests that were
 approved at least a day ago and are still open, then again every three days. It mentions the author, or the approvers
 when the author cannot merge, and names conflicts, failing checks and commits made after the approval. It never
-merges. Converting a pull request to a draft stops its reminders. To preview the comments without posting them:
+merges.
+
+Open pull requests that are not approved get a comment too, on the same schedule, counted from the last commit or
+review. It asks the maintainer named in the workflow to approve the pull request, have feedback applied, or close it.
+
+Converting a pull request to a draft stops its reminders. To preview the comments without posting them:
 
 ```sh
-python3 scripts/remind_to_merge.py --repository cylabcyberautonomy/CyberAutonomyArena
+python3 scripts/remind_to_merge.py --repository cylabcyberautonomy/CyberAutonomyArena --maintainer lakshmi-adiga
 ```
 
 ## Running locally
