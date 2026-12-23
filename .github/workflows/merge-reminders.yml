@@ -1,7 +1,6 @@
 name: Merge reminders
 
-# Comments on open pull requests: approved ones to be merged, the others to be decided on by the maintainer.
-# It never merges, approves or closes anything.
+# Comments on pull requests that are approved but still open. It never merges anything.
 on:
   schedule:
     - cron: "23 14 * * 1-5"
@@ -28,6 +27,6 @@ jobs:
           persist-credentials: false
 
       - name: Remind
-        run: python3 scripts/remind_to_merge.py --maintainer lakshmi-adiga --post
+        run: python3 scripts/remind_to_merge.py --post
         env:
           GH_TOKEN: ${{ github.token }}

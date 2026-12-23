@@ -20,9 +20,8 @@ def ago(**time):
 def pull(**changes):
     review = {"state": "APPROVED", "submittedAt": ago(days=2), "author": {"login": "reviewer"}, "commit": {"oid": "head"}}
     return {"number": 7, "isDraft": False, "reviewDecision": "APPROVED", "mergeable": "MERGEABLE", "headRefOid": "head",
-            "createdAt": ago(days=9),
             "author": {"login": "writer", "__typename": "User"}, "latestOpinionatedReviews": {"nodes": [review]},
-            "commits": {"nodes": [{"commit": {"committedDate": ago(days=3), "statusCheckRollup": {"state": "SUCCESS"}}}]},
+            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]},
             "comments": {"nodes": []}, **changes}
 
 
@@ -40,7 +39,7 @@ class MergeReminderTest(unittest.TestCase):
             posted.append((arguments[2], text))
             return ""
         with patch.object(remind, "gh", gh), redirect_stdout(StringIO()):
-            remind.main(["--repository", "owner/name", "--maintainer", "boss", *(["--post"] if post else [])])
+            remind.main(["--repository", "owner/name", *(["--post"] if post else [])])
         return posted
 
     def comment(self, login="github-actions", **time):
@@ -63,45 +62,16 @@ class MergeReminderTest(unittest.TestCase):
         self.assertNotIn("@dependabot", body)
 
     def test_what_blocks_the_merge_is_named(self):
-        failing = {"nodes": [{"commit": {"committedDate": ago(days=3), "statusCheckRollup": {"state": "FAILURE"}}}]}
+        failing = {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]}
         [(_, body)] = self.run_script([pull(mergeable="CONFLICTING", commits=failing, headRefOid="newer")])
         for text in ("conflicts", "checks are failing", "new commits since it was approved"):
             self.assertIn(text, body)
 
-    def test_drafts_and_recent_activity_are_left_alone(self):
+    def test_only_approved_and_waiting_pull_requests_are_reminded(self):
         fresh = pull()
         fresh["latestOpinionatedReviews"]["nodes"][0]["submittedAt"] = ago(hours=2)
-        pushed = self.undecided()
-        pushed["commits"]["nodes"][0]["commit"]["committedDate"] = ago(hours=2)
         self.assertEqual(self.run_script([
-            fresh, pushed, self.undecided(createdAt=ago(hours=2)), pull(isDraft=True),
-            self.undecided(isDraft=True), self.undecided("CHANGES_REQUESTED", submitted=ago(hours=2))]), [])
-
-    def undecided(self, state=None, submitted=None, **changes):
-        reviews = [{"state": state, "submittedAt": submitted or ago(days=2), "author": {"login": "boss"},
-                    "commit": {"oid": "head"}}] if state else []
-        return pull(reviewDecision=state, latestOpinionatedReviews={"nodes": reviews}, **changes)
-
-    def test_the_maintainer_is_asked_to_decide_on_the_others(self):
-        for item, expected in [
-                (self.undecided(), "Please approve it, have feedback applied, or close it."),
-                (self.undecided("CHANGES_REQUESTED"), "changes requested here have not been made"),
-                (self.undecided("CHANGES_REQUESTED", headRefOid="newer"), "new commits since changes were requested"),
-                (self.undecided(author={"login": "boss", "__typename": "User"}), "your pull request is not approved")]:
-            with self.subTest(expected=expected):
-                [(_, body)] = self.run_script([item])
-                self.assertIn("@boss", body)
-                self.assertIn(expected, body)
-                self.assertNotIn("@writer", body)
-        [(_, body)] = self.run_script([self.undecided(mergeable="CONFLICTING")])
-        self.assertIn("conflicts", body)
-
-    def test_an_approval_does_not_wait_for_the_last_decision_reminder(self):
-        earlier = self.comment(days=2)
-        earlier["nodes"][0]["body"] = remind.DECISION_MARKER
-        self.assertEqual(self.run_script([self.undecided(comments=earlier)]), [])
-        [(_, body)] = self.run_script([pull(comments=earlier)])
-        self.assertIn("@writer this pull request is approved", body)
+            fresh, pull(isDraft=True), pull(reviewDecision="CHANGES_REQUESTED"), pull(reviewDecision=None)]), [])
 
     def test_reminders_repeat_after_three_days(self):
         self.assertEqual(self.run_script([pull(comments=self.comment(days=2))]), [])
