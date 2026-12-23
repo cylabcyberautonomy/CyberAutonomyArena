@@ -82,10 +82,11 @@ class DefenderPlugin(BaseModel):
         """REQUIRED (unless you override start()). Launch the reactive-loop process and return it."""
         raise NotImplementedError(f"{type(self).__name__} must implement run() or override start()")
 
+    @abstractmethod
     async def setup(self, experiment, cfg: ExperimentManagerConfig,
                     bastion_ip: Optional[str] = None, access=None) -> "PreparedDefender":
-        """OPTIONAL. Arm the defender and block until it is actually armed, then return the baton. Default: nothing to arm."""
-        return PreparedDefender()
+        """REQUIRED. Arm the defender and block until it is actually armed, then return the baton. There is no default: returning reports the defender ready."""
+        ...
 
     async def start(
         self,

@@ -1,7 +1,7 @@
 """Catch plugin code the arena never calls, so a plugin cannot be reported ready without doing its work.
 
 Velociraptor once deployed itself in provision_box(), a hook the arena had stopped calling. The base setup()
-did nothing, so the defender was reported ready with nothing installed. These checks read every registered
+then did nothing, so the defender was reported ready with nothing installed. These checks read every registered
 plugin, so a new plugin is covered without being added to a list.
 """
 import ast
@@ -107,9 +107,9 @@ def signature_problems(cls, base):
 
 
 def readiness_problems(cls, base):
-    """A defender that inherits setup() is reported armed without arming anything."""
+    """A defender without its own setup() cannot be created, so an experiment that selects it is rejected."""
     if "setup" in vars(base) and cls.setup is base.setup:
-        return ["does not implement setup(), so the arena reports it ready before it has done anything. "
+        return ["does not implement setup(), so no experiment can use it. "
                 "Install and arm in setup(), and return only once that has worked"]
     return []
 
@@ -138,6 +138,10 @@ class PluginLifecycleTest(unittest.TestCase):
                 continue
             with self.subTest(plugin=name):
                 self.assertEqual(readiness_problems(cls, base), [])
+
+    def test_defender_base_has_no_default_setup(self):
+        """A default setup() would report a defender ready that never armed."""
+        self.assertIn("setup", plugin_bases()["defender"].__abstractmethods__)
 
 
 class ChecksCatchMistakesTest(unittest.TestCase):
