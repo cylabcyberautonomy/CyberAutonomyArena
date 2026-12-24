@@ -98,6 +98,7 @@ ENVIRONMENT_OPERATIONS = {
     "resolve_spec", "list_specs", "capacity", "provision", "configure", "collect", "teardown",
     "attacker_spec", "defender_spec", "attacker_setup_access", "defender_setup_access",
     "provides_defender_box", "program_ingress", "handle_env_request", "clean_slate", "seal",
+    "attacker_destinations",
 }
 
 

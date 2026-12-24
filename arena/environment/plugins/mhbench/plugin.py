@@ -119,16 +119,23 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         from .collect import collect_environment
         await collect_environment(experiment, cfg)
 
+    def _egress_policy(self, settings):
+        from .config import RuntimeEgressPolicy
+        raw_policy = settings.experiment_defaults.get("runtime_egress")
+        return RuntimeEgressPolicy.model_validate(raw_policy) if raw_policy is not None else self.runtime_egress
+
+    def attacker_destinations(self, cfg):
+        policy = self._egress_policy(Settings.load(cfg))
+        return None if policy is None else [item.model_dump(mode="json") for item in policy.attacker_destinations]
+
     async def seal(self, experiment, cfg):
         import asyncio
         import json
         import subprocess
         from .deployer import topology_of
         from ....experiment_log import output_root
-        from .config import RuntimeEgressPolicy
         settings = Settings.load(cfg)
-        raw_policy = settings.experiment_defaults.get("runtime_egress")
-        policy = RuntimeEgressPolicy.model_validate(raw_policy) if raw_policy is not None else self.runtime_egress
+        policy = self._egress_policy(settings)
         if policy is None:
             return
         command = [str(settings.interpreter()), str(Path(__file__).with_name("egress.py")),

@@ -13,6 +13,7 @@ from ..defender import run_defender
 from ..defender.lifecycle import (
     DefenderLifecycle, DefenderSignal, DefenderCommand, signal_recorder as _defender_signal_recorder,
 )
+from ..attacker.model_access import check_experiment as check_model_access
 from ..environment import DeployedEnvironment, EnvironmentSignal, EnvironmentCommand
 from ..experiment_log import init_logger, output_root
 from .cleanup import teardown, handle_failure, close_env_actions
@@ -61,6 +62,7 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment, on_
             topology_spec=await asyncio.to_thread(experiment.environment.resolve_spec, cfg),
         )
         await registry.update(experiment)
+        await asyncio.to_thread(check_model_access, experiment, cfg)
         vm_specs = check_capacity(await experiment.environment.capacity(experiment, cfg))
 
         def _record_reservation(res) -> None:
