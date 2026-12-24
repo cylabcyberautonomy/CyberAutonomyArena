@@ -3,23 +3,51 @@
 `<!-- methods: attacker -->` becomes a table of the methods in that role's base class.
 `<!-- plugins: attacker -->` becomes a table of that role's plugins.
 A link that leaves docs/, such as ../README.md, opens the file on GitHub.
-The system map is built into the site.
 """
 import ast
-import os
 from pathlib import Path
 import posixpath
 import re
-import sys
 
-sys.path.insert(0, str(Path(__file__).parent))
-import build_system_map  # noqa: E402
-
-ROOT = build_system_map.ROOT
+ROOT = Path(__file__).resolve().parents[1]
+ROLES = ("environment", "attacker", "defender")
+MAX_DESCRIPTION = 100
 MARKER = re.compile(r"<!-- (methods|plugins): (\w+) -->")
 OUTSIDE_LINK = re.compile(r"\]\((\.\./[^)#\s]+)(#[^)\s]*)?\)")
 # Used by the arena or by other code, never written by a plugin author.
 NOT_FOR_PLUGINS = {"get_plugin", "registered_plugins", "handle_env_request"}
+
+
+def registered_classes(path):
+    """Yield each class in a file that registers a plugin, with its config_type."""
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.ClassDef):
+            for keyword in node.keywords:
+                if keyword.arg == "config_type" and isinstance(keyword.value, ast.Constant):
+                    yield keyword.value.value, node
+
+
+def collect_plugins(root=ROOT):
+    """Return {role: [[name, description], ...]}. Raise a ValueError listing every plugin without a usable description."""
+    plugins, problems = {}, []
+    for role in ROLES:
+        found = []
+        for path in sorted((root / "arena" / role / "plugins").glob("*/*.py")):
+            for name, node in registered_classes(path):
+                description = (ast.get_docstring(node) or "").split("\n")[0].strip().rstrip(".")
+                where = f"{path.relative_to(root)}:{node.lineno}"
+                if not description:
+                    problems.append(f"{where}: {role} plugin {name!r} has no description. Add a docstring to class "
+                                    f"{node.name}; its first line is shown on the system map")
+                elif len(description) > MAX_DESCRIPTION:
+                    problems.append(f"{where}: the first docstring line of {role} plugin {name!r} has "
+                                    f"{len(description)} characters. Shorten it to {MAX_DESCRIPTION} for the system "
+                                    "map and put the rest after a blank line")
+                found.append([name, description])
+        plugins[role] = sorted(found)
+    if problems:
+        raise ValueError("\n".join(problems))
+    return plugins
 
 
 def _cell(text):
@@ -66,7 +94,7 @@ def methods_table(role):
 
 def plugins_table(role):
     rows = ["| Plugin | Description |", "| --- | --- |"]
-    return "\n".join(rows + [f"| `{name}` | {_cell(text)} |" for name, text in build_system_map.collect_plugins()[role]])
+    return "\n".join(rows + [f"| `{name}` | {_cell(text)} |" for name, text in collect_plugins()[role]])
 
 
 def expand(markdown, page):
@@ -74,8 +102,8 @@ def expand(markdown, page):
     tables = {"methods": methods_table, "plugins": plugins_table}
 
     def fill(match):
-        if match[2] not in build_system_map.ROLES:
-            raise ValueError(f"docs/{page}: {match[0]} must name one of {', '.join(build_system_map.ROLES)}")
+        if match[2] not in ROLES:
+            raise ValueError(f"docs/{page}: {match[0]} must name one of {', '.join(ROLES)}")
         return tables[match[1]](match[2])
 
     def outside(match):
@@ -100,14 +128,3 @@ def on_page_markdown(markdown, page, **_):
         return expand(markdown, page.file.src_uri)
     except ValueError as error:
         _stop(error)
-
-
-def on_post_build(config, **_):
-    try:
-        page = build_system_map.build(build_system_map.PAGE.read_text(), build_system_map.collect_plugins(),
-                                      os.environ.get("GITHUB_SHA", "local copy")[:12])
-    except ValueError as error:
-        _stop(error)
-    output = Path(config["site_dir"]) / "system-map" / "index.html"
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(page)

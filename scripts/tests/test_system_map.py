@@ -1,11 +1,13 @@
 """The published system map must list every plugin, with a description taken from the code."""
+import re
 import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from build_system_map import PAGE, build, collect_plugins  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+from docs_hooks import collect_plugins, expand  # noqa: E402
 
 from arena.attacker import AttackerPlugin  # noqa: E402
 from arena.defender import DefenderPlugin  # noqa: E402
@@ -30,11 +32,25 @@ class SystemMapTest(unittest.TestCase):
                            if cls.__module__.startswith("arena.")}
                 self.assertEqual({name for name, _ in plugins[role]}, shipped)
 
-    def test_new_plugin_appears_on_the_page(self):
-        plugins = self.collect('class New(Base, config_type="new_one"):\n    """Does </script> & more."""\n')
-        page = build(PAGE.read_text(), plugins, "abc123")
-        self.assertIn('["new_one", "Does \\u003c/script> & more"]', page)
-        self.assertIn("commit abc123.", page)
+    def test_new_plugin_is_collected(self):
+        self.assertEqual(self.collect('class New(Base, config_type="new_one"):\n    """Does a thing."""\n')["attacker"],
+                         [["new_one", "Does a thing"]])
+
+    def test_the_page_lists_the_plugins_of_every_role(self):
+        page = expand((ROOT / "docs" / "system-map.md").read_text(), "system-map.md")
+        for role, plugins in collect_plugins().items():
+            for name, _ in plugins:
+                self.assertIn(f"| `{name}` |", page, role)
+
+    def test_the_stages_only_light_up_boxes_and_arrows_that_exist(self):
+        script = (ROOT / "docs" / "assets" / "system-map.js").read_text()
+        ids = {name: set(re.findall(r"\b(\w+):\[", script[script.index(f"const {name}="):].split("\n};")[0]))
+               for name in ("N", "E")}
+        stages = re.findall(r"^\['.*','([\w ]+)','([\w ]*)'\],?$", script[script.index("const S="):], re.M)
+        self.assertEqual(len(stages), 9)
+        for boxes, arrows in stages:
+            self.assertLessEqual(set(boxes.split()), ids["N"])
+            self.assertLessEqual(set(arrows.split()), ids["E"])
 
     def test_missing_description_says_where_to_add_it(self):
         with self.assertRaisesRegex(ValueError, r"example/plugin\.py:1: attacker plugin 'new_one' .*docstring to class New"):
