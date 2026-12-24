@@ -125,7 +125,7 @@ async def setup_c2(experiment_name: str, cfg, access: AttackerSetupAccess, basti
 
     await _ssh_run(access,
         'SS="$(command -v sliver-server 2>/dev/null || echo /root/sliver-server)"; '
-        "pgrep -f 'sliver-server daemon' >/dev/null || "
+        "pgrep -f '[s]liver-server daemon' >/dev/null || "
         '(setsid "$SS" daemon >/var/log/sliver-server.log 2>&1 < /dev/null &)', timeout=120)
 
     rc0, out0 = await _ssh_run(access,

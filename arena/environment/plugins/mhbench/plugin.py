@@ -180,8 +180,8 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         """Remove the dynamically-added decoy VMs on this experiment's networks before the network teardown.
 
         A decoy is a server tagged arena_dynamic_host (the add_host path) or unprefixed (the legacy
-        actuator), on one of this experiment's networks. A failure is only logged here, because leftovers() checks
-        afterwards that nothing remains."""
+        actuator), on one of this experiment's networks. leftovers() does not know the names of legacy decoys, so a
+        failure here must raise."""
         if env_backend(cfg).cloud_backend == "gcp":
             return  # MHBench's own teardown reaps GCP decoys
         import asyncio
@@ -204,11 +204,7 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
                 conn.compute.delete_server(server, ignore_missing=True)
                 conn.compute.wait_for_delete(server, wait=120)
 
-        try:
-            await asyncio.get_event_loop().run_in_executor(None, _sync)
-        except Exception as error:  # noqa: BLE001
-            from ....experiment_log import log
-            log(experiment.experiment_name, f"Removing the decoy machines failed: {error}")
+        await asyncio.get_event_loop().run_in_executor(None, _sync)
 
     # -- dynamic topology mutation (defender-driven, during the run) ------------------------------
     def supports_dynamic_topology(self) -> bool:
@@ -285,9 +281,11 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         if lc:
             lc.emit(EnvironmentSignal.TEARING_DOWN)
         # Sweep stray decoy VMs first, so the network teardown below does not abort on a security group in use.
-        await self._teardown_dynamic_hosts(experiment, cfg)
         try:
-            await teardown_environment(experiment, cfg)
+            try:
+                await self._teardown_dynamic_hosts(experiment, cfg)
+            finally:
+                await teardown_environment(experiment, cfg)
         except Exception as e:  # noqa: BLE001
             if lc:
                 lc.emit(EnvironmentSignal.FAILED, str(e))

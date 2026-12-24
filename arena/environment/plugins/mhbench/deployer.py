@@ -30,7 +30,7 @@ def _mhbench_error(action: str, returncode: int, mhbench_log: Path) -> RuntimeEr
         lines = [ln.rstrip() for ln in mhbench_log.read_text(errors="replace").splitlines() if ln.strip()]
         err_lines = [ln for ln in lines if _EXC_RE.match(ln.strip())]
         detail = (err_lines[-1] if err_lines else lines[-1]).strip()
-    except Exception:
+    except (OSError, IndexError):
         pass
     detail = f": {detail}" if detail else ""
     return RuntimeError(f"MHBench {action} failed (exit {returncode}){detail} (see {mhbench_log})")

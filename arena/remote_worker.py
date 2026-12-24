@@ -15,7 +15,7 @@ import traceback
 import tempfile
 
 from .remote import encode
-from . import secret_environment as secrets
+from . import plugin_leftovers, secret_environment as secrets
 
 
 def execution_evidence(cfg, name, role):
@@ -216,6 +216,7 @@ async def agent_run(payload, directory, problems):
     experiment._env_action_token = payload.get("env_action_token")
     experiment._env_action_box_port = payload.get("env_action_port")
     process = None
+    before = await asyncio.to_thread(plugin_leftovers.snapshot)
     try:
         installation = asyncio.create_task(asyncio.to_thread(install_plugin, plugin, cfg))
         try:
@@ -269,6 +270,16 @@ async def agent_run(payload, directory, problems):
                 except Exception as error:
                     traceback.print_exc()
                     problems.append(f"the {role}'s own cleanup failed: {error}")
+                finally:
+                    # Whatever the plugin forgot goes too, so its cleanup is never trusted to be complete.
+                    try:
+                        removed = await asyncio.to_thread(plugin_leftovers.remove, before)
+                        if removed:
+                            print(f"The {role}'s teardown() left these running; the arena removed them: "
+                                  f"{', '.join(removed)}", flush=True)
+                    except Exception as error:
+                        traceback.print_exc()
+                        problems.append(f"removing what the {role} left behind failed: {error}")
 
 
 async def agent(payload, directory):
@@ -397,6 +408,8 @@ def main():
         extras = [("worker.log", context / "worker.log")] if context else []
         secrets.export_artifacts(Path(payload["directory"]), sys.stdout.buffer, extras)
         return
+    if mode == "agent":
+        os.environ[plugin_leftovers.MARK] = path.parent.name
     with repository_lease(payload):
         secrets.initialize(path.parent, payload)
         if mode == "environment":

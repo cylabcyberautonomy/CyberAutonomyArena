@@ -74,7 +74,12 @@ ones, and not the arena-injected defender keys like `defender_env_spec`).
 plugin that lacks a required step, takes its arguments in another order, or overrides a `run_*` framework method. Bases
 have no do-nothing defaults: a plugin with nothing to do writes the step with a docstring that says why. `Finished` is
 only given to a run that kept every guarantee (`arena/experiment/guarantees.py`; list in `docs/lifecycle.md`). Put a new
-guarantee in the code; use a test or CI check alone only for what the code cannot enforce.
+guarantee in the code; use a test or CI check alone only for what the code cannot enforce. When you find a mistake that
+any plugin could make, do not only fix the plugins that have it: prevent it for future plugins, first in the arena's
+code, second with a CI rule that scans every plugin (`scripts/tests/test_plugin_cleanup_rules.py`).
+
+After a plugin's `teardown()`, the VM worker removes whatever the plugin still has running on that VM
+(`arena/plugin_leftovers.py`). Write `teardown()` anyway: it alone knows about other machines and system services.
 
 **Plugin self-containment.** Machinery used by *all* plugins of a type goes on the base class; machinery
 used by a *subset* is **copied into each** plugin (not put on the base, which would foist it on plugins

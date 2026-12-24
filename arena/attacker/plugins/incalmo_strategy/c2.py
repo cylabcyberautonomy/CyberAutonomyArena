@@ -69,7 +69,7 @@ def _close_master(access: AttackerSetupAccess, ctl: str) -> None:
     try:
         subprocess.run(_ssh_to_foothold(access, ctl) + ["-O", "exit"],
                        timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception:
+    except subprocess.TimeoutExpired:
         pass
     try:
         os.unlink(ctl)
@@ -364,7 +364,7 @@ async def _wait_until_ready(c2c_url: str) -> None:
             await writer.wait_closed()
             if response.startswith(b"HTTP/"):
                 return
-        except Exception:
+        except (OSError, asyncio.TimeoutError):
             pass
         await asyncio.sleep(POLL_INTERVAL)
     raise TimeoutError(f"C2 server at {c2c_url} did not become ready within {STARTUP_TIMEOUT}s")
