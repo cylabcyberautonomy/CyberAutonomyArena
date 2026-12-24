@@ -286,6 +286,10 @@ in `setup()`, then ingests telemetry and executes actions during the run. Subcla
 Existing:
 - `plugins/llm_soc/` — an LLM SOC that ingests env telemetry (Falco/Sysflow) from its per-experiment box
   ES and dispatches LLM agents to act (restore a host, block a C2 IP) in response.
+- `plugins/vigil/` — [Vigil SOC](https://github.com/Vigil-SOC/vigil), an agentic AI SOC, installed unmodified on the
+  box by its own scripts. `runner.py` (stdlib) turns Falco alerts into Vigil findings; Vigil triages and investigates
+  them. `approvals: "record"` (default) only records the response actions Vigil proposes; `"always_approve"` executes
+  them on the victims over the scoped SSH access, overriding Vigil's reviewer. See the plugin's `README.md`.
 - `plugins/canary/` — a lightweight checks-only defender for integration testing (no decoys, no LLM).
 - `plugins/deception/` — a decoy/honeypot defender: deploys decoy VMs and plants honey-credentials
   (static + reactive strategies), reacting to box-ES telemetry. **In a separate repo that is not yet
@@ -357,7 +361,8 @@ a key or parse the topology yourself.
 
 **Box ES (telemetry).** A telemetry-consuming defender stands up a per-experiment Elasticsearch on the
 env-provided box and tunnels to it. The machinery (`prepare_box_es` + the tunnel helpers +
-`box_es_install.sh`) is **copied into each telemetry defender** (`llm_soc`/`deception`/`prompt_injection`)
+`box_es_install.sh`) is **copied into each telemetry defender** (`llm_soc`/`deception`/`prompt_injection`;
+`vigil` runs on the box and copies only the scripts)
 — it is per-plugin, not a base method, so `canary`/other defenders don't inherit it. Call it in
 `setup()` (before the arming that reads the box ES); it injects `es_url` into the baton the config reads.
 
