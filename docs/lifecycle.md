@@ -65,6 +65,7 @@ anything that went wrong in `violations`.
 | Each side has its own key, for its own machines only, and no key or defender address appears in what the attacker is told | The attempt fails before any setup |
 | `Ready` follows a completed setup and `Running` follows `Ready` | The attempt fails |
 | The attacker is ready and the defender is running immediately before the attack starts | The attack never starts |
+| A requested [egress restriction](runtime-egress.md) is applied before that check | The attack never starts |
 | The defender runs until the attack is over | The attack is stopped and the attempt fails |
 | The attacker ends with a known exit code | The attempt fails |
 | Both sides stop, all logs are copied, and the cloud lists nothing left of the range | The run ends as `Error`, with its results kept |

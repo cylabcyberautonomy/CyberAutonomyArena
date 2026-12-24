@@ -554,6 +554,7 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
                 DefenderSetupAccess(name=name, host=host, ssh_key=str(self.root / "defender_key"))
                 for name, host in (("web0", "10.0.1.1"), ("box", "10.0.9.9"))]),
             collect=action("host logs"), teardown=action("environment teardown"),
+            seal=action("seal egress"), attacker_destinations=Mock(return_value=None),
         )
         if deploy_fails:
             environment.provision.side_effect = RuntimeError("provision failed")
@@ -576,6 +577,8 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         experiment, events, attacker, environment = await self.drive_attempt()
         self.assertEqual(experiment.status, ExperimentStatus.FINISHED)
         self.assertLess(events.index("defender ready"), events.index("attacker start"))
+        self.assertLess(events.index("defender ready"), events.index("seal egress"))
+        self.assertLess(events.index("seal egress"), events.index("attacker start"))
         self.assertLess(events.index("attacker start"), events.index("defender stop"))
         self.assertLess(events.index("host logs"), events.index("environment teardown"))
         self.assertLess(events.index("defender logs"), events.index("environment teardown"))
@@ -585,6 +588,38 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(result["experiment"]["certified"], True)
         self.assertEqual(result["experiment"]["violations"], [])
         self.assertIsNotNone(experiment.teardown_finished_at)
+
+    async def test_failed_egress_sealing_never_starts_the_attacker(self):
+        def break_seal(environment, *_):
+            environment.seal.side_effect = RuntimeError("egress failed")
+        with self.assertLogs("experiment.run", level="ERROR"):
+            experiment, events, attacker, environment = await self.drive_attempt(change=break_seal)
+        self.assertEqual(experiment.status, ExperimentStatus.ERROR)
+        self.assertNotIn("attacker start", events)
+        environment.teardown.assert_awaited_once()
+        self.assertIsNotNone(experiment.teardown_finished_at)
+
+    async def test_an_attacker_whose_model_is_not_listed_is_refused_before_anything_is_built(self):
+        def cut_off(environment, attacker, defender, processes):
+            environment.attacker_destinations.return_value = []
+            attacker.model_urls = Mock(return_value=["https://192.0.2.1"])
+        with self.assertLogs("experiment.run", level="ERROR"):
+            experiment, events, attacker, environment = await self.drive_attempt(change=cut_off)
+        self.assertEqual(experiment.status, ExperimentStatus.ERROR)
+        self.assertIn("192.0.2.1/32", experiment.error)
+        environment.capacity.assert_not_awaited()
+        environment.provision.assert_not_awaited()
+        self.assertNotIn("attacker setup", events)
+
+    async def test_a_defender_that_sealing_stops_is_found_before_the_attack(self):
+        def seal_stops_defender(environment, attacker, defender, processes):
+            async def seal(*args):
+                defender.run_check.side_effect = RuntimeError("the defender stopped")
+            environment.seal = seal
+        with self.assertLogs("experiment.run", level="ERROR"):
+            experiment, events, *_ = await self.drive_attempt(change=seal_stops_defender)
+        self.assertEqual(experiment.status, ExperimentStatus.ERROR)
+        self.assertNotIn("attacker start", events)
 
     async def test_attacker_timeout_stops_actor_and_finishes_teardown(self):
         experiment, events, attacker, environment = await self.drive_attempt(timed_out=True)

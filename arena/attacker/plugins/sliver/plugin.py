@@ -52,6 +52,10 @@ class SliverLLMAttacker(RunConfig, AttackerPlugin, config_type="sliver_llm"):
         """A sample baton with Sliver C2 coordinates for offline tests."""
         return SliverPreparedC2(operator_cfg="/tmp/operator.cfg", listener_addr="192.0.2.1:8443")
 
+    def model_urls(self, environment) -> list[str]:
+        # The runner uses the OpenAI client for every model.
+        return [self.api_base or environment.get("OPENAI_BASE_URL") or "https://api.openai.com"]
+
     def box_request(self, cfg=None) -> AttackerBoxRequest:
         """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""
         return AttackerBoxRequest(vcpus=8, ram_gb=32)
