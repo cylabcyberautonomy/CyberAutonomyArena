@@ -4,6 +4,7 @@ from __future__ import annotations
 from .config import Settings, RunConfig
 from .config import env_backend  # env-layer backend settings
 
+import json
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING, Literal, Optional
 
@@ -58,13 +59,13 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         self, experiment: "Experiment", cfg: ExperimentManagerConfig
     ) -> list[tuple[int, int, int]]:
         from .capacity import count_vm_specs
-        from .deployer import resolve_topology_path, _kali_ip_from_spec, _defender_box_host
+        from .deployer import resolve_topology_path, place_defender_box, _kali_ip_from_spec
         topology_path = resolve_topology_path(self.environment_spec, cfg)
         if experiment.attacker is not None and not _kali_ip_from_spec(topology_path):
             raise ValueError("The environment topology must provide an attacker box")
-        if experiment.defender is not None and not _defender_box_host(topology_path):
-            raise ValueError("The environment topology must provide a defender box")
-        return await count_vm_specs(topology_path, Settings.load(cfg).directory(),
+        topology = place_defender_box(json.loads(topology_path.read_text()),
+                                      self.requested_defender_box(experiment, cfg))
+        return await count_vm_specs(topology, Settings.load(cfg).directory(),
                                     flavor_cpu_cost=(env_backend(cfg).gcp_flavor_cpu_cost or None),
                                     config_file=str(Settings.load(cfg).runtime_config_path()))
 
@@ -119,7 +120,7 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         import asyncio
         import json
         import subprocess
-        from .deployer import resolve_topology_path
+        from .deployer import topology_of
         from ....experiment_log import output_root
         from .config import RuntimeEgressPolicy
         settings = Settings.load(cfg)
@@ -128,7 +129,9 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         if policy is None:
             return
         command = [str(settings.interpreter()), str(Path(__file__).with_name("egress.py")),
-                   str(settings.runtime_config_path()), str(resolve_topology_path(self.environment_spec, cfg)),
+                   str(settings.runtime_config_path()),
+                   # The experiment's own copy: only it has the defender's box, whose subnet must stay reserved.
+                   str(topology_of(experiment.experiment_name, self.environment_spec, cfg)),
                    experiment.experiment_name, policy.model_dump_json()]
         result = await asyncio.to_thread(subprocess.run, command, capture_output=True, text=True,
                                          timeout=900, cwd=str(settings.directory()))
@@ -186,17 +189,13 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         return str(scoped_key_directory(cfg, deployed.project_name) / "defender_key")
 
     # -- generic infra guarantees (defender box) --------------------------------------------------
-    def _mgmt_internal_ip(self, cfg: ExperimentManagerConfig) -> str:
-        # The management host's internal IP is constant across runs. Reuse the gcp_relay_ip default.
-        return env_backend(cfg).gcp_relay_ip
-
     def defender_box(self, deployed, cfg: ExperimentManagerConfig):
         from .deployer import defender_box_spec
         from ....defender.env_spec import DefenderBox
         return defender_box_spec(deployed, cfg)
 
     def provides_defender_box(self, deployed, cfg: ExperimentManagerConfig) -> bool:
-        """Whether a real, isolated defender box exists (the topology declared a defender_subnet)."""
+        """Whether the experiment's topology has the box its defender declared."""
         from .deployer import defender_box_spec
         return defender_box_spec(deployed, cfg) is not None
 

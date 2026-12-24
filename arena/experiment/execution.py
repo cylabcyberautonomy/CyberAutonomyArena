@@ -110,13 +110,13 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> 
         if deploy_slot_held:
             manager.deploy_buffer.release()   # release the deploy slot on any exit before configure started
 
-    # Interface-contract validation (the arena's job). A configured defender requires a defender box.
+    # Interface-contract validation (the arena's job). A configured defender requires the box it declared.
     if experiment.defender is not None and not await asyncio.to_thread(
             experiment.environment.provides_defender_box, experiment.deployed_environment, cfg):
         await handle_failure(manager,
             experiment,
-            "Interface contract violated: a defender is configured but the environment provides no "
-            "defender box. Use a defender-capable (instrumented) environment, or remove the defender.",
+            "Interface contract violated: a defender is configured but the environment built no "
+            "defender box. Use an environment that builds the box a defender declares, or remove the defender.",
         )
         return
 

@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from arena.defender.env_spec import DefenderBoxRequest
+from arena.environment.plugins.mhbench import deployer
 from arena.environment.plugins.mhbench.egress import plan
 from arena.environment.plugins.mhbench.plugin import MHBenchEnvironment
 from arena.environment.plugins.mhbench.config import RuntimeEgressPolicy, Settings
@@ -110,6 +112,30 @@ class RuntimeSealTest(unittest.IsolatedAsyncioTestCase):
                 run.return_value = SimpleNamespace(returncode=1, stdout="", stderr="cloud refused")
                 with self.assertRaisesRegex(RuntimeError, "attacker execution was refused"):
                     await plugin.seal(experiment, cfg)
+
+    async def test_the_limits_cover_the_box_the_defender_declared(self):
+        """The shared topology has no box. The experiment's copy does, so its subnet cannot be made an exception."""
+        example = Path(__file__).resolve().parents[2] / "examples/chain_2hosts_remote_smoke.json"
+        shared = deployer.place_defender_box(json.loads(example.read_text()), None)
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "topology.json").write_text(json.dumps(shared))
+            settings = SimpleNamespace(experiment_defaults={"runtime_egress": {}},
+                interpreter=lambda: Path("/mhbench/python"), directory=lambda: root,
+                runtime_config_path=lambda: root / "config.yaml", input_path=lambda name: root / name)
+            cfg = SimpleNamespace(output_dir=root)
+            with patch.object(Settings, "load", return_value=settings), \
+                    patch("subprocess.run", return_value=SimpleNamespace(returncode=0, stdout="{}", stderr="")) as run:
+                deployer.write_experiment_topology(
+                    "boxed", "topology.json", DefenderBoxRequest(vcpus=2, ram_gb=8, disk_gb=20), cfg)
+                await MHBenchEnvironment(environment_spec="topology.json").seal(
+                    SimpleNamespace(experiment_name="boxed"), cfg)
+            sealed = json.loads(Path(run.call_args.args[0][3]).read_text())
+        native = {"backend": "gcp", "management": {"cidr": "10.0.1.0/24", "host_ip": "10.0.1.10"},
+                  "gcp": {"project": "test-project", "zone": "test-zone"}}
+        box = next(s for n in sealed["networks"] for s in n["subnets"] if s["name"] == "defender_subnet")
+        with self.assertRaisesRegex(ValueError, "overlaps"):
+            plan(sealed, native, "boxed", {"attacker_destinations": [{"cidr": box["cidr"], "ports": [9200]}]})
 
 
 if __name__ == "__main__":
