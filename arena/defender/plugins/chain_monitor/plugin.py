@@ -14,6 +14,8 @@ from ....experiment_log import output_root
 
 
 class ChainMonitorDefender(RunConfig, DefenderPlugin, config_type="chain_monitor"):
+    """Pairs with scripted_chain for smoke tests."""
+
     type: Literal["chain_monitor"] = "chain_monitor"
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "target_host", "poll_seconds"})

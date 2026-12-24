@@ -59,7 +59,10 @@ class PreparedLLMSOC(PreparedDefender):
 
 
 class LLMSOCDefenderPlugin(RunConfig, DefenderPlugin, config_type="llm_soc"):
-    """Wraps Perry's LLM-SOC-analyst strategies. FalcoLLM restores a confirmed host. FalcoLLMC2Block blocks its C2 IP."""
+    """LLM analysts who restore hosts or block C2 addresses.
+
+    Wraps Perry's LLM-SOC-analyst strategies. FalcoLLM restores a confirmed host. FalcoLLMC2Block blocks its C2 IP.
+    """
 
     type: Literal["llm_soc"]
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "strategy", "llm_model"})

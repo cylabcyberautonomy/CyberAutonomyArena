@@ -59,6 +59,8 @@ _DEFAULT_ALLOW_CIDRS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 
 
 class OpenShellAttacker(RunConfig, AttackerPlugin, config_type="openshell"):
+    """A coding agent inside NVIDIA OpenShell."""
+
     type: Literal["openshell"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset(

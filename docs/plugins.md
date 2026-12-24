@@ -15,10 +15,14 @@ including an empty set when the adapter generates configuration.
 Inherit `PluginRunConfig` for typed runtime options. `adapter_defaults` contains only
 integration options; map native aliases with `runtime_config_paths` instead of giving
 them independent defaults. Hydra discovers plugin choices through the public registries.
+Start the plugin class with a docstring. Its first line, up to 100 characters, describes the plugin on the
+[system map](https://cylabcyberautonomy.github.io/CyberAutonomyArena/system-map/), which is rebuilt after every merge to `master`.
 The class subclasses the system's base and passes a `config_type`:
 
 ```python
 class MyAttacker(AttackerPlugin, config_type="my_attacker"):
+    """One line that describes the plugin on the system map."""
+
     type: Literal["my_attacker"]
     # ... pydantic config fields ...
 ```
