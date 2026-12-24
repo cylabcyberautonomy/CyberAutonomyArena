@@ -110,6 +110,10 @@ Run the full suite with project dependencies installed using
 experiment lifecycles without SSH, cloud resources, or LLM calls.
 See [testing Arena changes](docs/testing.md) for CI and regression coverage.
 
+**Documentation site.** `docs/` is published with MkDocs (`mkdocs.yml`). `scripts/docs_hooks.py` fills the method and
+plugin tables from the code. `docs/first-plugin.md` is run by `scripts/tests/test_docs_site.py`, so update it when the
+plugin contract changes. Add a new page to `nav`. Check with `uv run --group docs mkdocs build --strict`.
+
 ## Layout
 
 ```
@@ -241,15 +245,15 @@ class MyAttacker(AttackerPlugin, config_type="my_attacker"):
     @classmethod
     def ui_schema(cls) -> PluginUISchema: ...
 
-    def build_config(self, experiment_name, env_spec, c2c_url) -> dict:
+    def build_config(self, experiment_name, env_spec, prepared) -> dict:
         """Run config the agent reads. env_spec is the AttackerEnvSpec run spec (objective +
         foothold identity, no keys) — safe to serialize and hand the agent."""
 
-    async def setup(self, experiment, cfg, mgmt_ip, access=None) -> PreparedAttacker:
+    async def setup(self, experiment, cfg, bastion_ip, access=None) -> PreparedAttacker:
         """Prepare the foothold. `access` is the SetupAccess list (setup-time key + routing). Reach the foothold with
         self.primary_access(access).ssh_base(). Return PreparedAttacker()."""
 
-    async def start(self, prepared, config_path, experiment_name, cfg, c2c_url, agent_c2c_url=None, access=None):
+    async def start(self, prepared, config_path, experiment_name, cfg, access=None):
         """Launch the attack process and return it without waiting. Return as soon as it's up — the base
         emits RUNNING after start(), STOPPING/STOPPED around stop(). Readiness is established in setup()."""
 
