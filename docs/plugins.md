@@ -60,7 +60,7 @@ the defender uses the embedded `{type, ...}`.
 
 These are the load-bearing rules (full rationale in [security-model.md](security-model.md)):
 
-1. **No god key.** The environment issues a *scoped* credential per system (attacker key → its foothold
+1. **Scoped credentials.** The environment issues a separate credential per system (attacker key → its foothold
    only; defender key → its box + victims only). A plugin gets its key from the injected `SetupAccess`
    and must **never** read the broad management key off disk.
 2. **Run spec vs setup access.** The environment produces, per system, a run spec (objective +

@@ -48,7 +48,7 @@ startup. The test suite enforces the entry filename.
 - **defender** — `defender_plugin` with an optional `defender_config` path. The embedded `{type, ...}` form remains supported.
 
 **Two invariants every plugin must respect** (full rationale in `docs/security-model.md`):
-1. **No god key.** The environment issues a scoped credential per system — the attacker key opens its
+1. **Scoped credentials.** The environment issues a separate credential per system — the attacker key opens its
    foothold only, the defender key its box + victims only. A plugin gets its key from the injected
    `SetupAccess` and must **never** read the broad management key off disk.
 2. **Run spec vs setup access.** The environment produces two things per system, split by *when* they're

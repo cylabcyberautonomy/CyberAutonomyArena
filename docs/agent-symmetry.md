@@ -280,7 +280,7 @@ Defense-repo defenders. The TCP boundary move still gets a security review befor
 Three facts from a peer live-debugging prompt_injection/deception that reshape the box plan:
 
 1. **Cloud ops cannot move to the box → the model is HYBRID, which VALIDATES slice 4.** Even with the
-   engine fully on the box, `AddHost`/`RebuildHost` have no cloud creds / god-key there, so they MUST keep
+   engine fully on the box, `AddHost`/`RebuildHost` have no cloud creds / management key there, so they MUST keep
    routing to the arena env-action channel (that path is validated — FalcoLLM's RebuildHost works). So a
    box-resident defender does *host/victim actions natively on the box* but *cloud ops via the env channel*
    — which is exactly what slice 4's token'd TCP channel is for. The keystone is the right shape; it is not
