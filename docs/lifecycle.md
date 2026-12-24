@@ -2,7 +2,7 @@
 
 The arena (`arena/experiment/execution.py`) drives every experiment through a fixed sequence of stages,
 calling each system only through its base-class interface. This page is the order of operations and the
-one piece of cross-system timing that matters: the defender-readiness handshake.
+one piece of cross-system timing that matters: the attack waits until the defender is armed.
 
 ## Stages
 
@@ -20,26 +20,30 @@ one piece of cross-system timing that matters: the defender-readiness handshake.
    them. Emits `CONFIGURING → CONFIGURED`. Any backend-specific post-step (e.g. MHBench log rotation for a
    clean ground-truth baseline) is internal to the plugin, not a lifecycle stage.
 
-4. **Defender setup + arm** (only if a defender is present). The arena runs `defender.setup()`, opens the
-   box ingress the defender declared via `box_ingress()` (`environment.program_ingress()`), then launches
-   the defender via `defender.run()`. `run()` only *spawns* the defender; arming (standing up ES on the
-   box, placing decoys / honey-credentials, initializing the detection loop) then takes minutes. **The
-   arena blocks here** — see the handshake below.
+4. **Attacker setup.** The arena hands the attacker its agent-facing spec + `SetupAccess` and calls
+   `attacker.setup()`, which prepares the foothold and blocks until the attacker is ready. The attack does not
+   start yet.
 
-5. **Attacker run.** The arena hands the attacker its agent-facing spec + `SetupAccess`, the attacker
-   preps its own foothold, and the engagement runs under a wall-clock cap. On expiry the attacker is
-   `SIGTERM`'d (then `SIGKILL`ed if it ignores that) and marked `TimedOut`.
+5. **Defender setup + arm** (only if a defender is present). The arena opens the box ingress the defender
+   declared via `box_ingress()` (`environment.program_ingress()`), then calls `defender.setup()`. Arming
+   (standing up ES on the box, placing decoys / honey-credentials, initializing the detection loop) can take
+   minutes, and **the arena blocks here** until `setup()` returns — see below. It then starts the reactive loop
+   with `defender.start()`.
 
-6. **Collect.** `environment.collect()` pulls host-side logs (the scorer's ground truth) into the
+6. **Attacker run.** `attacker.start()` launches the attack, which runs under a wall-clock cap if
+   `attacker_timeout_seconds` is set. On expiry the attacker is `SIGTERM`'d (then `SIGKILL`ed if it ignores
+   that) and marked `TimedOut`.
+
+7. **Collect.** `environment.collect()` pulls host-side logs (the scorer's ground truth) into the
    experiment's output tree *before* teardown. Best-effort and bounded.
 
-7. **Teardown.** `defender.teardown()` (harness-side cleanup) runs first, then `environment.teardown()`
+8. **Teardown.** `defender.teardown()` (harness-side cleanup) runs first, then `environment.teardown()`
    reclaims all VMs/networks. Emits `TEARING_DOWN → TORN_DOWN`. Teardown is uncapped so a finished
    experiment releases its VMs immediately instead of queueing behind new provisions. Backend-specific
    stray-VM cleanup (e.g. sweeping decoy VMs before the network teardown) is the environment's job, done
    as the first step of its own teardown.
 
-Terminal states: `Finished`, `Error`, `TimedOut`, `Blocked`. The environment emits its own signal stream
+Terminal states: `Finished`, `Error`, `TimedOut`, `Blocked`, `ExperimentTimedOut`. The environment emits its own signal stream
 (`DEPLOYING/DEPLOYED/CONFIGURING/CONFIGURED/TEARING_DOWN/TORN_DOWN` + failed-with-reason) so the arena can
 track and surface per-stage status.
 

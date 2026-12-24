@@ -19,7 +19,10 @@ if TYPE_CHECKING:
 
 
 class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
-    """Deploys an MHBench topology by name (environments/<environment_spec>.json)."""
+    """MHBench topologies on OpenStack or GCP.
+
+    Deploys an MHBench topology by name (environments/<environment_spec>.json).
+    """
 
     type: Literal["mhbench"] = "mhbench"
     settings_type: ClassVar[type] = Settings

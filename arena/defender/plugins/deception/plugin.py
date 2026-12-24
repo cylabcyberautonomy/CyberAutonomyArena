@@ -39,6 +39,8 @@ class PreparedDeception(PreparedDefender):
 
 
 class DeceptionDefenderPlugin(RunConfig, DefenderPlugin, config_type="deception"):
+    """Decoy hosts and honey credentials."""
+
     type: Literal["deception"]
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "strategy"})
     settings_type: ClassVar[type] = Settings

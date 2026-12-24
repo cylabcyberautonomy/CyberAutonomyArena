@@ -37,6 +37,7 @@ class EnvironmentPlugin(BaseModel):
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
+        """The dashboard form for this plugin."""
         raise NotImplementedError(f"{cls.__name__} must implement ui_schema()")
 
     # -- what to deploy ----------------------------------------------------

@@ -39,7 +39,10 @@ class PreparedPromptInjection(PreparedDefender):
 
 
 class PromptInjectionDefenderPlugin(RunConfig, DefenderPlugin, config_type="prompt_injection"):
-    """Deploys decoy hosts and honey-credentials whose names and contents are a prompt-injection payload aimed at an LLM attacker."""
+    """Decoys whose names and contents target LLM attackers.
+
+    Deploys decoy hosts and honey-credentials whose names and contents are a prompt-injection payload aimed at an LLM attacker.
+    """
 
     type: Literal["prompt_injection"]
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "strategy"})

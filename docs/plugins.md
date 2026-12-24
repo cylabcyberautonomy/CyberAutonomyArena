@@ -1,8 +1,8 @@
-# Adding a plugin
+# Rules for every plugin
 
-Every swappable system is a plugin. This page is the cross-cutting mechanics shared by all three types;
-the per-type specifics (what each must implement + its gotchas) live in the **repo-root `CLAUDE.md`**,
-one section per system (environment / attacker / defender).
+Every swappable system is a plugin. This page holds the rules shared by all three types. To write one step by
+step, use the [tutorial](first-plugin.md). For what each type must implement, see [attackers](attackers.md),
+[defenders](defenders.md) and [environments](environments.md).
 
 ## The shape of a plugin
 
@@ -15,10 +15,14 @@ including an empty set when the adapter generates configuration.
 Inherit `PluginRunConfig` for typed runtime options. `adapter_defaults` contains only
 integration options; map native aliases with `runtime_config_paths` instead of giving
 them independent defaults. Hydra discovers plugin choices through the public registries.
+Start the plugin class with a docstring. Its first line, up to 100 characters, describes the plugin on the
+[system map](https://cylabcyberautonomy.github.io/CyberAutonomyArena/system-map/) and this site, which are rebuilt after every merge to `master`.
 The class subclasses the system's base and passes a `config_type`:
 
 ```python
 class MyAttacker(AttackerPlugin, config_type="my_attacker"):
+    """One line that describes the plugin on the system map."""
+
     type: Literal["my_attacker"]
     # ... pydantic config fields ...
 ```
@@ -81,6 +85,20 @@ topology format.
   needs. The environment builds that box, and none for an experiment without a defender.
 - **Declare only what you use.** A defender opens exactly the box ports it needs via `box_ingress()`
   (`{}` opens nothing); an environment opens exactly those.
+
+## Dashboard form fields
+
+`ui_schema()` returns the plugin's dashboard form. Each entry in `fields` has one of these types:
+
+| `field_type` | Renders as | Value in config |
+|---|---|---|
+| `flat_checkboxes` | Checkbox list | Single string (one checked item) or list (multiple) |
+| `grouped_checkboxes` | Grouped checkbox list with per-group select-all | Same as above |
+| `text_with_suggestions` | Text input with datalist | String |
+| `key_value_pairs` | Repeating key/value rows | `dict[str, int]` |
+| `json` | Free-text input, parsed as JSON | Any JSON value |
+
+Setting `cartesian_product: True` in the schema causes the dashboard to generate one config per combination of all selected checkbox values across all checkbox fields. Useful for sweeping attacker LLM × abstraction level combinations.
 
 ## Verify the layout
 

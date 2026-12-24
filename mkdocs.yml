@@ -1,0 +1,75 @@
+# The documentation site. Preview it with: uv run --group docs mkdocs serve
+site_name: CyberAutonomyArena
+site_description: How the CyberAutonomyArena runs cyber-range experiments, and how to add to it.
+site_url: https://cylabcyberautonomy.github.io/CyberAutonomyArena/
+repo_url: https://github.com/cylabcyberautonomy/CyberAutonomyArena
+edit_uri: edit/master/docs/
+
+theme:
+  name: material
+  font: false
+  icon:
+    repo: fontawesome/brands/github
+  features: [navigation.tabs, navigation.sections, navigation.footer, navigation.top, content.code.copy,
+             content.action.edit, search.suggest]
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: black
+      accent: deep orange
+      toggle: {icon: material/weather-night, name: Use the dark theme}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+      accent: deep orange
+      toggle: {icon: material/weather-sunny, name: Use the light theme}
+
+plugins: [search]
+hooks: [scripts/docs_hooks.py]
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+# system-map/ is a template that scripts/docs_hooks.py builds. agent-symmetry.md is an internal design note.
+exclude_docs: |
+  /system-map/
+  /agent-symmetry.md
+
+validation:
+  nav: {omitted_files: warn, not_found: warn}
+  links: {not_found: warn, anchors: warn, unrecognized_links: warn}
+
+nav:
+  - Home: index.md
+  - Understand the arena:
+      - System map: https://cylabcyberautonomy.github.io/CyberAutonomyArena/system-map/
+      - Architecture: architecture.md
+      - Experiment lifecycle: lifecycle.md
+      - Security model: security-model.md
+  - Run experiments:
+      - Get started: getting-started.md
+      - Configuration: configuration.md
+      - Example on Google Cloud: gcp-equifax-small.md
+      - Dashboard: dashboard.md
+      - MCP server: mcp.md
+      - Results: results.md
+      - Range monitor: monitor.md
+  - Contribute:
+      - Start here: contributing.md
+      - "Tutorial: your first plugin": first-plugin.md
+      - Attackers: attackers.md
+      - Defenders: defenders.md
+      - Environments: environments.md
+      - Rules for every plugin: plugins.md
+      - Testing: testing.md
+  - Maintain:
+      - Validation on live machines: live-remote-validation.md
+      - Upstream configuration audit: upstream-config-audit.md

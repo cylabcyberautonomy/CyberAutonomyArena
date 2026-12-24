@@ -27,3 +27,6 @@ serve = "uvicorn arena.main:app --reload"
 
 [dependency-groups]
 dev = ["jsonschema>=4.23,<5"]
+docs = [
+    "mkdocs-material==9.8.3",
+]
