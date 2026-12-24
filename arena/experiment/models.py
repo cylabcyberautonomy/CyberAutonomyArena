@@ -313,7 +313,8 @@ class Experiment:
         from ..environment import EnvironmentConfig, DeployedEnvironment
         experiment = cls.__new__(cls)
         experiment.metadata = metadata
-        metadata["environment"]["config"] = EnvironmentConfig.model_validate(metadata["environment"]["config"])
+        if metadata["environment"].get("config"):   # hidden from the attacker's VM
+            metadata["environment"]["config"] = EnvironmentConfig.model_validate(metadata["environment"]["config"])
         if metadata["environment"].get("deployed"):
             metadata["environment"]["deployed"] = DeployedEnvironment.model_validate(metadata["environment"]["deployed"])
         for role, schema in (("attacker", AttackerConfig), ("defender", DefenderConfig)):

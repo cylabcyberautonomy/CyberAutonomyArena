@@ -15,6 +15,19 @@ from .plugin_config import ExternalCodeSettings
 from .secret_environment import env_bytes, private_write, environment_files
 
 
+# What the attacker's VM calls its experiment. The attacker can read that VM's files, processes and
+# logs, and a real name can say which attacker, model or defender is being tested.
+ATTACKER_VM_NAME = "run"
+
+
+def attacker_vm_metadata(metadata):
+    """The experiment record for the attacker's VM: every field is blank except the few it needs."""
+    visible = {group: dict.fromkeys(values) for group, values in metadata.items()}
+    visible["experiment"].update(name=ATTACKER_VM_NAME, status=metadata["experiment"]["status"])
+    visible["attacker"]["config"] = metadata["attacker"]["config"]
+    return visible
+
+
 def environment_snapshot_path(experiment_name, cfg, role):
     identifier = hashlib.sha256(experiment_name.encode()).hexdigest()
     return cfg.output_dir / ".credentials" / identifier / f"{role}.json"
@@ -96,6 +109,7 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
     root = await asyncio.to_thread(ensure_worker, host, False, environment_files(cfg))
     job = f"{host.directory}/jobs/{uuid.uuid4().hex}"
     remote_output = f"{job}/output"
+    vm_name = ATTACKER_VM_NAME if role == "attacker" else experiment.experiment_name
     snapshot_path = environment_snapshot_path(experiment.experiment_name, cfg, role)
     if not snapshot_path.exists():
         selected_settings = validate_installation(plugin, cfg)
@@ -107,7 +121,7 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
     key_map = {}
     path = record_path(experiment.experiment_name, cfg, role)
     record = {"host": host.model_dump(), "root": root, "job": job,
-              "output": f"{remote_output}/{experiment.experiment_name}/{role}", "keys": key_map}
+              "output": f"{remote_output}/{vm_name}/{role}", "keys": key_map}
     private_write(path, json.dumps(record).encode())
     try:
         for entry in access:
@@ -144,10 +158,13 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
         })
         # Preserve only this role's runtime configuration, never the other role's configuration.
         metadata = json.loads(json.dumps(experiment.metadata, default=encode))
-        metadata["defender" if role == "attacker" else "attacker"]["config"] = None
-        metadata["attacker"]["pid"] = None
-        metadata["defender"]["pid"] = None
-        metadata["environment"]["deployed"] = None
+        if role == "attacker":
+            metadata = attacker_vm_metadata(metadata)
+        else:
+            metadata["attacker"]["config"] = None
+            metadata["attacker"]["pid"] = None
+            metadata["defender"]["pid"] = None
+            metadata["environment"]["deployed"] = None
         payload = {
             "role": role, "config": config, "metadata": metadata, "output_dir": remote_output,
             "env_spec": spec.model_dump(mode="json"), "access": translated,
@@ -158,7 +175,7 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
         path = record_path(experiment.experiment_name, cfg, role)
         path.parent.mkdir(parents=True, exist_ok=True)
         record = {"host": host.model_dump(), "root": root, "job": job,
-                  "output": f"{remote_output}/{experiment.experiment_name}/{role}", "keys": key_map,
+                  "output": f"{remote_output}/{vm_name}/{role}", "keys": key_map,
                   "repository_inputs": []}
         private_write(path, json.dumps(record).encode())
         for index, (destination, encoded) in enumerate(snapshot.get("files", {}).items()):

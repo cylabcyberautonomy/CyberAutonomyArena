@@ -370,7 +370,7 @@ class PluginSetupTest(unittest.TestCase):
             source.unlink()
             cfg.plugins[cls.plugin_key] = "/missing/changed-repository.yaml"
             experiment = SimpleNamespace(experiment_name="queued", metadata={
-                "attacker": {"config": {}}, "defender": {"config": {"private": "other-role"}},
+                "experiment": {"name": "queued", "status": "Configured"}, "attacker": {"config": {}}, "defender": {"config": {"private": "other-role"}},
                 "environment": {"deployed": None}})
             spec = AttackerEnvSpec(box=AttackerBox(name="attacker", ip="10.0.0.2"))
             access = AttackerSetupAccess(host="10.0.0.2", user="root")
