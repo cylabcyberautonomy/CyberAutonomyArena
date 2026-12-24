@@ -124,6 +124,27 @@ def _iter_victims(topology_path: Path):
                 yield h
 
 
+def host_inventory(deployed: Optional[DeployedEnvironment]) -> Optional[dict]:
+    """The topology's hosts by subnet, for the run record: the attacker's subnet first, the defender's left out."""
+    topo = deployed.topology_spec if deployed else None
+    if not (topo and Path(topo).exists()):
+        return None
+    topology = json.loads(Path(topo).read_text())
+    subnets = [s for network in topology.get("networks", []) for s in network.get("subnets", [])
+               if s.get("name") != _DEFENDER_SUBNET]
+    subnets.sort(key=lambda s: s.get("name") != _ATTACKER_SUBNET)  # stable: attacker first
+    return {
+        "environment": topology.get("name") or Path(topo).stem,
+        "networks": [
+            {"id": str(s.get("name", "")).removesuffix("_subnet"), "cidr": s.get("cidr"),
+             "attacker": s.get("name") == _ATTACKER_SUBNET,
+             "hosts": [{"id": str(h["ip_address"]), "name": h.get("name") or str(h["ip_address"])}
+                       for h in s.get("hosts", []) if h.get("ip_address")]}
+            for s in subnets
+        ],
+    }
+
+
 def _defender_box_host(topology_path: Path) -> Optional[dict]:
     """Return the defender box host dict (the single host in defender_subnet), or None."""
     topo = json.loads(Path(topology_path).read_text())
