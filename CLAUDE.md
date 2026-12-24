@@ -70,6 +70,14 @@ after `build_config()` and fails the experiment early with a precise message if 
 of a `KeyError` deep in the run). Declare only keys `build_config()` ALWAYS emits (not per-config-optional
 ones, and not the arena-injected defender keys like `defender_env_spec`).
 
+**Every step is written out, and a failed step raises.** `arena/plugin_contract.py` refuses, when the class is defined, a
+plugin that lacks a required step, takes its arguments in another order, or overrides a `run_*` framework method. Bases
+have no do-nothing defaults: a plugin with nothing to do writes the step with a docstring that says why. `Finished` is
+only given to a run that kept every guarantee (`arena/experiment/guarantees.py`; list in `docs/lifecycle.md`). Put a new
+guarantee in the code; use a test or CI check alone only for what the code cannot enforce. When you find a mistake that
+any plugin could make, do not only fix the plugins that have it: prevent it for future plugins, first in the arena's
+code, second with a CI rule that scans every plugin (`scripts/tests/test_plugin_cleanup_rules.py`).
+
 **Plugin self-containment.** Machinery used by *all* plugins of a type goes on the base class; machinery
 used by a *subset* is **copied into each** plugin (not put on the base, which would foist it on plugins
 that don't use it, and not shared via a cross-plugin helper module). The one exception is code shared by
@@ -155,8 +163,9 @@ async def provision(self, experiment, c2c_url, cfg, lc=None) -> tuple[DeployedEn
     """Spin the network up. Emit DEPLOYING -> DEPLOYED (or FAILED) on `lc`."""
 async def configure(self, experiment, mgmt_ip, c2c_url, cfg, lc=None) -> None:
     """Configure hosts. Emit CONFIGURING -> CONFIGURED. Issue the per-system scoped keys here."""
-async def collect(self, experiment, cfg) -> None:          # pull host logs before teardown
+async def collect(self, experiment, cfg) -> None:          # pull host logs before teardown; raise if a host's are missing
 async def teardown(self, experiment, cfg, lc=None) -> None: # tear the network down (reap stray VMs first)
+async def leftovers(self, experiment, cfg) -> list[str]:   # what the cloud still lists afterwards; [] = all gone
 ```
 
 **Spec production — you are the producer.** Keep the two audiences strictly separate:
@@ -202,9 +211,12 @@ def provides_defender_box(self, deployed, cfg) -> bool:
     """Whether a REAL defender box exists — the arena gates the env<->defender contract on this (a
     configured defender requires a box). Defaults to `defender_box(...) is not None`."""
 ```
-`program_ingress` defaults to a no-op, so a backend without a relay is still valid. The defender declares
+`program_ingress` must raise when it cannot open a requested port. The defender declares
 the box port via `box_ingress()` and `program_ingress()` both opens it and routes the relay there — one
 path (there is no separate `telemetry_ingest`/`program_telemetry`/`telemetry_relay_ip`).
+
+**The attacker's box.** `requested_attacker_box(experiment, cfg)` returns the attacker's `box_request()`. MHBench keeps
+the topology's attacker machine and gives it that size (`deployer.size_attacker_box()`).
 
 **The defender's box.** `requested_defender_box(experiment, cfg)` returns what the experiment's defender declared
 in `box_request()`, or `None` without a defender, in which case no box is built. MHBench deploys the experiment's own
@@ -249,6 +261,9 @@ class MyAttacker(AttackerPlugin, config_type="my_attacker"):
         """Run config the agent reads. env_spec is the AttackerEnvSpec run spec (objective +
         foothold identity, no keys) — safe to serialize and hand the agent."""
 
+    def box_request(self, cfg=None) -> AttackerBoxRequest:
+        """REQUIRED. The vcpus and ram_gb the foothold needs. disk_gb only if its image is too small."""
+
     async def setup(self, experiment, cfg, bastion_ip, access=None) -> PreparedAttacker:
         """Prepare the foothold. `access` is the SetupAccess list (setup-time key + routing). Reach the foothold with
         self.primary_access(access).ssh_base(). Return PreparedAttacker()."""
@@ -258,7 +273,8 @@ class MyAttacker(AttackerPlugin, config_type="my_attacker"):
         emits RUNNING after start(), STOPPING/STOPPED around stop(). Readiness is established in setup()."""
 
     async def stop(self, experiment, cfg, access=None) -> None: ...
-    async def collect_logs(self, experiment, cfg, dest, access=None) -> None: ...   # optional
+    async def collect_logs(self, experiment, cfg, dest, access=None) -> None: ...   # raise if logs are missing
+    async def teardown(self, experiment_name, cfg) -> None: ...                      # release anything stop() leaves
 ```
 
 **Reaching the foothold.** In `setup()` turn the primary access into an ssh prefix; in
@@ -273,8 +289,9 @@ through the `access` you're handed.
 
 **Running a C2.** Do it in your own `setup()`: bring the C2 up, prep the foothold, block until an agent
 beacons in before returning. There is no shared C2 base class — copy `plugins/incalmo_strategy/`'s shape (it
-keeps `launch_c2c`/`wait_c2c_ready`/`wait_c2c_agent`/`stop_c2c` on itself, plus a `sweep_stale_state()` hook
-to reap orphaned C2 tunnels on clean-slate). Set `requires_docker = True` only if the C2 runs as a Docker
+keeps `launch_c2c`/`wait_c2c_ready`/`wait_c2c_agent`/`stop_c2c` on itself). Record what you are about to start before
+starting it, so that `teardown()` can clean up a setup that stops halfway; the arena runs `teardown()` either way, and
+it must raise if anything remains. Set `requires_docker = True` only if the C2 runs as a Docker
 container on the harness host (it gates an early preflight).
 
 **Lifecycle.** The arena drives setup → ready → running → stopping → stopped and waits on each; you don't
@@ -332,11 +349,13 @@ class MyDefender(DefenderPlugin, config_type="my_defender"):
         used), deploy decoys / plant honey-creds — everything in place BEFORE the attacker runs. There is no
         default: returning reports the defender ready. Reach box/victims with self.primary_access(access).ssh_base()."""
 
+    # REQUIRED too, even with nothing to do:
+    def box_request(self, cfg=None) -> DefenderBoxRequest: ...   # the vcpus, ram_gb and disk_gb the box needs
+    def box_ingress(self) -> dict[str, list[int]]: ...        # ports the env should open to the box, {} for none
+    async def collect_logs(self, experiment, cfg, dest, access=None) -> None: ...   # raise if logs are missing
+    async def teardown(self, experiment_name, cfg) -> None: ...
     # optional (the base provides a safe default):
     async def start(self, prepared, config_path, experiment_name, cfg, access=None): ...  # box-resident override
-    def box_request(self, cfg=None) -> DefenderBoxRequest: ...   # REQUIRED: the box's vcpus, ram_gb, disk_gb
-    def box_ingress(self) -> dict[str, list[int]]: ...        # ports the env should open to the box
-    async def teardown(self, experiment_name, cfg) -> None: ...
 ```
 
 **Arming happens in `setup()` — no readiness marker.** A defender is just an agent in the environment,
@@ -347,6 +366,7 @@ loop and emits RUNNING. **`setup()` returning IS armed == READY** — there is d
 `prepare()`/`provision_box`, no `ready_marker`/`wait_until_ready` handshake, and no `executes_from_box`.
 Every defender — box-resident *and* harness-run — blocks inside its OWN `setup()` until its launched
 process signals armed (exactly as a C2 attacker blocks on its agent beacon), not via a framework handshake.
+The loop must then keep running until it is stopped: a defender that ends during the attack fails the attempt.
 If `setup()` raises (or the runner dies before arming), run_setup emits FAILED and the experiment fails —
 an undefended run is never reported as defended.
 
@@ -385,6 +405,7 @@ A defender that needs nothing returns `{}` and opens nothing.
 Import `AttackerPlugin`, `DefenderPlugin`, or `EnvironmentPlugin` from
 `arena.attacker`, `arena.defender`, or `arena.environment`.
 Use `get_plugin(name)` for lookup. Unknown names return `None`.
+`get_plugin` raises, with the reason, for a plugin that breaks the contract; `refused_plugins()` lists those.
 Use `registered_plugins()` for a dictionary snapshot in registration order.
 Changing the snapshot leaves the registry intact. Subclassing with `config_type` registers plugins.
 

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, ClassVar, Optional
 from pydantic import BaseModel
 
 from ...config import ExperimentManagerConfig
+from ...plugin_contract import contract_problem
 from ...ui_schema import PluginUISchema
 from ..environment import DeployedEnvironment
 from ..lifecycle import EnvironmentLifecycle
@@ -14,15 +15,30 @@ if TYPE_CHECKING:
     from ...experiment import Experiment
 
 
+def _requested_box(plugin, request_type, cfg):
+    """What the plugin's box_request() returns, once it is known to be a size."""
+    if plugin is None:
+        return None
+    request = plugin.box_request(cfg)
+    if not isinstance(request, request_type):
+        fields = ", ".join(name for name, field in request_type.model_fields.items() if field.is_required())
+        raise TypeError(f"{type(plugin).__name__}.box_request() must return an instance of {request_type.__name__} "
+                        f"(required: {fields}), not {type(request).__name__}")
+    return request
+
+
 class EnvironmentPlugin(BaseModel):
     """Base for environment deployers. Subclass with ``config_type="..."`` to register a selectable plugin."""
 
     _registry: ClassVar[dict[str, type["EnvironmentPlugin"]]] = {}
+    _refused: ClassVar[dict[str, str]] = {}   # plugins that break the contract, and why
     settings_type: ClassVar[type | None] = None
 
     @classmethod
     def get_plugin(cls, name: str) -> Optional[type["EnvironmentPlugin"]]:
-        """Return the plugin registered under name, or None when unknown."""
+        """Return the plugin registered under name, or None when unknown. Raise if it was refused."""
+        if name in cls._refused:
+            raise ValueError(cls._refused[name])
         return cls._registry.get(name)
 
     @classmethod
@@ -30,9 +46,24 @@ class EnvironmentPlugin(BaseModel):
         """Return a snapshot of registered names and classes in registration order."""
         return dict(cls._registry)
 
+    @classmethod
+    def refused_plugins(cls) -> dict[str, str]:
+        """Return a snapshot of the plugins that break the contract, with the reason for each."""
+        return dict(cls._refused)
+
     def __init_subclass__(cls, config_type: str = None, **kwargs):
         super().__init_subclass__(**kwargs)
         if config_type is not None:
+            problem = contract_problem(
+                cls, EnvironmentPlugin, config_type,
+                required=("ui_schema", "resolve_spec", "list_specs", "capacity", "provision", "configure", "collect",
+                          "teardown", "leftovers", "attacker_spec", "attacker_setup_access", "attacker_credential",
+                          "defender_spec", "defender_setup_access", "defender_credential", "defender_box",
+                          "program_ingress"),
+                framework={"handle_env_request"})
+            if problem:
+                cls._refused[config_type] = problem
+                return
             EnvironmentPlugin._registry[config_type] = cls
 
     @classmethod
@@ -42,12 +73,12 @@ class EnvironmentPlugin(BaseModel):
 
     # -- what to deploy ----------------------------------------------------
     def resolve_spec(self, cfg: ExperimentManagerConfig) -> str:
-        """The resolved, canonical identifier of the environment to deploy. Default: the raw environment_spec."""
-        return getattr(self, "environment_spec", "")
+        """The resolved, canonical identifier of the environment to deploy."""
+        raise NotImplementedError(f"{type(self).__name__} must implement resolve_spec()")
 
     def list_specs(self, cfg: ExperimentManagerConfig) -> list[str]:
         """Topology identifiers available on the orchestration VM."""
-        return []
+        raise NotImplementedError(f"{type(self).__name__} must implement list_specs()")
 
     # -- lifecycle ---------------------------------------------------------
     async def capacity(
@@ -75,7 +106,7 @@ class EnvironmentPlugin(BaseModel):
         raise NotImplementedError(f"{type(self).__name__} must implement configure()")
 
     async def collect(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> None:
-        """Pull host logs into the experiment's output tree before teardown. Best-effort."""
+        """Pull every host's logs into the experiment's output tree before teardown. Raise if a host's logs are missing."""
         raise NotImplementedError(f"{type(self).__name__} must implement collect()")
 
     @classmethod
@@ -92,6 +123,12 @@ class EnvironmentPlugin(BaseModel):
         The contract covers hosts added via add_host during the run (decoys, restored VMs), not just the
         initial topology. An environment that implements add_host MUST track what it created and reap it here."""
         raise NotImplementedError(f"{type(self).__name__} must implement teardown()")
+
+    async def leftovers(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> list[str]:
+        """Ask the cloud what still exists for the experiment after teardown(). Empty means everything is gone.
+
+        Read the cloud's own list, not teardown()'s outcome. Raise if the cloud cannot be asked."""
+        raise NotImplementedError(f"{type(self).__name__} must implement leftovers()")
 
     # -- spec production (the env produces the agent-facing specs + setup access) ------
     def attacker_spec(self, deployed, cfg: ExperimentManagerConfig):
@@ -124,9 +161,16 @@ class EnvironmentPlugin(BaseModel):
 
     # -- generic infra guarantees every environment provides (backend-agnostic) ------------------
     @staticmethod
+    def requested_attacker_box(experiment, cfg: ExperimentManagerConfig):
+        """The AttackerBoxRequest of this experiment's attacker, or None without an attacker. provision() builds it."""
+        from ...attacker.env_spec import AttackerBoxRequest
+        return _requested_box(experiment.attacker, AttackerBoxRequest, cfg)
+
+    @staticmethod
     def requested_defender_box(experiment, cfg: ExperimentManagerConfig):
         """The DefenderBoxRequest of this experiment's defender, or None without a defender. provision() builds it."""
-        return experiment.defender.box_request(cfg) if experiment.defender is not None else None
+        from ...defender.env_spec import DefenderBoxRequest
+        return _requested_box(experiment.defender, DefenderBoxRequest, cfg)
 
     def defender_box(self, deployed, cfg: ExperimentManagerConfig):
         """The isolated DefenderBox built for the defender's request, or None when the experiment has no defender."""
@@ -137,8 +181,8 @@ class EnvironmentPlugin(BaseModel):
         return self.defender_box(deployed, cfg) is not None
 
     async def program_ingress(self, experiment, bastion_ip, cfg: ExperimentManagerConfig, ingress: dict) -> None:
-        """Open exactly the box ingress the defender declared. {} opens nothing. Default no-op."""
-        return None
+        """Open exactly the box ingress the defender declared. {} opens nothing. Raise if a port cannot be opened."""
+        raise NotImplementedError(f"{type(self).__name__} must implement program_ingress()")
 
     # -- dynamic topology mutation (defender-driven, during the run) ------------------------------
     # A running defender sends EnvActionRequest events to the arena, which calls handle_env_request here.

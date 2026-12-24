@@ -45,7 +45,8 @@ from pathlib import Path
 from typing import ClassVar, Literal
 
 from .config import RunConfig, Settings
-from ..base import AttackerPlugin
+from ...env_spec import AttackerBoxRequest
+from ..base import AttackerPlugin, PreparedAttacker
 from ....experiment_log import output_root
 
 
@@ -66,6 +67,13 @@ class HelloAttacker(RunConfig, AttackerPlugin, config_type="hello_attacker"):
                         "suggestions": ["id", "hostname"], "default": "id"}],
         }
 
+    def box_request(self, cfg=None):
+        return AttackerBoxRequest(vcpus=2, ram_gb=8)
+
+    async def setup(self, experiment, cfg, bastion_ip, access=None):
+        """Nothing to install: the foothold already has a shell."""
+        return PreparedAttacker()
+
     def build_config(self, experiment_name, env_spec, prepared):
         return {"command": self.command}
 
@@ -75,11 +83,19 @@ class HelloAttacker(RunConfig, AttackerPlugin, config_type="hello_attacker"):
             return await asyncio.create_subprocess_exec(
                 sys.executable, str(Path(__file__).with_name("runner.py")), str(config_path),
                 stdout=log, stderr=asyncio.subprocess.STDOUT)
+
+    async def collect_logs(self, experiment, cfg, dest, access=None):
+        """Nothing to copy: the program writes into the attacker's own output folder."""
+
+    async def teardown(self, experiment_name, cfg):
+        """Nothing to release: the program is all that this plugin starts."""
 ```
 
 - `config_type="hello_attacker"` registers the plugin under that name.
 - The docstring is required. Its first line becomes the description on the system map and in these pages.
 - `ui_schema()` describes the form on the dashboard.
+- `box_request()` is required. It states how many vCPUs and how much memory the foothold needs.
+- `setup()`, `collect_logs()` and `teardown()` are required even when they have nothing to do. Say why in the docstring.
 - `build_config()` returns the settings for your program. The arena saves them as JSON.
 - `REQUIRED_CONFIG_KEYS` lists what your program cannot do without. The arena stops early if one is missing.
 - `run()` starts your program and returns at once. The arena then waits for the program to end.

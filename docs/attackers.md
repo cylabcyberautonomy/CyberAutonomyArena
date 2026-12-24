@@ -20,6 +20,20 @@ command = access.ssh_base()                        # in start(), stop() and coll
 
 Both give the start of an `ssh` command as a list. Add the remote command to the end.
 
+## Your machine
+
+`box_request()` is required. It states the vCPUs and memory that your tool needs, and the environment builds a foothold of
+at least that size:
+
+```python
+def box_request(self, cfg=None):
+    return AttackerBoxRequest(vcpus=8, ram_gb=32)
+```
+
+Import it with `from ...env_spec import AttackerBoxRequest`. Add `disk_gb` only if you need more disk than the attacker's
+image has. A deployment fails when `disk_gb` is smaller than the image. The arena refuses an attacker without this method
+as soon as an experiment selects it, and stops before it builds a machine if the method returns anything else.
+
 ## When each method is called
 
 1. `setup()` installs what you need and waits until it works.

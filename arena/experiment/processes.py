@@ -1,17 +1,54 @@
 """Wait for actor processes and stop or kill them when required."""
 import asyncio
+import contextlib
 import os
 import signal
 from typing import Optional
 
 
-async def stop_defender_process(experiment, process, cfg) -> None:
-    """Run the defender plugin run_stop, then wait for its subprocess to exit."""
-    await experiment.defender.run_stop(experiment, cfg)
+async def stop_defender_process(experiment, process, cfg, timeout=60) -> None:
+    """Run the defender plugin run_stop, then wait for its subprocess to exit. Raise if either does not happen."""
     try:
-        await process.wait()
-    except Exception:
-        pass
+        await experiment.defender.run_stop(experiment, cfg)
+        async with asyncio.timeout(timeout):
+            await process.wait()
+    except BaseException:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        raise
+
+
+async def watch_defender(experiment, process, cfg, interval=30) -> None:
+    """Return never while the defender runs. Raise as soon as it does not, because the attack is then undefended."""
+    waiter = asyncio.ensure_future(process.wait())
+    try:
+        while True:
+            # The local process ends as soon as the defender does, but also when only its connection drops.
+            ended, _ = await asyncio.wait({waiter}, timeout=interval)
+            await experiment.defender.run_check(experiment, cfg)
+            if ended:
+                await asyncio.sleep(interval)
+    finally:
+        waiter.cancel()
+
+
+async def attack_while_defended(attack, experiment, process, cfg):
+    """Return the attack's result. Raise if the defender was not running for all of it."""
+    attack = asyncio.ensure_future(attack)
+    watch = asyncio.ensure_future(watch_defender(experiment, process, cfg)) if process else None
+    try:
+        await asyncio.wait({attack, watch} if watch else {attack}, return_when=asyncio.FIRST_COMPLETED)
+        if watch and watch.done():
+            watch.result()
+        result = attack.result()
+        if watch:
+            await experiment.defender.run_check(experiment, cfg)
+        return result
+    finally:
+        tasks = [task for task in (attack, watch) if task]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def force_kill_attacker(pid: Optional[int], exp_log) -> None:
@@ -57,14 +94,9 @@ async def wait_attacker(process, pid, timeout, exp_log, name):
                 os.kill(pid, 0)
             except ProcessLookupError:
                 waiter.cancel()
-                rc = process.returncode
-                if rc is None:
-                    exp_log.info(
-                        "[%s] Attacker pid %s already exited but process.wait() never "
-                        "resolved — treating as a clean finish", name, pid,
-                    )
-                    rc = 0
-                return rc, False
+                if process.returncode is None:
+                    raise RuntimeError(f"attacker pid {pid} disappeared without an exit code")
+                return process.returncode, False
             except PermissionError:
                 pass  # the process exists but we cannot signal it. It still runs
         if timeout is not None and (loop.time() - start) >= timeout:

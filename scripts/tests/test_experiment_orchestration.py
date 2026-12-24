@@ -13,9 +13,11 @@ from unittest.mock import AsyncMock, Mock, patch
 from arena import main
 from arena.config import ExperimentManagerConfig
 from arena.experiment import Experiment, ExperimentStatus, Registry
-from arena.experiment import cleanup, execution, scheduling
+from arena.experiment import cleanup, execution, guarantees, processes, scheduling
 from arena.attacker.lifecycle import AttackerSignal
 from arena.defender.lifecycle import DefenderSignal
+from arena.attacker.env_spec import AttackerBox, AttackerEnvSpec, AttackerSetupAccess
+from arena.defender.env_spec import DefenderBox, DefenderEnvSpec, DefenderHost, DefenderSetupAccess
 from arena.environment import DeployedEnvironment
 from arena.environment.capacity import CapacityTracker
 from arena.remote import SSHHost
@@ -85,7 +87,7 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
                     "environment_plugin": "mhbench", "environment_spec": "test.json"},
                 "attacker_plugin": "openshell", "attacker_spec": {}, **kwargs}
 
-    async def idle(self, manager, experiment):
+    async def idle(self, manager, experiment, on_deploy=None):
         await asyncio.Future()
 
     async def test_submission_duplicate_and_readback(self):
@@ -222,6 +224,7 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         from arena.attacker import AttackerPlugin
         experiment = self.experiment(teardown=False)
         experiment.environment_deploy_started_at = datetime.now(timezone.utc)
+        experiment.certified = True
         experiment.status = ExperimentStatus.FINISHED
         settings = AttackerPlugin.get_plugin("openshell").settings_type.load(self.cfg)
         for role in ("attacker", "defender", "environment"):
@@ -374,7 +377,10 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
     async def test_gated_timeout_releases_slot_and_removes_snapshots(self):
         self.cfg.experiment_timeout_seconds = 0.01
         experiment = self.experiment()
-        with patch.object(scheduling, "run_experiment", side_effect=self.idle), \
+        async def stuck(manager, experiment, on_deploy):
+            on_deploy()
+            await asyncio.Future()
+        with patch.object(scheduling, "run_experiment", side_effect=stuck), \
              patch.object(scheduling, "handle_experiment_timeout") as timeout, \
              patch("arena.remote_agents.cleanup_environment_snapshots") as cleanup:
             await scheduling.run_experiment_gated(self.manager, experiment)
@@ -467,11 +473,16 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((status, data), (200, []))
         self.assertIsNot(other.state.manager.tasks, self.tasks)
 
-    async def drive_attempt(self, *, timed_out=False, defender_fails=False, deploy_fails=False):
-        """Run the real lifecycle driver with fake environment and actor contracts."""
+    async def drive_attempt(self, *, timed_out=False, defender_fails=False, deploy_fails=False,
+                            stuck=None, queued_for=0, run=execution.run_experiment, change=None):
+        """Run the real lifecycle driver with fake environment and actor contracts.
+
+        change(environment, attacker, defender, processes) breaks one of them before the run."""
         events = []
         attacker_process = SimpleNamespace(pid=12345, wait=AsyncMock(return_value=0))
-        defender_process = SimpleNamespace(pid=12346, wait=AsyncMock(return_value=0))
+        defender_stopped = asyncio.Event()
+        defender_process = SimpleNamespace(pid=12346, wait=AsyncMock(side_effect=defender_stopped.wait),
+                                           kill=Mock(side_effect=defender_stopped.set))
 
         def action(label):
             async def call(*args, **kwargs):
@@ -480,11 +491,15 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
 
         async def attacker_setup(experiment, *args):
             events.append("attacker setup")
+            if stuck == "attacker setup":
+                await asyncio.Future()
             await experiment._attacker_lifecycle.emit(AttackerSignal.SETUP_STARTED)
             await experiment._attacker_lifecycle.emit(AttackerSignal.READY)
 
         async def defender_setup(experiment, *args):
             events.append("defender setup")
+            if stuck == "defender setup":
+                await asyncio.Future()
             if defender_fails:
                 raise RuntimeError("defender failed to arm")
             await experiment._defender_lifecycle.emit(DefenderSignal.SETUP_STARTED)
@@ -499,24 +514,51 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
 
         async def start_defender(plugin, experiment, *args):
             events.append("defender start")
+            await experiment._defender_lifecycle.emit(DefenderSignal.RUNNING)
             return defender_process
+
+        async def stop_defender(experiment, *args):
+            events.append("defender stop")
+            await experiment._defender_lifecycle.emit(DefenderSignal.STOPPING)
+            defender_stopped.set()
+            await experiment._defender_lifecycle.emit(DefenderSignal.STOPPED)
+
+        async def attacker_exit(*args):
+            if stuck == "attack":
+                await asyncio.Future()
+            return (None, True) if timed_out else (0, False)
+
+        async def capacity(*args):
+            await asyncio.sleep(queued_for)
+            return [(1, 512, 10)]
 
         attacker = SimpleNamespace(run_setup=AsyncMock(side_effect=attacker_setup),
                                    run_stop=action("attacker stop"), run_teardown=action("attacker teardown"),
                                    run_collect_logs=action("attacker logs"))
         defender = SimpleNamespace(run_setup=AsyncMock(side_effect=defender_setup),
-                                   run_stop=action("defender stop"), run_teardown=action("defender teardown"),
+                                   run_stop=AsyncMock(side_effect=stop_defender), box_ingress=Mock(return_value={}),
+                                   run_check=AsyncMock(), run_teardown=action("defender teardown"),
                                    run_collect_logs=action("defender logs"))
+        for role in ("attacker", "defender"):
+            (self.root / f"{role}_key").write_text(f"{role} key")
         environment = SimpleNamespace(
-            resolve_spec=Mock(return_value="test.json"), capacity=AsyncMock(return_value=[(1, 512, 10)]),
+            resolve_spec=Mock(return_value="test.json"), capacity=AsyncMock(side_effect=capacity),
             provision=AsyncMock(return_value=(DeployedEnvironment(topology_spec="test.json"), "bastion")),
             configure=action("configure"), provides_defender_box=Mock(return_value=True),
-            attacker_spec=Mock(return_value=object()), attacker_setup_access=Mock(return_value=[]),
-            defender_spec=Mock(return_value=object()), defender_setup_access=Mock(return_value=[]),
+            attacker_spec=Mock(return_value=AttackerEnvSpec(box=AttackerBox(ip="10.0.0.5"))),
+            attacker_setup_access=Mock(return_value=[
+                AttackerSetupAccess(host="10.0.0.5", ssh_key=str(self.root / "attacker_key"))]),
+            defender_spec=Mock(return_value=DefenderEnvSpec(
+                box=DefenderBox(name="box", ip="10.0.9.9"), hosts=[DefenderHost(name="web0", ip="10.0.1.1")])),
+            defender_setup_access=Mock(return_value=[
+                DefenderSetupAccess(name=name, host=host, ssh_key=str(self.root / "defender_key"))
+                for name, host in (("web0", "10.0.1.1"), ("box", "10.0.9.9"))]),
             collect=action("host logs"), teardown=action("environment teardown"),
         )
         if deploy_fails:
             environment.provision.side_effect = RuntimeError("provision failed")
+        if change:
+            change(environment, attacker, defender, SimpleNamespace(attacker=attacker_process, defender=defender_process))
         experiment = self.experiment(attacker=attacker, defender=defender)
         await self.registry.add(experiment)
         self.cfg.max_retries = 0
@@ -525,9 +567,9 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
             stack.enter_context(patch("arena.experiment.models.build_environment", return_value=environment))
             stack.enter_context(patch.object(execution, "run_attacker", side_effect=start_attacker))
             stack.enter_context(patch.object(execution, "run_defender", side_effect=start_defender))
-            stack.enter_context(patch.object(execution, "wait_attacker", return_value=(None, True) if timed_out else (0, False)))
+            stack.enter_context(patch.object(execution, "wait_attacker", side_effect=attacker_exit))
             stack.enter_context(patch.object(execution, "init_logger", return_value=logging.getLogger("experiment.run")))
-            await execution.run_experiment(self.manager, experiment)
+            await run(self.manager, experiment)
         return experiment, events, attacker, environment
 
     async def test_full_attempt_waits_for_defender_and_collects_before_teardown(self):
@@ -540,6 +582,8 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         attacker.run_stop.assert_not_awaited()
         result = json.loads((self.root / "run/experiment/experiment_result.json").read_text())
         self.assertEqual(result["experiment"]["status"], "Finished")
+        self.assertIs(result["experiment"]["certified"], True)
+        self.assertEqual(result["experiment"]["violations"], [])
         self.assertIsNotNone(experiment.teardown_finished_at)
 
     async def test_attacker_timeout_stops_actor_and_finishes_teardown(self):
@@ -548,12 +592,140 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         attacker.run_stop.assert_awaited_once()
         self.assertLess(events.index("attacker stop"), events.index("environment teardown"))
 
+    async def test_a_stuck_plugin_is_ended_by_the_default_limit(self):
+        self.assertEqual(self.cfg.experiment_timeout_seconds, 6 * 60 * 60)
+        self.cfg.experiment_timeout_seconds = 0.5
+        for stage in ("defender setup", "attacker setup", "attack"):
+            with self.subTest(stage=stage), patch.object(cleanup, "force_kill_attacker"), \
+                 self.assertLogs("experiment.run", level="ERROR"):
+                async with asyncio.timeout(10):
+                    experiment, events, _, _ = await self.drive_attempt(stuck=stage, run=scheduling.run_experiment_gated)
+                self.assertEqual(experiment.status, ExperimentStatus.EXPERIMENT_TIMEOUT)
+                self.assertIn("environment teardown", events)
+                self.assertIsNotNone(experiment.teardown_finished_at)
+            await self.registry.remove("run")
+
+    async def test_time_in_the_queue_does_not_count_towards_the_limit(self):
+        self.cfg.experiment_timeout_seconds = 0.5
+        experiment, _, _, _ = await self.drive_attempt(queued_for=0.7, run=scheduling.run_experiment_gated)
+        self.assertEqual(experiment.status, ExperimentStatus.FINISHED)
+
     async def test_defender_setup_failure_never_starts_attacker(self):
         with self.assertLogs("experiment.run", level="ERROR"):
             experiment, events, _, _ = await self.drive_attempt(defender_fails=True)
         self.assertEqual(experiment.status, ExperimentStatus.ERROR)
         self.assertNotIn("attacker start", events)
         self.assertIn("environment teardown", events)
+
+    async def test_a_broken_guarantee_before_the_attack_means_no_attack(self):
+        shared = lambda: [DefenderSetupAccess(name="box", host="10.0.9.9", ssh_key=str(self.root / "attacker_key"))]
+        beyond = lambda: [AttackerSetupAccess(host=host, ssh_key=str(self.root / "attacker_key"))
+                          for host in ("10.0.0.5", "10.0.1.1")]
+        no_key = lambda: [AttackerSetupAccess(host="10.0.0.5")]
+        revealed = lambda: AttackerEnvSpec(box=AttackerBox(ip="10.0.0.5"), hosts=[{"name": "box", "ip": "10.0.9.9"}])
+
+        async def silent_setup(*args):
+            return None
+
+        cases = {
+            "size of its machines": lambda env, att, dfn, proc: env.capacity.configure_mock(
+                side_effect=None, return_value=[]),
+            "not a DeployedEnvironment": lambda env, att, dfn, proc: env.provision.configure_mock(return_value=(None, "b")),
+            "not written": lambda env, att, dfn, proc: env.provision.configure_mock(
+                side_effect=NotImplementedError("provision is not written")),
+            "same key": lambda env, att, dfn, proc: env.defender_setup_access.configure_mock(return_value=shared()),
+            "beyond its foothold": lambda env, att, dfn, proc: env.attacker_setup_access.configure_mock(return_value=beyond()),
+            "issued no key": lambda env, att, dfn, proc: env.attacker_setup_access.configure_mock(return_value=no_key()),
+            "reveals the defender": lambda env, att, dfn, proc: env.attacker_spec.configure_mock(return_value=revealed()),
+            "without reporting ready|setup_started|SetupStarted": lambda env, att, dfn, proc: att.run_setup.configure_mock(
+                side_effect=silent_setup),
+            "the defender is not running": lambda env, att, dfn, proc: dfn.run_check.configure_mock(
+                side_effect=RuntimeError("the defender is not running")),
+        }
+        self.cfg.attacker_setup_started_timeout_seconds = 0.1
+        for reason, change in cases.items():
+            with self.subTest(reason=reason), self.assertLogs("experiment.run", level="ERROR"):
+                experiment, events, _, _ = await self.drive_attempt(change=change)
+                self.assertRegex(experiment.error, reason)
+                self.assertEqual(experiment.status, ExperimentStatus.ERROR)
+                self.assertIs(experiment.certified, False)
+                self.assertNotIn("attacker start", events)
+                self.assertIn("environment teardown", events)
+            await self.registry.remove("run")
+
+    async def test_a_defender_that_dies_during_the_attack_ends_the_run(self):
+        def dies(env, attacker, defender, processes):
+            processes.defender.wait.side_effect = None
+            processes.defender.wait.return_value = 1
+            # Alive just before the attack, gone when next checked.
+            defender.run_check.side_effect = [None, RuntimeError("the defender is not running (finished, exit code 1)")]
+
+        with self.assertLogs("experiment.run", level="ERROR"):
+            async with asyncio.timeout(10):
+                experiment, events, attacker, _ = await self.drive_attempt(stuck="attack", change=dies)
+        self.assertEqual(experiment.status, ExperimentStatus.ERROR)
+        self.assertIn("the defender is not running", experiment.error)
+        attacker.run_stop.assert_awaited_once()
+        self.assertIn("environment teardown", events)
+
+    async def test_a_dropped_connection_to_a_running_defender_does_not_end_the_run(self):
+        process = SimpleNamespace(wait=AsyncMock(return_value=255))
+        experiment = SimpleNamespace(defender=SimpleNamespace(run_check=AsyncMock()))
+        with self.assertRaises(TimeoutError):
+            async with asyncio.timeout(0.2):
+                await processes.watch_defender(experiment, process, self.cfg, interval=0.01)
+        self.assertGreater(experiment.defender.run_check.await_count, 2)
+
+    async def test_a_problem_after_the_attack_keeps_the_run_from_being_finished(self):
+        failing = lambda message: AsyncMock(side_effect=RuntimeError(message))
+        cases = {
+            "hosts' logs were not collected": lambda env, att, dfn, proc: setattr(env, "collect", failing("x")),
+            "attacker's logs were not collected": lambda env, att, dfn, proc: setattr(att, "run_collect_logs", failing("x")),
+            "defender's logs were not collected": lambda env, att, dfn, proc: setattr(dfn, "run_collect_logs", failing("x")),
+            "attacker's cleanup failed": lambda env, att, dfn, proc: setattr(att, "run_teardown", failing("x")),
+            "defender's cleanup failed": lambda env, att, dfn, proc: setattr(dfn, "run_teardown", failing("x")),
+            "defender did not stop cleanly": lambda env, att, dfn, proc: setattr(dfn, "run_stop", failing("x")),
+            "environment was not torn down": lambda env, att, dfn, proc: setattr(env, "teardown", failing("still has: vm")),
+        }
+        self.cfg.max_retries = 3
+        for problem, change in cases.items():
+            with self.subTest(problem=problem), self.assertLogs("experiment.run", level="ERROR"):
+                experiment, _, _, _ = await self.drive_attempt(change=change)
+                self.assertEqual(experiment.status, ExperimentStatus.ERROR)
+                self.assertIn(problem, experiment.error)
+                result = json.loads((self.root / "run/experiment/experiment_result.json").read_text())
+                self.assertIs(result["experiment"]["certified"], False)
+                self.assertTrue(any(problem in item for item in result["experiment"]["violations"]))
+                # The attack did happen, so it is not silently repeated.
+                self.assertEqual(experiment.retry_count, 0)
+            await self.registry.remove("run")
+
+    async def test_a_run_cannot_be_finished_without_its_milestones(self):
+        experiment = self.experiment()
+        for status in (ExperimentStatus.FINISHED, ExperimentStatus.TIMEDOUT):
+            with self.assertRaisesRegex(ValueError, "before it is certified"):
+                experiment.status = status
+        with self.assertLogs("experiment.run", level="ERROR"):
+            guarantees.finish(experiment, ExperimentStatus.FINISHED)
+        self.assertEqual(experiment.status, ExperimentStatus.ERROR)
+        self.assertIn("attacker_ready_at was never reached", experiment.error)
+
+    async def test_a_retry_starts_without_anything_from_the_failed_attempt(self):
+        experiment, _, _, _ = await self.drive_attempt()
+        fresh = self.experiment(attacker=experiment.attacker, defender=experiment.defender)
+        experiment.violations.append("from the first attempt")
+        experiment.reset_attempt()
+        for role in ("environment", "attacker", "defender"):
+            self.assertEqual(experiment.metadata[role], fresh.metadata[role])
+        self.assertEqual((experiment.violations, experiment.certified, experiment.error), ([], None, None))
+        self.assertEqual(vars(experiment).keys(), {"metadata"})
+
+    async def test_an_attacker_that_vanishes_is_not_a_clean_finish(self):
+        process = SimpleNamespace(wait=AsyncMock(side_effect=asyncio.Future), returncode=None)
+        with patch.object(processes.asyncio, "wait", new=AsyncMock(return_value=(set(), set()))), \
+             patch.object(processes.os, "kill", side_effect=ProcessLookupError):
+            with self.assertRaisesRegex(RuntimeError, "without an exit code"):
+                await processes.wait_attacker(process, 1, None, logging.getLogger("test"), "run")
 
     async def test_provision_failure_releases_deploy_buffer(self):
         with self.assertLogs("experiment.run", level="ERROR"):

@@ -47,7 +47,6 @@ start(prepared, config_path, experiment_name, cfg, access) -> Process   # launch
 stop(experiment, cfg, access)                       # default: SIGTERM the local pid (identical body)
 collect_logs(experiment, cfg, dest, access)         # pull agent-side logs
 teardown(experiment_name, cfg)                      # release host-side resources (C2 / box)
-sweep_stale_state(cfg)                              # reap orphaned global state on clean-slate
 example_prepared()                                  # filled baton for offline build_config tests
 _code_dir / _code_python                            # identical
 primary_access(access)                              # the agent's primary foothold/box entry
@@ -84,7 +83,7 @@ These live behind clearly-labelled "DEFENDER CAPABILITY" banners so the twin str
      `_stop_defender_process` now just drives `defender.run_stop` + reaps the process. Behavior preserved;
      defender still on harness.
    - Remaining: `collect_logs`/`run_collect_logs` mirrors (no caller until box logs exist — slice 3);
-     `sweep_stale_state`/`example_prepared` surface mirrors; aligning `setup`/`run_setup` to the attacker's
+     the `example_prepared` surface mirror; aligning `setup`/`run_setup` to the attacker's
      `(experiment, cfg, bastion_ip, access)` convention — this one is folded into slice 3, since `setup()`
      changes substantially when it starts launching the box process.
 3. **Defender on the box. — SCAFFOLDED (opt-in `runs_on_box`, default False; 103 tests green).**
@@ -154,7 +153,6 @@ capability flags (`executes_from_box`/`runs_on_box`), and the box/C2-equivalent 
   shape-identical) — but it costs a Defense-repo runner change (arming must read the spec/baton, not the
   written config) + a full live revalidation of all 5 defenders, for the last increment of symmetry. User
   to decide whether the symmetry is worth that cost.
-- **`sweep_stale_state` on the defender** — add once box defenders can orphan state (uv-venvs/tunnels).
 
 **Box-deferred:** the `setup()` *signature* still differs (defender `(experiment_name, cfg, bastion_ip,
 defender_env_spec, defender_access, needs_agent)` vs attacker `(experiment, cfg, bastion_ip, access)`) —

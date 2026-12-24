@@ -1,4 +1,4 @@
-"""The defender declares its box and MHBench builds it. No cloud: these check the topology handed to MHBench."""
+"""The attacker and the defender declare their boxes and MHBench builds them. No cloud: these check the topology handed to MHBench."""
 import asyncio
 import json
 from pathlib import Path
@@ -9,9 +9,13 @@ from unittest.mock import AsyncMock, patch
 
 from pydantic import ValidationError
 
+import arena.attacker.plugins  # noqa: F401
 import arena.defender.plugins  # noqa: F401
+from arena.attacker import AttackerPlugin
+from arena.attacker.env_spec import AttackerBoxRequest
 from arena.defender import DefenderPlugin
 from arena.defender.env_spec import DefenderBoxRequest
+from arena.environment import EnvironmentPlugin
 from arena.environment.plugins.mhbench import capacity, deployer
 
 RANGE = {"name": "t", "networks": [{"name": "n", "subnets": [
@@ -43,13 +47,14 @@ class DefenderBoxRequestTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def experiment(self, request):
-        defender = SimpleNamespace(box_request=lambda cfg: request) if request else None
-        return SimpleNamespace(experiment_name="e", environment_spec=str(self.shared), defender=defender)
+    def experiment(self, request, attacker=None):
+        attacker, defender = (SimpleNamespace(box_request=lambda cfg, box=box: box) if box else None
+                              for box in (attacker, request))
+        return SimpleNamespace(experiment_name="e", environment_spec=str(self.shared), attacker=attacker, defender=defender)
 
-    def provision(self, request, result=None, **behaviour):
+    def provision(self, request, result=None, attacker=None, **behaviour):
         with patch.object(deployer, "_provision_sync", return_value=result, **behaviour):
-            return asyncio.run(deployer.provision_environment(self.experiment(request), None, self.cfg))
+            return asyncio.run(deployer.provision_environment(self.experiment(request, attacker), None, self.cfg))
 
     def deployed(self):
         return json.loads(deployer.topology_of("e", str(self.shared), self.cfg).read_text())
@@ -62,6 +67,48 @@ class DefenderBoxRequestTest(unittest.TestCase):
         for name, plugin in DefenderPlugin.registered_plugins().items():
             with self.subTest(plugin=name):
                 self.assertIsInstance(plugin.box_request(plugin.model_construct()), DefenderBoxRequest)
+
+    def test_every_attacker_declares_its_box(self):
+        with self.assertRaises(NotImplementedError):
+            AttackerPlugin.box_request(SimpleNamespace())
+        with self.assertRaises(ValidationError):
+            AttackerBoxRequest(vcpus=2)
+        for name, plugin in AttackerPlugin.registered_plugins().items():
+            with self.subTest(plugin=name):
+                self.assertIsInstance(plugin.box_request(plugin.model_construct()), AttackerBoxRequest)
+
+    def test_a_plugin_that_gives_no_size_stops_the_run_before_anything_is_built(self):
+        for ask, wanted in ((EnvironmentPlugin.requested_attacker_box, "AttackerBoxRequest"),
+                            (EnvironmentPlugin.requested_defender_box, "DefenderBoxRequest")):
+            for answer in (None, {"vcpus": 2, "ram_gb": 8, "disk_gb": 20}):
+                plugin = SimpleNamespace(box_request=lambda cfg, answer=answer: answer)
+                with self.subTest(wanted=wanted, answer=answer), \
+                        self.assertRaisesRegex(TypeError, f"must return an instance of {wanted}"):
+                    ask(SimpleNamespace(attacker=plugin, defender=plugin), None)
+
+    def test_the_attackers_machine_only_changes_size(self):
+        source = json.loads(json.dumps(RANGE))
+        machine = source["networks"][0]["subnets"][1]["hosts"][0]
+        machine["disk_gb"] = 500                                       # a size in the topology does not count
+        before = json.dumps(source)
+        for request, disk in ((AttackerBoxRequest(vcpus=8, ram_gb=32), {}),
+                              (AttackerBoxRequest(vcpus=8, ram_gb=32, disk_gb=90), {"disk_gb": 90})):
+            sized = deployer.size_attacker_box(source, request)
+            self.assertEqual(sized["networks"][0]["subnets"][1]["hosts"], [
+                {"name": "attacker", "vm_type": "kali_running", "flavor": "m2.large", "ip_address": "192.168.202.100",
+                 "vcpus": 8, "ram_gb": 32, **disk}])
+            self.assertEqual(sized["networks"][0]["subnets"][0], source["networks"][0]["subnets"][0])
+        self.assertEqual(json.dumps(source), before)
+        with self.assertRaisesRegex(ValueError, "the topology has none"):
+            deployer.size_attacker_box({"networks": []}, AttackerBoxRequest(vcpus=8, ram_gb=32))
+
+    def test_the_experiment_deploys_both_machines_as_declared(self):
+        self.shared.write_text(json.dumps(RANGE))
+        self.provision(BIG, attacker=AttackerBoxRequest(vcpus=8, ram_gb=32))
+        machine = self.deployed()["networks"][0]["subnets"][1]["hosts"][0]
+        self.assertEqual((machine["vcpus"], machine["ram_gb"]), (8, 32))
+        self.assertEqual(box_of(self.deployed())["vcpus"], 4)
+        self.assertEqual(json.loads(self.shared.read_text()), RANGE)
 
     def test_the_box_follows_the_request_and_not_the_topology_file(self):
         for source in (RANGE, WITH_BOX):
@@ -95,11 +142,12 @@ class DefenderBoxRequestTest(unittest.TestCase):
         self.assertEqual(box_of(self.deployed())["name"], "defender")
 
     def test_admission_counts_the_requested_box(self):
-        topology = deployer.place_defender_box(RANGE, BIG)
+        topology = deployer.place_defender_box(
+            deployer.size_attacker_box(RANGE, AttackerBoxRequest(vcpus=8, ram_gb=32)), BIG)
         with patch.object(capacity, "_read_mgmt_flavor", return_value="m1.small"), \
                 patch.object(capacity, "_get_flavor_specs", AsyncMock(return_value=(2, 4096, 20))):
             specs = asyncio.run(capacity.count_vm_specs(topology, self.root))
-        self.assertEqual(sorted(specs), [(2, 4096, 20)] * 3 + [(4, 16384, 80)])
+        self.assertEqual(sorted(specs), [(2, 4096, 20)] * 2 + [(4, 16384, 80), (8, 32768, 20)])
 
 
 if __name__ == "__main__":
