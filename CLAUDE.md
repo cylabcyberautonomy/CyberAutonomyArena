@@ -182,8 +182,9 @@ how `plugin.py` sets `ssh_key` + `ssh_common_args`).
 
 **Infra guarantees every environment provides:**
 ```python
-def defender_box(self, deployed, cfg) -> DefenderBox:
-    """A bare, isolated box the defender runs on (own subnet), hidden from the attacker.
+def defender_box(self, deployed, cfg) -> Optional[DefenderBox]:
+    """The bare, isolated box built for the defender's request (own subnet), hidden from the attacker.
+    None without a defender.
     The environment provides ONLY the bare box; the defender stands up its own ES/tooling."""
 async def program_ingress(self, experiment, mgmt_ip, cfg, ingress) -> None:
     """Open EXACTLY the box ports the defender requested (from its box_ingress()); {} opens nothing.
@@ -193,12 +194,18 @@ def resolve_spec(self, cfg) -> str:
     the arena stamps it into DeployedEnvironment.topology_spec. Defaults to the raw environment_spec."""
 def provides_defender_box(self, deployed, cfg) -> bool:
     """Whether a REAL defender box exists — the arena gates the env<->defender contract on this (a
-    configured defender requires a box). Defaults to `defender_box(...) is not None`; MHBench overrides
-    it to report the real isolated box only (not the mgmt-host fallback)."""
+    configured defender requires a box). Defaults to `defender_box(...) is not None`."""
 ```
 `program_ingress` defaults to a no-op, so a backend without a relay is still valid. The defender declares
 the box port via `box_ingress()` and `program_ingress()` both opens it and routes the relay there — one
 path (there is no separate `telemetry_ingest`/`program_telemetry`/`telemetry_relay_ip`).
+
+**The defender's box.** `requested_defender_box(experiment, cfg)` returns what the experiment's defender declared
+in `box_request()`, or `None` without a defender, in which case no box is built. MHBench deploys the experiment's own
+copy of the topology (`<output>/<experiment>/experiment/topology.json`) with that box in an isolated
+`defender_subnet` (`deployer.place_defender_box()`); a box written in the topology file is replaced. The host carries
+`vcpus`/`ram_gb`/`disk_gb` and the `m2.huge` flavor. The pinned MHBench sizes the VM to the first three. An older one ignores
+them and builds the flavor.
 
 ---
 
@@ -317,6 +324,7 @@ class MyDefender(DefenderPlugin, config_type="my_defender"):
 
     # optional (the base provides a safe default):
     async def start(self, prepared, config_path, experiment_name, cfg, access=None): ...  # box-resident override
+    def box_request(self, cfg=None) -> DefenderBoxRequest: ...   # REQUIRED: the box's vcpus, ram_gb, disk_gb
     def box_ingress(self) -> dict[str, list[int]]: ...        # ports the env should open to the box
     async def teardown(self, experiment_name, cfg) -> None: ...
 ```
