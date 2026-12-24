@@ -120,7 +120,7 @@ The body pairs the four pluggable systems (see [`CLAUDE.md`](CLAUDE.md) for the 
 | `experiment_name` | yes | Unique name; also the output-dir name. Re-submitting an existing name needs `overwrite: true`. |
 | `environment` | yes | `{environment_plugin, environment_spec}` — `environment_plugin` names a registered env plugin (`mhbench`); `environment_spec` is a topology path **relative to the selected MHBench checkout** (e.g. `environments/instrumented/equifax_small_instrumented.json`). |
 | `attacker_plugin` + `attacker_config` | yes | Plugin name and an optional runtime configuration path. The default is `experiment.json` beside the plugin; an absent file uses repository defaults. Arena validates and snapshots the contents at submission. |
-| `defender_plugin` + `defender_config` | no | Defender plugin and optional runtime configuration path. Its environment must provide a defender box. |
+| `defender_plugin` + `defender_config` | no | Defender plugin and optional runtime configuration path. The environment builds the box the defender declares. |
 | `traffic` | no | Embedded `{type, ...}` benign background traffic (`caldera_human`). Omit for none. |
 | `trial`, `priority`, `teardown`, `overwrite`, `output_dir` | no | Scheduling / run options (`priority` higher = admitted sooner; `teardown: false` leaves the env standing; `overwrite: true` cancels+replaces a same-named run). |
 

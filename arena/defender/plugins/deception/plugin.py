@@ -17,6 +17,7 @@ from pydantic import field_validator
 from ....config import ExperimentManagerConfig
 from ....experiment_log import output_root
 from ....ui_schema import PluginUISchema
+from ...env_spec import DefenderBoxRequest
 from ..base import DefenderPlugin, PreparedDefender
 
 
@@ -94,6 +95,10 @@ class DeceptionDefenderPlugin(RunConfig, DefenderPlugin, config_type="deception"
                 },
             ],
         }
+
+    def box_request(self, cfg=None) -> DefenderBoxRequest:
+        """The box for the box Elasticsearch and the Perry deception loop: the size it has run on, with some disk to spare. Not a measured minimum."""
+        return DefenderBoxRequest(vcpus=2, ram_gb=8, disk_gb=20)
 
     def box_ingress(self) -> dict[str, list[int]]:
         # Reactive strategies read the box ES telemetry. Static ones ignore it (harmless to route).

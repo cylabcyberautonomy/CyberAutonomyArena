@@ -35,6 +35,7 @@ cloud credentials, plugin checkouts, or LLM API keys.
 | `scripts/tests/test_submitter.py` | Who submitted an experiment | A submission is accepted without a genuine gcloud login, or a client does not send it safely |
 | `scripts/tests/test_range_names.py` | Opaque Google Cloud range names | An experiment name reaches a VM, teardown misses a range, or a secret reaches a VPC description |
 | `scripts/tests/test_monitor.py` | The Google Cloud range monitor | A VM lands in the wrong run, a failed VPC delete counts as an ended run, a page of results is skipped, or a cloud error does not reach the page |
+| `scripts/tests/test_defender_box_request.py` | The box a defender declares | A defender gets a box of the wrong size, a shared topology is edited, or teardown misses the box |
 | `scripts/tests/test_environment_config.py` | Explicit environment config options and parallel orchestration on one installed checkout | An environment omits its config-path contract, a lifecycle command falls back to a shared config, or one worker blocks or overwrites another worker's inputs |
 
 The orchestration tests use the real Arena manager and lifecycle driver with fake
