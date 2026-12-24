@@ -64,6 +64,11 @@ Open `http://localhost:8080` in a browser.
 
 ---
 
+## Range monitor
+
+[`python -m monitor --project <project>`](docs/monitor.md) shows every experiment in a Google Cloud
+project, live and ended, using only what the project itself records. It needs no running manager.
+
 ## MCP interface
 
 An assistant can plan, submit, and monitor experiment matrices through the optional
@@ -91,6 +96,9 @@ When you intend to deploy, `POST /experiments` accepts the same envelope:
 ```json
 {"config": "config/experiments/gcp_equifax_small_reactive.yaml", "overrides": []}
 ```
+
+Send your username in the `X-Arena-Submitter` header; see
+[who is submitting](docs/configuration.md#who-is-submitting).
 
 The legacy direct request remains supported; [`example_experiment.json`](example_experiment.json)
 is its template. Its fields are listed below.

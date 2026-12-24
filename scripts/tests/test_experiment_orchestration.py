@@ -24,7 +24,7 @@ from arena.experiment.manager import ExperimentManager
 from arena.experiment import manager as manager_module
 
 
-async def request(app, method, path, body=None):
+async def request(app, method, path, body=None, headers=((b"x-arena-submitter", b"tester"),)):
     """Run an HTTP request against ASGI directly; do not start the cloud lifespan."""
     messages = []
     sent = False
@@ -42,7 +42,7 @@ async def request(app, method, path, body=None):
     await app({"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
                "method": method, "scheme": "http", "path": path, "raw_path": path.encode(),
                "query_string": b"", "root_path": "", "server": ("test", 80),
-               "client": ("test", 123), "headers": [(b"content-type", b"application/json")]},
+               "client": ("test", 123), "headers": [(b"content-type", b"application/json"), *headers]},
               receive, send)
     status = next(message["status"] for message in messages if message["type"] == "http.response.start")
     content = b"".join(message.get("body", b"") for message in messages)

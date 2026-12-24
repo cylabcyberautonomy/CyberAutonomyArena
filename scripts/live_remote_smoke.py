@@ -16,11 +16,14 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from arena.submitter import SUBMITTER_HEADER, current_submitter
 
-def api(base_url, method, path, payload=None, timeout=120):
+
+def api(base_url, method, path, payload=None, timeout=120, headers=None):
     request = Request(base_url.rstrip("/") + path, method=method,
                       data=json.dumps(payload).encode() if payload is not None else None,
-                      headers={"Content-Type": "application/json"})
+                      headers={"Content-Type": "application/json", **(headers or {})})
     try:
         with urlopen(request, timeout=timeout) as response:
             return json.load(response)
@@ -159,12 +162,13 @@ def main():
     bundle_digest, _ = _bundle(environment_files(cfg))
     report = {"experiment_name": name, "adapter_bundle_digest": bundle_digest,
               "validation": "incomplete", "checks": {}}
+    submitter = {SUBMITTER_HEADER: current_submitter()}   # stop here if unknown, before anything is created
     submitted = False
     exit_code = 1
     args.report_dir.mkdir(parents=True, exist_ok=True)
     try:
         submitted = True  # A timed-out POST may still have reached the manager.
-        api(args.api_url, "POST", "/experiments", payload)
+        api(args.api_url, "POST", "/experiments", payload, headers=submitter)
         print(f"Submitted live experiment {name}", flush=True)
         deadline = time.monotonic() + args.timeout_seconds
         previous = None

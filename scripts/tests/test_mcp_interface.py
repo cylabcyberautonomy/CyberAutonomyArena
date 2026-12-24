@@ -51,6 +51,13 @@ class BatchTest(unittest.TestCase):
             ExperimentBatch.model_validate(example_batch(repeats=501, defenders=[None, {"label": "d", "plugin": "canary"}]))
 
 
+def setUpModule():
+    """Submit under a fixed name instead of this machine's gcloud login."""
+    person = patch.dict("os.environ", {"ARENA_SUBMITTER": "tester"})
+    person.start()
+    unittest.addModuleCleanup(person.stop)
+
+
 class SubmissionTest(unittest.IsolatedAsyncioTestCase):
     async def test_connection_failure_is_uncertain_and_stops_remaining_writes(self):
         client = ArenaClient()
@@ -141,8 +148,9 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
         app.state.manager = self.manager
 
         class LocalClient(ArenaClient):
-            async def request(inner, method, path, *, body=None, params=None):
-                status, data = await request(app, method, path, body)
+            async def request(inner, method, path, *, body=None, params=None, headers=None):
+                status, data = await request(app, method, path, body, headers=[
+                    (name.lower().encode(), value.encode()) for name, value in (headers or {}).items()])
                 if status >= 400:
                     raise ManagerError(status, data)
                 return data

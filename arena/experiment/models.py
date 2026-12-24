@@ -193,7 +193,7 @@ def _json_default(o):
 
 
 _CONFIG_KEYS = {
-    "experiment": ("name", "trial", "teardown", "priority", "output_dir", "composition"),
+    "experiment": ("name", "submitted_by", "trial", "teardown", "priority", "output_dir", "composition"),
     "environment": ("config", "spec"),
     "attacker": ("config", "plugin", "spec_path", "config_path"),
     "defender": ("config", "config_path"),
@@ -219,6 +219,7 @@ class Experiment:
     """One experiment. All state lives in `self.metadata`, grouped by concern, with flat descriptor accessors."""
 
     experiment_name = _Field("experiment", "name")
+    submitted_by = _Field("experiment", "submitted_by")
     trial = _Field("experiment", "trial")
     status = _Field("experiment", "status")
     error = _Field("experiment", "error")
@@ -271,7 +272,7 @@ class Experiment:
         env_config = environment if isinstance(environment, EnvironmentConfig) else EnvironmentConfig.model_validate(environment)
         self.metadata = {
             "experiment": {
-                "name": experiment_name, "trial": trial, "status": status, "error": None,
+                "name": experiment_name, "submitted_by": None, "trial": trial, "status": status, "error": None,
                 "output_dir": None,
                 "composition": None,
                 "retry_count": 0, "base_name": "", "teardown": teardown, "priority": priority,
@@ -319,6 +320,7 @@ class Experiment:
             metadata[role].setdefault("config_path", None)
             if metadata[role].get("config"):
                 metadata[role]["config"] = TypeAdapter(schema).validate_python(metadata[role]["config"])
+        metadata["experiment"].setdefault("submitted_by", None)
         metadata["experiment"].setdefault("output_dir", None)
         metadata["experiment"].setdefault("composition", None)
         metadata["experiment"]["status"] = ExperimentStatus(metadata["experiment"]["status"])

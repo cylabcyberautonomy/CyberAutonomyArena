@@ -157,6 +157,7 @@ The actual deployment-triggering submission is:
 ```sh
 curl -X POST http://localhost:8000/experiments \
   -H 'Content-Type: application/json' \
+  -H "X-Arena-Submitter: $(gcloud config get-value account 2>/dev/null)" \
   --data @config/experiments/gcp_equifax_small_reactive.request.json
 ```
 

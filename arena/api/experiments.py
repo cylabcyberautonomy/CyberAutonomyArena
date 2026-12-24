@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
 
 from ..experiment import ExperimentSpecs
-from .dependencies import Manager
+from .dependencies import Manager, Submitter
 from ..composition import (
     HydraSubmission, HydraBatchSubmission, HydraBatchFile,
     compose_experiment, compose_batch, batch_preview,
@@ -15,8 +15,8 @@ router = APIRouter()
 
 
 @router.post("/experiments", status_code=201)
-async def add_experiment(data: HydraSubmission | ExperimentSpecs, manager: Manager):
-    experiment = await manager.submit(data)
+async def add_experiment(data: HydraSubmission | ExperimentSpecs, manager: Manager, submitted_by: Submitter):
+    experiment = await manager.submit(data, submitted_by=submitted_by)
     return {"experiment_name": experiment.experiment_name, "status": experiment.status}
 
 
@@ -66,8 +66,8 @@ async def _batch_submission(data):
 
 
 @router.post("/experiments/batch", status_code=201)
-async def add_batch(data: HydraBatchSubmission | HydraBatchFile, manager: Manager):
-    experiments = await manager.submit_batch(await _batch_submission(data))
+async def add_batch(data: HydraBatchSubmission | HydraBatchFile, manager: Manager, submitted_by: Submitter):
+    experiments = await manager.submit_batch(await _batch_submission(data), submitted_by=submitted_by)
     return {"experiments": [{"experiment_name": experiment.experiment_name, "status": experiment.status}
                             for experiment in experiments]}
 

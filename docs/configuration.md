@@ -211,6 +211,25 @@ files on the Arena server. Starting the server still performs its normal orchest
 worker preparation and recovery cleanup, so use the standalone CLI for an entirely
 local check.
 
+### Who is submitting
+
+Every submission must name the person making it, in the `X-Arena-Submitter` header. The MCP server,
+the dashboard and the live smoke script fill it in from the active `gcloud` login on the machine they
+run on, using only the part before the `@`. Set `ARENA_SUBMITTER` there to use another name, for
+example where `gcloud` is logged in as a service account. For direct API calls:
+
+```sh
+curl -X POST http://localhost:8000/experiments \
+  -H 'Content-Type: application/json' \
+  -H "X-Arena-Submitter: $(gcloud config get-value account 2>/dev/null)" \
+  --data '{"config": "config/experiments/gcp_equifax_small_reactive.yaml"}'
+```
+
+A submission without a name, or with a service account, is refused with 422. Validation needs no name.
+Arena keeps the name with the experiment and, on Google Cloud, in the VPC's description. It shows whose
+run it is; the manager does not verify it. The dashboard submits as the person running it, so each
+person should run their own.
+
 At submission, all three roles' effective setup, native files, commits, and dotenv
 values are captured privately. Queued runs, retries, and cleanup reuse those snapshots.
 Changing source files later does not change an accepted run. The public experiment

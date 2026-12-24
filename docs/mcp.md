@@ -69,6 +69,9 @@ After inspecting the plan, a request such as “Run those six experiments” aut
 calling `arena_submit`. Use `arena_experiments` with the prefix to check their progress.
 The assistant can also submit directly when the user has already specified and authorized the runs.
 
+Experiments are submitted under your `gcloud` login on the machine running this server
+([who is submitting](configuration.md#who-is-submitting)).
+
 ## Choose files or a matrix
 
 Use `arena_validate_files` and `arena_submit_files` for experiments saved as YAML

@@ -157,3 +157,15 @@ provider subnet to reach; NAT goes to the internet), not by an explicit block of
 > relay keeps working while the harness ES and the internet become unreachable from victims. Prefer **box
 > mode** as the standing posture. Needs live validation; see the engineering notes for the full change
 > set. Until then, OpenStack victim→control-plane reachability is a documented known limitation.
+
+## 5. Experiment names stay out of the range (Google Cloud)
+
+A VM can read its network's name and its network tags from the metadata server, with no credentials.
+Arena therefore names a range's resources by an opaque ID, `r` plus 12 hex digits derived from the
+experiment name, and MHBench names the VMs after their hosts. The experiment's name, submitter,
+attacker, defender, environment and trial are recorded only in the VPC's **description**, under `arena`, which
+VMs cannot read. Do not copy them to a VM's name, labels, tags, metadata or description: a VM can
+read its own tags, metadata and description.
+
+The manager's log gives each experiment's ID, and `python -m monitor` shows both. Only plugin fields
+listed in `_DETAIL_FIELDS` (`plugins/mhbench/deployer.py`) are recorded, so a key never is.

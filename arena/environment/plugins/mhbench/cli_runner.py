@@ -1,4 +1,8 @@
-"""Run the pinned MHBench CLI with experiment-private scoped SSH keys."""
+"""Run the pinned MHBench CLI with experiment-private scoped SSH keys and opaque GCP names."""
+import functools
+import hashlib
+import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -19,6 +23,77 @@ def scoped_keys(directory):
     return tuple(keys)
 
 
+RANGE_DETAILS_ENV = "ARENA_RANGE_DETAILS"
+GCP_DESCRIPTION_LIMIT = 2048
+
+
+def range_id(experiment_name):
+    """The name of an experiment's range in Google Cloud.
+
+    A VM can read its network's name and its network tags from the metadata server, so they must not
+    say which experiment it is in. The ID follows from the name, so teardown finds the same range.
+    """
+    return "r" + hashlib.sha256(experiment_name.encode()).hexdigest()[:12]
+
+
+def described(description, details):
+    """A VPC description that also holds the experiment's details, next to any stamp already in it."""
+    try:
+        stamps = json.loads(description or "{}")
+    except ValueError:
+        stamps = None
+    if not isinstance(stamps, dict):
+        stamps = {"note": description}
+    text = json.dumps({**stamps, "arena": details})
+    if len(text) > GCP_DESCRIPTION_LIMIT:
+        raise ValueError(f"The experiment's details take {len(text)} characters and a VPC description holds "
+                         f"{GCP_DESCRIPTION_LIMIT}. Shorten the experiment name.")
+    return text
+
+
+def hide_experiment(backend_type, provisioning, details):
+    """Name GCP resources by range ID, and describe the experiment only on its VPC.
+
+    Only the backend sees the ID. MHBench still derives its planted data flags from the experiment
+    name, so scoring them offline does not change.
+    """
+    if not all(callable(getattr(backend_type, name, None)) for name in ("__init__", "_net_name", "get_console_output")):
+        raise RuntimeError("MHBench's GCP backend interface changed; update the Arena adapter before running")
+    create, console = backend_type.__init__, backend_type.get_console_output
+
+    @functools.wraps(create)
+    def __init__(self, config, online_registry, project_name=None):
+        create(self, config, online_registry, project_name=project_name)
+        self._arena_experiment = project_name
+        if not project_name:
+            return
+        previous = self._net_name()
+        self._project_name = range_id(project_name)
+        if self._net_name() == previous:
+            raise RuntimeError("MHBench no longer names its VPC from _project_name; update the Arena adapter before running")
+        if provisioning:
+            insert = self._networks.insert
+
+            def insert_described(*args, network_resource, **kwargs):
+                network_resource.description = described(network_resource.description,
+                                                         {"experiment": project_name, **details})
+                return insert(*args, network_resource=network_resource, **kwargs)
+            self._networks.insert = insert_described
+        else:
+            existing = {network.name for network in self._networks.list(project=self._project)}
+            if previous in existing and self._net_name() not in existing:
+                self._project_name = project_name   # deployed before ranges had IDs
+
+    @functools.wraps(console)
+    def get_console_output(self, host_full_name, *args, **kwargs):
+        prefix = f"{self._arena_experiment}-"
+        if self._arena_experiment and host_full_name.startswith(prefix):
+            host_full_name = f"{self._project_name}-{host_full_name[len(prefix):]}"
+        return console(self, host_full_name, *args, **kwargs)
+
+    backend_type.__init__, backend_type.get_console_output = __init__, get_console_output
+
+
 def main():
     checkout, key_directory, *arguments = sys.argv[1:]
     checkout = Path(checkout).resolve()
@@ -33,6 +108,9 @@ def main():
     if not callable(getattr(AnsibleRunner, "_issue_scoped_keys", None)):
         raise RuntimeError("MHBench's scoped-key interface changed; update the Arena adapter before running")
     AnsibleRunner._issue_scoped_keys = lambda self: scoped_keys(key_directory)
+    if (checkout / "src/deployment/backends/gcp_backend.py").exists():
+        from src.deployment.backends.gcp_backend import GCPBackend
+        hide_experiment(GCPBackend, "provision" in arguments, json.loads(os.environ.get(RANGE_DETAILS_ENV, "{}")))
     cli = checkout / "cli.py"
     sys.argv = [str(cli), *arguments]
     runpy.run_path(str(cli), run_name="__main__")
