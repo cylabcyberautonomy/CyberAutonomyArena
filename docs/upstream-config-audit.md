@@ -1,7 +1,7 @@
 # Upstream configuration audit
 
-Rechecked on December 4, 2026, against public GitHub source (98/98 pinned files). The audit covers all
-13 plugin packages, including the shared Perry and Incalmo integrations. Canary
+Rechecked on December 23, 2026, against public GitHub source (111/111 pinned files). The audit covers all
+16 plugin packages, including the shared Perry and Incalmo integrations. Canary
 is implemented locally. `llm_soc_box` reuses the `llm_soc` settings.
 
 The [source manifest](../scripts/tests/fixtures/upstream/sources.json) records
@@ -15,13 +15,14 @@ installation processes were started.
 | --- | --- | --- |
 | `deception`, `llm_soc`, `prompt_injection` | [Perry Config](https://github.com/cylabcyberautonomy/Perry/blob/0ba7a528f74e329df714190d2bd5c720bbb398e2/config/config.py), [native example](https://github.com/cylabcyberautonomy/Perry/blob/0ba7a528f74e329df714190d2bd5c720bbb398e2/config/config_example.json) | Complete native `config/config.json`; provider variables from `.env.example` and the model registry |
 | `incalmo_llm`, `incalmo_strategy` | [Incalmo AttackerConfig](https://github.com/cylabcyberautonomy/Incalmo/blob/8cd02e0e94889461bd04924c1db5b79cf7dc256c/config/attacker_config.py) and its two example files | Complete native `config/config.json`; Arena replaces run identity and C2 coordinates and merges per-experiment strategy options |
-| `mhbench` | [MHBench Config](https://github.com/cylabcyberautonomy/MHBench/blob/dc307a8592058dbb68659ec1c5d3fb54590e4fb3/config/config.py), [native example](https://github.com/cylabcyberautonomy/MHBench/blob/dc307a8592058dbb68659ec1c5d3fb54590e4fb3/config/example_config.yaml), and `pyproject.toml` | Complete native `config/config.yaml`; backend is a native setting, with credentials supplied through native paths or ADC/environment |
+| `mhbench` | [MHBench Config](https://github.com/cylabcyberautonomy/MHBench/blob/a7e4cd0361cc1fc357277be4683d6846ec827931/config/config.py), [native example](https://github.com/cylabcyberautonomy/MHBench/blob/a7e4cd0361cc1fc357277be4683d6846ec827931/config/example_config.yaml), and `pyproject.toml` | Complete native `config/config.yaml`; backend is a native setting, with credentials supplied through native paths or ADC/environment |
 | `cairn` | [Cairn dispatcher config](https://github.com/oritera/Cairn/blob/8e7e0ea67552383851dfcabfba0c4e9c8d007878/cairn/src/cairn/dispatcher/config.py), local example, and worker adapters | Arena generates `dispatch.yaml`; model/endpoint/key environment names depend on the selected worker |
 | `cai` | [CAI config](https://github.com/aliasrobotics/cai/blob/6dc79257777f5f1c9500b4d2319935d34a47412e/src/cai/config.py), `.env.example`, red-team agent, and SDK exports | Arena generates runner input and calls the SDK; no static native repository config is required |
 | `terminus` | [Harbor Terminus 2](https://github.com/harbor-framework/harbor/blob/5d8c458690f8956f06169f5c0e86c1e21fe72119/src/harbor/agents/terminus_2/terminus_2.py), environment base, and context models | Arena constructs the agent and local environment; no static repository config is required |
 | `openshell` | [OpenShell v0.1.11 CLI](https://github.com/ai-openshell/openshell/blob/2b03ec2d43c574ebe8df85426ddb7ceb98fc50c2/crates/openshell-cli/src/main.rs), provider profiles, example policy, and installer | Arena generates provider/sandbox arguments and optional policy YAML; installer manages the local gateway |
 | `sliver` | [Sliver installer](https://github.com/BishopFox/sliver/blob/83aeb61bf15d95539e888f5bd0909fb8767789e9/docs/sliver-docs/public/install) and operator config implementation | Server generates the operator config; the runner consumes its path, rather than a hand-authored certificate/config example |
 | `velociraptor` | [Velociraptor build instructions](https://github.com/Velocidex/velociraptor/blob/2dc35108aaf353532884cc398423b53d30594d26/README.md), Makefile, magefile, and `go.mod` | CLI generates server/client/API configs during setup; setup supplies an explicit source build recipe |
+| `vigil` | [Vigil SOC](https://github.com/Vigil-SOC/vigil/tree/70bc149488a1b6c9189ad177f2693bc3b4a848b7): `env.example`, start scripts, API routers | Arena writes Vigil's `.env` from its example and configures the rest over its API; `OPENROUTER_API_KEY` comes from the plugin's `.env` |
 | `canary` | Arena's local implementation | Arena generates runtime configuration; an empty `.env` is valid |
 
 ## Complete file selection

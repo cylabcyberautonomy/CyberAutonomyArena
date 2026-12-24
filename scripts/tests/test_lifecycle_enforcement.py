@@ -38,7 +38,7 @@ TOPOLOGY = {"networks": [{"subnets": [
 def hooks(base, *leave_out, **replace):
     """Every step a plugin must write, doing nothing."""
     names = ["build_config", "ui_schema", "setup", "run", "teardown", "collect_logs"]
-    names += ["box_ingress"] if base is DefenderPlugin else []
+    names += ["box_ingress", "box_request"] if base is DefenderPlugin else []
     members = {}
     for name in names:
         original = getattr(base, name)
@@ -309,7 +309,7 @@ class MHBenchTest(unittest.IsolatedAsyncioTestCase):
         settings = Mock(load=Mock(return_value=Mock(directory=Mock(return_value=self.root))))
         for module in (rotate, collect):
             for name, value in (("Settings", settings), ("_mhb_command", Mock(return_value=["mhbench"])),
-                                ("resolve_topology_path", Mock(return_value=self.topology))):
+                                ("topology_of", Mock(return_value=self.topology))):
                 patcher = patch.object(module, name, value)
                 patcher.start()
                 self.addCleanup(patcher.stop)

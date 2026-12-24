@@ -43,9 +43,12 @@ _HINT = (
 
 
 class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
-    """Cairn (https://github.com/oritera/Cairn) — a Blackboard-architecture pentest engine driving
+    """Cairn, directing coding-agent workers.
+
+    Cairn (https://github.com/oritera/Cairn) — a Blackboard-architecture pentest engine driving
     Claude Code / Codex / Pi worker CLIs. We install Cairn + the chosen worker CLI on the foothold
-    and drive it from a runner that POSTs a project (origin + goal) and polls until completed."""
+    and drive it from a runner that POSTs a project (origin + goal) and polls until completed.
+    """
 
     type: Literal["cairn"]
     settings_type: ClassVar[type] = Settings

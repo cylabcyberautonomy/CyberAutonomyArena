@@ -19,6 +19,7 @@ from pydantic import PrivateAttr
 from ....config import ExperimentManagerConfig
 from ....experiment_log import output_root
 from ....ui_schema import PluginUISchema
+from ...env_spec import DefenderBoxRequest
 from ..base import DefenderPlugin, PreparedDefender
 from . import deploy
 
@@ -34,7 +35,10 @@ def _defender_out(experiment_name: str, cfg: ExperimentManagerConfig) -> Path:
 
 
 class VelociraptorDefenderPlugin(RunConfig, DefenderPlugin, config_type="velociraptor"):
-    """Velociraptor endpoint DFIR/EDR defender: detection + active response."""
+    """Endpoint detection and response.
+
+    Velociraptor endpoint DFIR/EDR defender: detection + active response.
+    """
 
     type: Literal["velociraptor"]
     _server_ip: Optional[str] = PrivateAttr(default=None)
@@ -148,6 +152,10 @@ class VelociraptorDefenderPlugin(RunConfig, DefenderPlugin, config_type="velocir
                 log_path=log_path,
             ),
         )
+
+    def box_request(self, cfg=None) -> DefenderBoxRequest:
+        """The box for the Velociraptor server and its datastore: the size it has run on, with some disk to spare. Not a measured minimum."""
+        return DefenderBoxRequest(vcpus=2, ram_gb=8, disk_gb=20)
 
     def box_ingress(self) -> dict[str, list[int]]:
         return {"forward": [8000]}

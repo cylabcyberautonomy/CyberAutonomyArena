@@ -30,6 +30,8 @@ _OBJECTIVE = (
 
 
 class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
+    """Terminus 2, an LLM in a real shell."""
+
     type: Literal["terminus_llm"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"model", "objective", "foothold_ip", "max_turns"})

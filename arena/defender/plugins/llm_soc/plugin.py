@@ -18,6 +18,7 @@ from pydantic import field_validator
 from ....config import ExperimentManagerConfig
 from ....experiment_log import output_root
 from ....ui_schema import PluginUISchema
+from ...env_spec import DefenderBoxRequest
 from ..base import DefenderPlugin, PreparedDefender
 
 _PROCS: dict = {}
@@ -77,7 +78,10 @@ class PreparedLLMSOC(PreparedDefender):
 
 
 class LLMSOCDefenderPlugin(RunConfig, DefenderPlugin, config_type="llm_soc"):
-    """Wraps Perry's LLM-SOC-analyst strategies. FalcoLLM restores a confirmed host. FalcoLLMC2Block blocks its C2 IP."""
+    """LLM analysts who restore hosts or block C2 addresses.
+
+    Wraps Perry's LLM-SOC-analyst strategies. FalcoLLM restores a confirmed host. FalcoLLMC2Block blocks its C2 IP.
+    """
 
     type: Literal["llm_soc"]
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "strategy", "llm_model"})
@@ -117,6 +121,10 @@ class LLMSOCDefenderPlugin(RunConfig, DefenderPlugin, config_type="llm_soc"):
                 },
             ],
         }
+
+    def box_request(self, cfg=None) -> DefenderBoxRequest:
+        """The box for the box Elasticsearch and the Perry defender loop: the size it has run on, with some disk to spare. Not a measured minimum."""
+        return DefenderBoxRequest(vcpus=2, ram_gb=8, disk_gb=20)
 
     def box_ingress(self) -> dict[str, list[int]]:
         return {"telemetry": [9200]}

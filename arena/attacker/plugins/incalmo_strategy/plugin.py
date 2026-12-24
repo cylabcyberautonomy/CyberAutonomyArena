@@ -84,6 +84,8 @@ _MSF_STRATEGIES = {"MsfBindTestStrategy"}
 
 
 class IncalmoStrategyAttacker(RunConfig, AttackerPlugin, config_type="incalmo_strategy"):
+    """Incalmo C2 driven by a fixed strategy."""
+
     type: Literal["incalmo_strategy"]
 
     requires_docker: ClassVar[bool] = True

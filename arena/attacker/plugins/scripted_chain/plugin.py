@@ -11,6 +11,8 @@ from ....experiment_log import output_root
 
 
 class ScriptedChainAttacker(RunConfig, AttackerPlugin, config_type="scripted_chain"):
+    """Fixed two-hop SSH chain, no LLM, for smoke tests."""
+
     type: Literal["scripted_chain"] = "scripted_chain"
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "first_host", "second_host", "response_timeout_s"})

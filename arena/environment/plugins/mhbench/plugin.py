@@ -4,6 +4,7 @@ from __future__ import annotations
 from .config import Settings, RunConfig
 from .config import env_backend  # env-layer backend settings
 
+import json
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING, Literal, Optional
 
@@ -18,7 +19,10 @@ if TYPE_CHECKING:
 
 
 class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
-    """Deploys an MHBench topology by name (environments/<environment_spec>.json)."""
+    """MHBench topologies on OpenStack or GCP.
+
+    Deploys an MHBench topology by name (environments/<environment_spec>.json).
+    """
 
     type: Literal["mhbench"] = "mhbench"
     settings_type: ClassVar[type] = Settings
@@ -58,13 +62,13 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         self, experiment: "Experiment", cfg: ExperimentManagerConfig
     ) -> list[tuple[int, int, int]]:
         from .capacity import count_vm_specs
-        from .deployer import resolve_topology_path, _kali_ip_from_spec, _defender_box_host
+        from .deployer import resolve_topology_path, place_defender_box, _kali_ip_from_spec
         topology_path = resolve_topology_path(self.environment_spec, cfg)
         if experiment.attacker is not None and not _kali_ip_from_spec(topology_path):
             raise ValueError("The environment topology must provide an attacker box")
-        if experiment.defender is not None and not _defender_box_host(topology_path):
-            raise ValueError("The environment topology must provide a defender box")
-        return await count_vm_specs(topology_path, Settings.load(cfg).directory(),
+        topology = place_defender_box(json.loads(topology_path.read_text()),
+                                      self.requested_defender_box(experiment, cfg))
+        return await count_vm_specs(topology, Settings.load(cfg).directory(),
                                     flavor_cpu_cost=(env_backend(cfg).gcp_flavor_cpu_cost or None),
                                     config_file=str(Settings.load(cfg).runtime_config_path()),
                                     placeholders=env_backend(cfg).cloud_backend != "openstack")
@@ -167,7 +171,7 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         return defender_box_spec(deployed, cfg)
 
     def provides_defender_box(self, deployed, cfg: ExperimentManagerConfig) -> bool:
-        """Whether a real, isolated defender box exists (the topology declared a defender_subnet)."""
+        """Whether the experiment's topology has the box its defender declared."""
         from .deployer import defender_box_spec
         return defender_box_spec(deployed, cfg) is not None
 

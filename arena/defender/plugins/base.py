@@ -6,15 +6,16 @@ from abc import abstractmethod
 from pathlib import Path
 from typing import ClassVar, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from ...remote import in_worker
 from ... import remote_agents
 from ...plugin_contract import contract_problem
 from ...config import ExperimentManagerConfig
 from ...experiment_log import output_root
+from ...plugin_config import require_plugin_methods
 from ...ui_schema import PluginUISchema
-from ..env_spec import DefenderSetupAccess
+from ..env_spec import DefenderBoxRequest, DefenderSetupAccess
 from ..lifecycle import DefenderSignal
 
 
@@ -60,12 +61,20 @@ class DefenderPlugin(BaseModel):
     def _code_python(self, cfg: ExperimentManagerConfig) -> Path:
         return self.settings_type.load(cfg).interpreter()
 
+    @model_validator(mode="before")
+    @classmethod
+    def _require_methods(cls, values):
+        """Refuse an incomplete plugin with an error the submitter can act on, not a TypeError."""
+        require_plugin_methods(cls, "defender")
+        return values
+
     def __init_subclass__(cls, config_type: str = None, **kwargs):
         super().__init_subclass__(**kwargs)
         if config_type is not None:
             problem = contract_problem(
-                cls, DefenderPlugin,
-                required=("build_config", "ui_schema", "setup", ("run", "start"), "teardown", "collect_logs", "box_ingress"),
+                cls, DefenderPlugin, config_type,
+                required=("build_config", "ui_schema", "setup", ("run", "start"), "teardown", "collect_logs", "box_ingress",
+                          "box_request"),
                 framework={"run_setup", "run_start", "run_stop", "run_collect_logs", "run_teardown", "run_check",
                            "validate_built_config", "primary_access"})
             if problem:
@@ -136,6 +145,10 @@ class DefenderPlugin(BaseModel):
     def example_prepared(cls) -> "PreparedDefender":
         """OPTIONAL. A representative PreparedDefender to exercise build_config() offline, without setup() or a cloud or box ES."""
         return PreparedDefender()
+
+    def box_request(self, cfg: Optional[ExperimentManagerConfig] = None) -> DefenderBoxRequest:
+        """REQUIRED. The vCPUs, RAM and disk of the box this defender's stack needs. The environment builds it."""
+        raise NotImplementedError(f"{type(self).__name__} must implement box_request()")
 
     # Defender-only surface hook (no attacker twin): the environment opens box ports for telemetry or forwarding.
     def box_ingress(self) -> dict[str, list[int]]:

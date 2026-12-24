@@ -112,6 +112,8 @@ class IncalmoPreparedC2(PreparedAttacker):
 
 
 class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
+    """Incalmo C2 driven by an LLM planner."""
+
     type: Literal["incalmo_llm"]
 
     requires_docker: ClassVar[bool] = True

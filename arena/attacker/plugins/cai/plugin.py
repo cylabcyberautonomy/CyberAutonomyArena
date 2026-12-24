@@ -31,6 +31,8 @@ _OBJECTIVE = (
 
 
 class CAIAttacker(RunConfig, AttackerPlugin, config_type="cai_llm"):
+    """The CAI framework's offensive agent."""
+
     type: Literal["cai_llm"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"model", "objective", "foothold_ip"})
