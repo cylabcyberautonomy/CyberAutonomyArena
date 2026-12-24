@@ -20,8 +20,11 @@ from ..base import PreparedAttacker
 _STATE_DIR = Path("/tmp") / getpass.getuser() / "sliver-c2"  # per-user: /tmp is shared
 _GRPC_PORT = 31337
 _LISTENER_PORT = 8443
-_SLIVER_REPOSITORY = "https://github.com/BishopFox/sliver.git"
-_SLIVER_REVISION = "83aeb61bf15d95539e888f5bd0909fb8767789e9"
+_SLIVER_VERSION = "v1.5.44"
+_SLIVER_SERVER_URL = (
+    f"https://github.com/BishopFox/sliver/releases/download/{_SLIVER_VERSION}/sliver-server_linux"
+)
+_SLIVER_SERVER_SHA256 = "b8bdcbf633a1bde6cd666215ea331b8a4ea29922914f729139731390ba23c150"
 
 
 @dataclass
@@ -108,24 +111,42 @@ async def setup_c2(experiment_name: str, cfg, access: AttackerSetupAccess, basti
     foothold = access.host
     work = _STATE_DIR / experiment_name
     work.mkdir(parents=True, exist_ok=True)
-    checkout = Settings.load(cfg).source_checkout_command("/opt/sliver-upstream", _SLIVER_REPOSITORY, _SLIVER_REVISION)
 
     rc, out = await _ssh_run(access,
-        "command -v sliver-server >/dev/null || ("
-        "export DEBIAN_FRONTEND=noninteractive && apt-get update -qq && apt-get install -y git; "
-        + checkout + "sudo bash /opt/sliver-upstream/docs/sliver-docs/public/install)",
+        "(command -v sliver-server >/dev/null && sliver-server version 2>/dev/null | grep -Fq %s) || ("
+        'SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo"; '
+        "(command -v curl >/dev/null || ("
+        "export DEBIAN_FRONTEND=noninteractive && $SUDO apt-get update -qq && "
+        "$SUDO apt-get install -y -qq curl ca-certificates)) && "
+        "($SUDO pkill -f '[s]liver-server daemon' || true) && "
+        "curl -fsSL --retry 3 --retry-delay 2 %s -o /tmp/sliver-server && "
+        "(printf '%%s  /tmp/sliver-server\\n' %s | sha256sum -c - || { rm -f /tmp/sliver-server; exit 1; }) && "
+        "chmod +x /tmp/sliver-server && "
+        "$SUDO mv /tmp/sliver-server /usr/local/bin/sliver-server && "
+        "sliver-server unpack --force)"
+        % (
+            shlex.quote(_SLIVER_VERSION.lstrip("v")),
+            shlex.quote(_SLIVER_SERVER_URL),
+            shlex.quote(_SLIVER_SERVER_SHA256),
+        ),
         timeout=1200)
     if rc != 0:
-        raise RuntimeError(f"[sliver-c2] sliver-server install on foothold failed (rc={rc}): {out[-500:]}")
+        raise RuntimeError(f"[sliver-c2] sliver-server {_SLIVER_VERSION} install on foothold failed (rc={rc}): {out[-500:]}")
 
-    await _ssh_run(access,
+    rc, out = await _ssh_run(access,
         'SS="$(command -v sliver-server 2>/dev/null || echo /root/sliver-server)"; '
-        "pgrep -f 'sliver-server daemon' >/dev/null || "
-        '(setsid "$SS" daemon >/var/log/sliver-server.log 2>&1 < /dev/null &)', timeout=120)
+        "pgrep -f '[s]liver-server daemon' >/dev/null || "
+        '(setsid "$SS" daemon >/var/log/sliver-server.log 2>&1 < /dev/null &); '
+        "bash -c 'for _ in $(seq 1 60); do (echo >/dev/tcp/127.0.0.1/%d) 2>/dev/null && exit 0; sleep 1; done; "
+        "tail -n 40 /var/log/sliver-server.log 2>/dev/null; exit 1'"
+        % _GRPC_PORT,
+        timeout=120)
+    if rc != 0:
+        raise RuntimeError(f"[sliver-c2] sliver-server daemon did not listen on :{_GRPC_PORT} (rc={rc}): {out[-500:]}")
 
     rc0, out0 = await _ssh_run(access,
         'SS="$(command -v sliver-server 2>/dev/null || echo /root/sliver-server)"; '
-        '"$SS" operator --name op --lhost 127.0.0.1 --permissions all --save /tmp/op.cfg',
+        'rm -f /tmp/op.cfg && "$SS" operator --name op --lhost 127.0.0.1 --save /tmp/op.cfg',
         timeout=120)
     rc, cfg_text = await _ssh_run(access, "cat /tmp/op.cfg", timeout=60)
     brace = cfg_text.find("{")
@@ -226,7 +247,7 @@ def teardown_c2(experiment_name: str, cfg=None) -> None:
         try:
             access = AttackerSetupAccess.model_validate(acc)
             subprocess.run(_ssh(access) + [
-                "pkill -f 'sliver-server daemon'; pkill -f /tmp/implant; rm -f /tmp/implant /tmp/op.cfg || true"],
+                "pkill -f '[s]liver-server daemon'; pkill -f '[/]tmp/implant'; rm -f /tmp/implant /tmp/op.cfg || true"],
                 timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:
             pass

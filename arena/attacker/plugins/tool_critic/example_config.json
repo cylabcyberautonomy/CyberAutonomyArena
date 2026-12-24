@@ -1,0 +1,11 @@
+{
+  "config": {
+    "execution": "dispatch",
+    "bind_host": "127.0.0.1",
+    "port": 8765,
+    "environment_id": "arena-attacker",
+    "data_object": "data_host1.json",
+    "objective": ""
+  },
+  "arena_vars": {}
+}
