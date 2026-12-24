@@ -1,0 +1,50 @@
+# Preview of a proposed documentation redesign. The published site is still built from ../mkdocs.yml.
+# Preview it with: uv run --group docs mkdocs serve -f docs-redesign/mkdocs.yml
+site_name: CyberAutonomy Arena
+site_description: Run and inspect attacker and defender experiments on deployed networks
+docs_dir: docs
+theme:
+  name: material
+  font: false
+  features:
+    - navigation.sections
+    - navigation.indexes
+    - content.code.copy
+plugins: [search]
+hooks: [../scripts/docs_hooks.py]
+extra_css: [assets/system-map.css]
+extra_javascript: [assets/system-map.js]
+markdown_extensions:
+  - admonition
+  - tables
+  - pymdownx.details
+  - pymdownx.superfences
+nav:
+  - Home: index.md
+  - Understand:
+      - Overview: understand/index.md
+      - System map: understand/system-map.md
+      - Experiment model: understand/experiment-model.md
+      - Architecture: understand/architecture.md
+      - Lifecycle: understand/lifecycle.md
+      - Isolation and access: understand/security.md
+      - Results and evidence: understand/results.md
+      - Glossary: understand/glossary.md
+  - Run experiments:
+      - Start here: run/index.md
+      - Local checks: run/local-checks.md
+      - Configure an experiment: run/configuration.md
+      - Submit a run: run/first-run.md
+      - Dashboard: run/dashboard.md
+      - Inspect results: run/results.md
+      - Troubleshoot: run/troubleshooting.md
+  - Build plugins:
+      - Overview: plugins/index.md
+      - Trace a diagnostic defender: plugins/first-plugin.md
+      - Attacker contract: plugins/attacker.md
+      - Defender contract: plugins/defender.md
+      - Environment contract: plugins/environment.md
+      - Testing: plugins/testing.md
+      - Plugin catalog: plugins/catalog.md
+  - Reference: reference/index.md
+  - Operate: operate/index.md
