@@ -45,12 +45,14 @@ def remaining(backend, topology, project_name):
 
 def main():
     checkout, config_path, topology_path, project_name, output = sys.argv[1:]
+    from cli_runner import adapt_gcp   # beside this file, which the next lines take off the import path
     here = Path(__file__).resolve().parent
     sys.path[:] = [checkout, *(entry for entry in sys.path if Path(entry).resolve() != here)]
     from config.config import Config
     from src.deployment.backends import build_backend
     from src.deployment.online_registry_service import OnlineRegistryService
     from src.deployment.spec_parsers import JsonSpecParser
+    adapt_gcp(checkout)
     config = Config.load(Path(config_path))
     backend = build_backend(config, OnlineRegistryService(config), project_name=project_name)
     found = remaining(backend, JsonSpecParser().parse(Path(topology_path)), project_name)

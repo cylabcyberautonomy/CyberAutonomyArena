@@ -38,8 +38,8 @@ class EnvironmentConfigTest(unittest.TestCase):
             deployed = None
             experiment = SimpleNamespace(
                 experiment_name="later-request", environment_spec="topology.json",
-                attacker=None,
-                defender=SimpleNamespace(box_request=lambda cfg: DefenderBoxRequest(vcpus=2, ram_gb=8, disk_gb=20)))
+                attacker=None, submitted_by=None, trial=0,
+                defender=SimpleNamespace(type="canary", box_request=lambda cfg: DefenderBoxRequest(vcpus=2, ram_gb=8, disk_gb=20)))
             for request in ("provision", "inspect"):
                 env = root / request / "input.env"
                 env.parent.mkdir()

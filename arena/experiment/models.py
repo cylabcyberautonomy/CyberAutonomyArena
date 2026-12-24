@@ -193,7 +193,7 @@ def _json_default(o):
 
 
 _CONFIG_KEYS = {
-    "experiment": ("name", "trial", "teardown", "priority", "output_dir", "composition"),
+    "experiment": ("name", "submitted_by", "trial", "teardown", "priority", "output_dir", "composition"),
     "environment": ("config", "spec"),
     "attacker": ("config", "plugin", "spec_path", "config_path"),
     "defender": ("config", "config_path"),
@@ -228,6 +228,7 @@ class Experiment:
     """One experiment. All state lives in `self.metadata`, grouped by concern, with flat descriptor accessors."""
 
     experiment_name = _Field("experiment", "name")
+    submitted_by = _Field("experiment", "submitted_by")
     trial = _Field("experiment", "trial")
     status = _Status("experiment", "status")
     certified = _Field("experiment", "certified")
@@ -282,7 +283,7 @@ class Experiment:
         env_config = environment if isinstance(environment, EnvironmentConfig) else EnvironmentConfig.model_validate(environment)
         self.metadata = {
             "experiment": {
-                "name": experiment_name, "trial": trial, "status": status, "error": None,
+                "name": experiment_name, "submitted_by": None, "trial": trial, "status": status, "error": None,
                 "certified": None, "violations": [],
                 "output_dir": None,
                 "composition": None,
@@ -324,13 +325,15 @@ class Experiment:
         from ..environment import EnvironmentConfig, DeployedEnvironment
         experiment = cls.__new__(cls)
         experiment.metadata = metadata
-        metadata["environment"]["config"] = EnvironmentConfig.model_validate(metadata["environment"]["config"])
+        if metadata["environment"].get("config"):   # hidden from the attacker's VM
+            metadata["environment"]["config"] = EnvironmentConfig.model_validate(metadata["environment"]["config"])
         if metadata["environment"].get("deployed"):
             metadata["environment"]["deployed"] = DeployedEnvironment.model_validate(metadata["environment"]["deployed"])
         for role, schema in (("attacker", AttackerConfig), ("defender", DefenderConfig)):
             metadata[role].setdefault("config_path", None)
             if metadata[role].get("config"):
                 metadata[role]["config"] = TypeAdapter(schema).validate_python(metadata[role]["config"])
+        metadata["experiment"].setdefault("submitted_by", None)
         metadata["experiment"].setdefault("output_dir", None)
         metadata["experiment"].setdefault("composition", None)
         metadata["experiment"].setdefault("certified", None)

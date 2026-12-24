@@ -97,11 +97,14 @@ class ExperimentManager:
         await self.registry.update(experiment)
         return await self.capacity.reprioritize(name, priority)
 
-    async def submit(self, data: ExperimentSpecs) -> Experiment:
-        """Validate installation, preserve prior output, snapshot settings, and enqueue."""
+    async def submit(self, data: ExperimentSpecs, *, submitted_by: str | None = None) -> Experiment:
+        """Validate installation, preserve prior output, snapshot settings, and enqueue.
+
+        The API requires submitted_by; it is None only for callers inside the process.
+        """
         async with self._submission_lock:
             self._require_accepting_experiments()
-            return await self._submit(data)
+            return await self._submit(data, submitted_by)
 
     def _require_accepting_experiments(self):
         if not self._accepting_experiments:
@@ -165,7 +168,7 @@ class ExperimentManager:
             raise InvalidExperiment(str(error)) from error
         return data, environments
 
-    def _queued_experiment(self, data):
+    def _queued_experiment(self, data, submitted_by=None):
         now = datetime.now(timezone.utc)
         name = data.experiment_name
         register_output_root(name, data.output_dir)
@@ -174,6 +177,7 @@ class ExperimentManager:
             attacker=data.attacker, defender=data.defender, trial=data.trial, teardown=data.teardown,
             created_at=now, updated_at=now, priority=max(0, min(1000, int(data.priority))),
         )
+        experiment.submitted_by = submitted_by
         experiment.attacker_plugin = data.attacker_plugin
         experiment.attacker_spec = data.attacker_spec
         experiment.metadata["experiment"]["output_dir"] = str(output_root(name, self.cfg).resolve())
@@ -182,7 +186,7 @@ class ExperimentManager:
         experiment.defender_config = data.defender_config
         return experiment
 
-    async def submit_batch(self, data):
+    async def submit_batch(self, data, *, submitted_by: str | None = None):
         """Validate a whole batch, capture all private inputs, then enqueue in list order."""
         from ..composition import compose_batch
         from ..remote_agents import snapshot_environment, cleanup_environment_snapshots
@@ -198,7 +202,7 @@ class ExperimentManager:
                 root = Path(specs.output_dir) if specs.output_dir else output_root(specs.experiment_name, self.cfg)
                 if specs.experiment_name in registered or (root / specs.experiment_name).exists():
                     raise ExperimentConflict(f"'{specs.experiment_name}' already exists; batch experiments require unused names")
-            experiments = [self._queued_experiment(specs) for specs, _ in prepared]
+            experiments = [self._queued_experiment(specs, submitted_by) for specs, _ in prepared]
             try:
                 for experiment, (_, environments) in zip(experiments, prepared):
                     for role, (settings, values, files) in environments.items():
@@ -216,7 +220,7 @@ class ExperimentManager:
                 self.schedule(experiment)
             return experiments
 
-    async def _submit(self, data):
+    async def _submit(self, data, submitted_by=None):
         from ..remote_agents import snapshot_environment, cleanup_environment_snapshots
         cfg = self.cfg
         data, environments = self._prepare_submission(data)
@@ -241,7 +245,7 @@ class ExperimentManager:
                 raise OutputArchiveError(
                     f"Could not archive existing output for '{name}'; overwrite aborted to avoid destroying prior results"
                 ) from error
-        experiment = self._queued_experiment(data)
+        experiment = self._queued_experiment(data, submitted_by)
         try:
             await self.registry.add(experiment)
             try:

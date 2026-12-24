@@ -63,6 +63,7 @@ nav:
       - Dashboard: dashboard.md
       - MCP server: mcp.md
       - Results: results.md
+      - Range monitor: monitor.md
   - Contribute:
       - Start here: contributing.md
       - "Tutorial: your first plugin": first-plugin.md

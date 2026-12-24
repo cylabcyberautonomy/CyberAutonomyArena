@@ -1,6 +1,5 @@
 """Arm an SSH marker monitor, then respond to the scripted chain attacker."""
 import asyncio
-import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -8,6 +7,7 @@ import sys
 from typing import ClassVar, Literal
 
 from .config import RunConfig, Settings
+from .runner import MARKER
 from ...env_spec import DefenderBoxRequest
 from ..base import DefenderPlugin, PreparedDefender
 from ....experiment_log import output_root
@@ -36,9 +36,8 @@ class ChainMonitorDefender(RunConfig, DefenderPlugin, config_type="chain_monitor
         target = next((entry for entry in (access or []) if entry.name == self.target_host), None)
         if target is None:
             raise ValueError(f"Missing scoped access to {self.target_host}")
-        suffix = hashlib.sha256(experiment.experiment_name.encode()).hexdigest()[:16]
         process = await asyncio.create_subprocess_exec(
-            *target.ssh_base(), f"rm -f /tmp/arena-chain-{suffix}; hostname",
+            *target.ssh_base(), f"rm -f {MARKER}; hostname",
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         out, err = await asyncio.wait_for(process.communicate(), timeout=30)
         if process.returncode:

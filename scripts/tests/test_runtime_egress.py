@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from arena.defender.env_spec import DefenderBoxRequest
 from arena.environment.plugins.mhbench import deployer
+from arena.environment.plugins.mhbench.cli_runner import range_id
 from arena.environment.plugins.mhbench.egress import plan
 from arena.environment.plugins.mhbench.plugin import MHBenchEnvironment
 from arena.environment.plugins.mhbench.config import RuntimeEgressPolicy, Settings
@@ -41,7 +42,7 @@ class RuntimeEgressTest(unittest.TestCase):
 
     def test_only_listed_destinations_targets_and_telemetry_are_permitted(self):
         rules, hosts, permitted = self.checker(self.policy)
-        attacker, victim = "test-attacker-subnet", "test-ring-subnet"
+        attacker, victim = (f"{range_id('test')}-{subnet}" for subnet in ("attacker-subnet", "ring-subnet"))
         self.assertTrue(permitted(attacker, "203.0.113.7", 443))
         self.assertFalse(permitted(victim, "203.0.113.7", 443))
         self.assertFalse(permitted(attacker, "203.0.113.7", 22))
@@ -54,7 +55,7 @@ class RuntimeEgressTest(unittest.TestCase):
             for address, port in (("1.1.1.1", 443), ("8.8.8.8", 53), ("10.0.1.10", 22),
                                   ("192.168.250.10", 9200), ("2606:4700:4700::1111", 443)):
                 self.assertFalse(permitted(tag, address, port), (tag, address, port))
-        self.assertEqual({name for name, _ in hosts}, {"attacker", "host0", "host1"})
+        self.assertEqual({name for name, _ in hosts}, {f"{name}-{range_id('test')}" for name in ("attacker", "host0", "host1")})
         self.assertTrue(all(rule["log_config"]["enable"] for rule in rules))
         self.assertIn("denied", rules[0])
         self.assertIn("denied", rules[1])
@@ -62,13 +63,13 @@ class RuntimeEgressTest(unittest.TestCase):
     def test_default_policy_denies_every_external_destination(self):
         rules, _, permitted = self.checker(RuntimeEgressPolicy().model_dump(mode="json"))
         self.assertFalse(any("-attacker-" in rule["name"] for rule in rules))
-        self.assertFalse(permitted("test-attacker-subnet", "203.0.113.7", 443))
-        self.assertTrue(permitted("test-attacker-subnet", "192.168.202.100", 22))
-        self.assertTrue(permitted("test-ring-subnet", "10.0.1.10", 9200))
+        self.assertFalse(permitted(f"{range_id('test')}-attacker-subnet", "203.0.113.7", 443))
+        self.assertTrue(permitted(f"{range_id('test')}-attacker-subnet", "192.168.202.100", 22))
+        self.assertTrue(permitted(f"{range_id('test')}-ring-subnet", "10.0.1.10", 9200))
 
     def test_telemetry_exception_can_be_disabled(self):
         _, _, permitted = self.checker({"allow_telemetry": False})
-        self.assertFalse(permitted("test-ring-subnet", "10.0.1.10", 9200))
+        self.assertFalse(permitted(f"{range_id('test')}-ring-subnet", "10.0.1.10", 9200))
 
     def test_rejects_unsafe_destinations_and_unsupported_backends(self):
         for cidr in ("0.0.0.0/0", "127.0.0.1/32", "169.254.169.254/32", "192.168.200.20/32",

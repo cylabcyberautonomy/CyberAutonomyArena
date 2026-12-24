@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Arena range monitor</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header>
+    <h1>Arena range monitor</h1>
+    <span id="project"></span>
+    <span id="fresh" role="status">Reading the project…</span>
+  </header>
+  <main>
+    <div id="notices"></div>
+    <div id="content" hidden>
+      <section id="tiles" class="tiles" aria-label="Right now"></section>
+      <section class="card">
+        <div class="head">
+          <h2>Experiments</h2>
+          <div id="legend" class="legend"></div>
+          <input id="filter" type="search" placeholder="Filter by name, person, model…" aria-label="Filter experiments">
+          <div id="ranges" class="ranges" role="group" aria-label="Time range"></div>
+        </div>
+        <div id="timeline"></div>
+      </section>
+      <section id="detail" class="card" hidden></section>
+      <section id="shared" class="card"></section>
+    </div>
+  </main>
+  <dialog id="console">
+    <div class="head"><h2 id="console-title"></h2><button id="console-close">Close</button></div>
+    <pre id="console-text"></pre>
+  </dialog>
+  <div id="tip" hidden></div>
+  <script src="/app.js"></script>
+</body>
+</html>
