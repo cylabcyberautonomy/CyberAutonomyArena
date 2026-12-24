@@ -447,10 +447,11 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         self.cfg.orchestration = SSHHost(host="orchestration.invalid")
         with patch.object(self.manager, "clean_slate", new=AsyncMock(side_effect=lambda: events.append("cleanup"))), \
              patch("arena.remote.ensure_worker", side_effect=lambda *args: events.append("worker")), \
+             patch("arena.orchestration.delete_when_idle", side_effect=lambda *args: events.append("idle check")), \
              patch("arena.secret_environment.environment_files", return_value={}), \
              patch.object(self.capacity, "initialize", new=AsyncMock()) as initialize:
             await self.manager.start()
-        self.assertEqual(events, ["worker", "cleanup"])
+        self.assertEqual(events, ["worker", "idle check", "cleanup"])
         initialize.assert_not_awaited()
 
     async def test_manager_start_requires_orchestration_host(self):
