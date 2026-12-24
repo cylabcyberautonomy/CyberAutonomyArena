@@ -12,7 +12,6 @@ from ..experiment_log import output_root, register_output_root
 from .cleanup import cancel_and_remove
 from .errors import ExperimentConflict, ExperimentNotFound, InvalidExperiment, OutputArchiveError, ManagerTeardownError
 from .gates import PriorityLock
-from .guarantees import find_dry_run
 from .leases import Leases
 from .models import Experiment, ExperimentSpecs, ExperimentStatus
 from .registry import Registry
@@ -174,7 +173,6 @@ class ExperimentManager:
                 values = (data._composed_environments[role] if role in data._composed_environments
                           else settings.resolved_environment())
                 environments[role] = (settings, values, settings.resolved_files())
-            find_dry_run(data.attacker, data.defender)   # refuse a plugin that does not answer
         except ValueError as error:
             raise InvalidExperiment(str(error)) from error
         return data, environments
@@ -194,7 +192,6 @@ class ExperimentManager:
         experiment.metadata["experiment"]["composition"] = data._composition_source or None
         experiment.attacker_config = data.attacker_config
         experiment.defender_config = data.defender_config
-        experiment.dry_run = find_dry_run(data.attacker, data.defender)
         experiment.lease_seconds = data.lease_seconds
         self.leases.extend(experiment)
         return experiment

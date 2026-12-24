@@ -247,8 +247,6 @@ class Experiment:
     status = _Status("experiment", "status")
     certified = _Field("experiment", "certified")
     violations = _Field("experiment", "violations")
-    dry_run = _Field("experiment", "dry_run")   # roles that do not act on the range; None: nobody asked
-    defended = _Field("experiment", "defended")
     outcome = _Outcome("experiment", "outcome")
     error = _Field("experiment", "error")
     retry_count = _Field("experiment", "retry_count")
@@ -304,7 +302,7 @@ class Experiment:
             "experiment": {
                 "name": experiment_name, "trial": trial, "status": status, "error": None,
                 "certified": None, "violations": [],
-                "dry_run": None, "defended": None, "outcome": _unknown_outcome(),
+                "outcome": _unknown_outcome(),
                 "output_dir": None,
                 "composition": None,
                 "lease_seconds": None, "lease_expires_at": None,
@@ -354,7 +352,7 @@ class Experiment:
             if metadata[role].get("config"):
                 metadata[role]["config"] = TypeAdapter(schema).validate_python(metadata[role]["config"])
         metadata["experiment"].setdefault("output_dir", None)
-        for key in ("composition", "certified", "lease_seconds", "lease_expires_at", "dry_run", "defended"):
+        for key in ("composition", "certified", "lease_seconds", "lease_expires_at"):
             metadata["experiment"].setdefault(key, None)
         metadata["experiment"].setdefault("outcome", _unknown_outcome())
         metadata["experiment"].setdefault("violations", [])
@@ -372,7 +370,7 @@ class Experiment:
             for key in self.metadata[role].keys() - set(_CONFIG_KEYS[role]):
                 self.metadata[role][key] = None
         self.error, self.certified, self.violations = None, None, []
-        self.defended, self.outcome = None, _unknown_outcome()
+        self.outcome = _unknown_outcome()
         for name in [name for name in vars(self) if name.startswith("_")]:
             delattr(self, name)
 

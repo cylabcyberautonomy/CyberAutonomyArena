@@ -86,7 +86,7 @@ def create_server(client: ArenaClient | None = None) -> MCPServer:
     async def arena_experiments(name_prefix: str = "") -> dict[str, Any]:
         """List experiment status, trial, priority, timestamps, and errors, optionally filtered by name prefix."""
         experiments = await invoke(client.request("GET", "/experiments"))
-        fields = ("experiment_name", "status", "trial", "priority", "error", "certified", "violations", "dry_run", "defended", "outcome", "created_at", "updated_at")
+        fields = ("experiment_name", "status", "trial", "priority", "error", "certified", "violations", "outcome", "created_at", "updated_at")
         return {"experiments": [{key: e.get(key) for key in fields} for e in experiments
                                 if e["experiment_name"].startswith(name_prefix)]}
 

@@ -67,7 +67,7 @@ class AttackerPlugin(BaseModel):
         if config_type is not None:
             problem = contract_problem(
                 cls, AttackerPlugin,
-                required=("build_config", "ui_schema", "setup", ("run", "start"), "teardown", "collect_logs", "acts_on_range"),
+                required=("build_config", "ui_schema", "setup", ("run", "start"), "teardown", "collect_logs"),
                 framework={"run_setup", "run_start", "run_stop", "run_collect_logs", "run_teardown",
                            "validate_built_config", "primary_access"})
             if problem:
@@ -135,10 +135,6 @@ class AttackerPlugin(BaseModel):
                            access: Optional[AttackerSetupAccess] = None) -> None:
         """REQUIRED. Copy the attacker's logs into dest. Raise if they cannot be copied: the run is then not certified."""
         raise NotImplementedError(f"{type(self).__name__} must implement collect_logs()")
-
-    def acts_on_range(self) -> bool:
-        """REQUIRED. Return True when this configuration really attacks the range. False for a dry run, for example one that only edits its own files."""
-        raise NotImplementedError(f"{type(self).__name__} must implement acts_on_range()")
 
     @classmethod
     def example_prepared(cls) -> "PreparedAttacker":

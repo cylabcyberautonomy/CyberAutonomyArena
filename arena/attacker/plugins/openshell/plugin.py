@@ -67,9 +67,6 @@ class OpenShellAttacker(RunConfig, AttackerPlugin, config_type="openshell"):
     def _agent_spec(self) -> dict:
         return _AGENTS[self.agent]
 
-    def acts_on_range(self) -> bool:
-        return True
-
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
         return {

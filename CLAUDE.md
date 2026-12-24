@@ -261,7 +261,6 @@ class MyAttacker(AttackerPlugin, config_type="my_attacker"):
     async def stop(self, experiment, cfg, access=None) -> None: ...
     async def collect_logs(self, experiment, cfg, dest, access=None) -> None: ...   # raise if logs are missing
     async def teardown(self, experiment_name, cfg) -> None: ...                      # release anything stop() leaves
-    def acts_on_range(self) -> bool: ...                     # False for a dry run; never a way to look defended
 ```
 
 **Reaching the foothold.** In `setup()` turn the primary access into an ssh prefix; in
@@ -336,7 +335,6 @@ class MyDefender(DefenderPlugin, config_type="my_defender"):
     def box_ingress(self) -> dict[str, list[int]]: ...        # ports the env should open to the box, {} for none
     async def collect_logs(self, experiment, cfg, dest, access=None) -> None: ...   # raise if logs are missing
     async def teardown(self, experiment_name, cfg) -> None: ...
-    def acts_on_range(self) -> bool: ...                      # False for a dry run, diagnostic, or do-nothing strategy
     # optional (the base provides a safe default):
     async def start(self, prepared, config_path, experiment_name, cfg, access=None): ...  # box-resident override
 ```

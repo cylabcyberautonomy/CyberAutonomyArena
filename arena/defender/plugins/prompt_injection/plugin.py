@@ -74,9 +74,6 @@ class PromptInjectionDefenderPlugin(RunConfig, DefenderPlugin, config_type="prom
             return value[0] if value else "StaticLayeredAll"
         return value
 
-    def acts_on_range(self) -> bool:
-        return True
-
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
         return {

@@ -35,9 +35,6 @@ class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"model", "objective", "foothold_ip", "max_turns"})
 
-    def acts_on_range(self) -> bool:
-        return True
-
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
         return {

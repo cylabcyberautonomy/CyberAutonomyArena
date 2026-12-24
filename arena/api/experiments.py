@@ -5,7 +5,6 @@ from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
 
 from ..experiment import ExperimentSpecs
-from ..experiment.guarantees import dry_run_notices
 from .dependencies import Manager
 from ..composition import (
     HydraSubmission, HydraBatchSubmission, HydraBatchFile,
@@ -20,9 +19,6 @@ def _accepted(experiment):
     answer = {"experiment_name": experiment.experiment_name, "status": experiment.status}
     if experiment.lease_seconds:
         answer["lease_expires_at"] = experiment.lease_expires_at
-    notices = dry_run_notices(experiment.attacker, experiment.defender)
-    if notices:
-        answer["notices"] = notices
     return answer
 
 

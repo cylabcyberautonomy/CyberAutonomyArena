@@ -80,10 +80,6 @@ topology format.
 - **Write every step.** A plugin that lacks a required step is refused, with the reason, when an experiment selects it. When a step has nothing to do, write it
   with a docstring that says why. A step that fails must raise: the arena finishes the cleanup and marks the run as not
   certified (see [lifecycle.md](lifecycle.md#what-a-finished-run-guarantees)).
-- **Say whether a configuration does anything.** Every attacker and defender writes `acts_on_range()`. Return `True` only
-  when this configuration really attacks or defends the range, for example `return self.execution == "dispatch"`. A dry
-  run, a diagnostic, or a do-nothing strategy returns `False`. The run is then allowed, but the answer to the submission
-  says so in `notices`, and the result lists the role in `dry_run` and says `defended: false`.
 - **Do not report your own result.** Whether the attacker met its objective is `outcome` in `experiment_result.json`.
   Only the environment's `judge_objective()` can set it, only by naming files that `collect()` brought back, and it is
   `unknown` otherwise. A plugin that keeps such a value for itself starts it at `None`, never at `True` or `False`.

@@ -165,9 +165,7 @@ class ComposedExperiment:
     choices: dict
 
     def preview(self):
-        from .experiment.guarantees import dry_run_notices
         return {"valid": True, "deployment_started": False,
-                "notices": dry_run_notices(self.specs.attacker, self.specs.defender),
                 "choices": self.choices, "config": _safe_preview(self.tree, self.environments, self.settings)}
 
 

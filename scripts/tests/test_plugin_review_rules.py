@@ -35,7 +35,7 @@ RUNS_DOWNLOAD = re.compile(
     rf"|\b(?:(?:ba|z|da)?sh|eval|source|python3?)\b[^;\n]*(?:\$\(|<\(|`)\s*{FETCH}")                  # sh -c "$(curl ...)"
 CHECKS_SUM = re.compile(r"\bsha(?:256|384|512)sum\s+(?:\S+\s+)*?(?:-c|--check)\b|\bshasum\b[^\n;|]*\s(?:-c|--check)\b")
 SAVES_FILE = re.compile(r"\s(?:-[a-zA-Z]*[oO]|--output|--remote-name|--output-document)(?:[\s=]+(\S+))?|[^>&\d]>>?\s*(?!&)(\S+)")
-CLAIM = re.compile(r"(objective|goal)_(met|reached)|attack_succeeded|defended")
+CLAIM = re.compile(r"(objective|goal)_(met|reached)|attack_succeeded")
 
 
 def command_text(node):

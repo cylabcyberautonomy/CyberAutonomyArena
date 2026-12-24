@@ -68,34 +68,11 @@ def check_isolation(attacker_spec, attacker_access, defender_spec=None, defender
             raise ValueError(f"The {role}'s description of the network contains a key")
 
 
-def find_dry_run(attacker, defender) -> list[str]:
-    """The roles whose configuration does not act on the range, as each plugin states about itself."""
-    roles = []
-    for role, plugin in (("attacker", attacker), ("defender", defender)):
-        if plugin is None:
-            continue
-        acts = plugin.acts_on_range()
-        if not isinstance(acts, bool):
-            raise ValueError(f"{type(plugin).__name__}.acts_on_range() must return True or False, not {acts!r}")
-        if not acts:
-            roles.append(role)
-    return roles
-
-
-def dry_run_notices(attacker, defender) -> list[str]:
-    """Tell the submitter what a dry run will not show."""
-    effect = {"attacker": "nothing will be attacked, so the run says nothing about the defender",
-              "defender": "the range will be undefended, and the result will say defended: false"}
-    plugins = {"attacker": attacker, "defender": defender}
-    return [f"The {role} plugin '{plugins[role].type}' does not act on the range with this configuration: {effect[role]}. "
-            "Change its configuration if you did not intend this." for role in find_dry_run(attacker, defender)]
-
-
 def judge_objective(experiment: Experiment, collected: Path) -> None:
     """Record whether the attacker met its objective. Only the environment can say so, and only with collected files.
 
-    Anything else stays "unknown": no attack, a dry run, or an environment that cannot tell."""
-    if experiment.attacker_started_at is None or experiment.dry_run is None or "attacker" in experiment.dry_run:
+    Anything else stays "unknown": no attack, or an environment that cannot tell."""
+    if experiment.attacker_started_at is None:
         return
     verdict = experiment.environment.judge_objective(experiment, collected)
     if verdict is None:
@@ -148,14 +125,12 @@ def _milestone_problems(experiment: Experiment) -> list[str]:
 def finish(experiment: Experiment, status: ExperimentStatus) -> None:
     """Give a run its final status. Finished and TimedOut are only given to a run that kept every guarantee."""
     if status not in (ExperimentStatus.FINISHED, ExperimentStatus.TIMEDOUT):
-        experiment.certified = experiment.defended = False
+        experiment.certified = False
         experiment.status = status
         return
     for problem in _milestone_problems(experiment):
         record_violation(experiment, problem)
     experiment.certified = not experiment.violations
-    # A run counts as defended only when both sides stated that they act on the range.
-    experiment.defended = experiment.certified and experiment.defender is not None and experiment.dry_run == []
     if experiment.certified:
         experiment.status = status
         return

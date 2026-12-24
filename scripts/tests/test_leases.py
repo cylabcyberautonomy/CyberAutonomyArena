@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from arena import main
 from arena.config import ExperimentManagerConfig
 from arena.composition import HydraSubmission
-from arena.experiment import Experiment, ExperimentSpecs, ExperimentStatus, Registry
+from arena.experiment import ExperimentSpecs, ExperimentStatus, Registry
 from arena.experiment import leases, manager as manager_module
 from arena.experiment.manager import ExperimentManager
 from test_experiment_orchestration import request
@@ -82,7 +82,7 @@ class LeaseTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 404)
         self.assertRegex(answer["detail"], "lease was not renewed for 0.15 seconds.*POST /experiments/leased/lease")
         result = json.loads((self.root / "leased/experiment/experiment_result.json").read_text())["experiment"]
-        self.assertEqual((result["status"], result["defended"]), ("Error", False))
+        self.assertEqual((result["status"], result["certified"]), ("Error", False))
         self.assertIn("lease was not renewed", result["error"])
         self.assertEqual((await request(self.app, "POST", "/experiments/leased/lease"))[0], 404)
 

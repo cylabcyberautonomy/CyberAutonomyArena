@@ -64,9 +64,6 @@ class SliverLLMAttacker(RunConfig, AttackerPlugin, config_type="sliver_llm"):
     async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
         await asyncio.get_event_loop().run_in_executor(None, sliver_c2.teardown_c2, experiment_name, None)
 
-    def acts_on_range(self) -> bool:
-        return True
-
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
         return {

@@ -54,12 +54,9 @@ track and surface per-stage status.
 
 `Finished` and `TimedOut` are only given to a run that kept every guarantee below. The code refuses any other way of
 setting them (`arena/experiment/guarantees.py`). `experiment_result.json` records the outcome as `certified` and lists
-anything that went wrong in `violations`. It also records:
-
-- `dry_run`: the roles whose plugin says that this configuration does not act on the range;
-- `defended`: true only for a certified run with a defender in which neither side was a dry run;
-- `outcome`: `met` or `not_met` with the collected files that show it, else `unknown`. The environment's
-  `judge_objective()` decides it after the logs are collected. MHBench does not implement it yet, so its runs say `unknown`.
+anything that went wrong in `violations`. Its `outcome` says whether the attacker met its objective: `met` or `not_met`
+with the collected files that show it, else `unknown`. The environment's `judge_objective()` decides it after the logs
+are collected. MHBench does not implement it yet, so its runs say `unknown`.
 
 | Guarantee | When it is broken |
 | --- | --- |
@@ -81,7 +78,7 @@ to remain, so its removal is not required.
 The code cannot establish these:
 
 - whether `setup()` tells the truth about being armed, or an attacker that exits normally did useful work;
-- whether `acts_on_range()` tells the truth, or a file named as evidence really shows what the environment concluded from it;
+- whether a file named as evidence really shows what the environment concluded from it;
 - whether a plugin's external code met a problem that it did not report;
 - whether a plugin left a new system service, or a program on another machine. Those go when the machines are deleted;
 - whether MHBench emptied the logs of a host that became unreachable between the key check and the log reset.

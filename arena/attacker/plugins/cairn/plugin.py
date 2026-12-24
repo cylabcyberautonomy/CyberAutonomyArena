@@ -66,9 +66,6 @@ class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
     # Overall wall-clock the runner spends polling for project.status=completed. The arena's own
     # attacker_timeout_seconds still bounds us; this is Cairn's own give-up.
 
-    def acts_on_range(self) -> bool:
-        return True
-
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
         return {

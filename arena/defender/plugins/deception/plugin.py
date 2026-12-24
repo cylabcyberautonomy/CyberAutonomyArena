@@ -68,9 +68,6 @@ class DeceptionDefenderPlugin(RunConfig, DefenderPlugin, config_type="deception"
             return value[0] if value else "DoNothing"
         return value
 
-    def acts_on_range(self) -> bool:
-        return self.strategy != "DoNothing"
-
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
         return {

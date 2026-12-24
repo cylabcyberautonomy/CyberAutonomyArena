@@ -15,9 +15,6 @@ class ScriptedChainAttacker(RunConfig, AttackerPlugin, config_type="scripted_cha
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "first_host", "second_host", "response_timeout_s"})
 
-    def acts_on_range(self) -> bool:
-        return True
-
     @classmethod
     def ui_schema(cls):
         return {"config_type": "scripted_chain", "label": "Scripted SSH chain (smoke test)",
