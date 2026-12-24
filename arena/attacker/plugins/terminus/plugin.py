@@ -110,22 +110,24 @@ class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
         await super().stop(experiment, cfg, access=access)
         if access is None:
             return
-        try:
-            base = access.ssh_base()
-            proc = await asyncio.create_subprocess_exec(
-                *base, "pkill -f terminus_runner || true",
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-            await asyncio.wait_for(proc.wait(), timeout=30)
-        except Exception:
-            pass
+        # The [brackets] keep pkill from matching the shell that runs it. Exit 1 means nothing was running.
+        proc = await asyncio.create_subprocess_exec(
+            *access.ssh_base(), "pkill -f '[t]erminus_runner'; test $? -le 1",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
+        if proc.returncode != 0:
+            raise RuntimeError(f"could not stop the agent on the foothold: {stderr.decode()[-400:]}")
+
+    async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
+        """Nothing to release: stop() ends everything this attacker started."""
 
     async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
         base = access.ssh_base()
         dest.mkdir(parents=True, exist_ok=True)
-        remote = f"{_REMOTE_DIR}/logs/{experiment.experiment_name}"
         proc = await asyncio.create_subprocess_exec(
-            *base, f"tar -C {remote} -czf - . 2>/dev/null || true",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-        data, _ = await proc.communicate()
-        if data:
-            (dest / "terminus_logs.tar.gz").write_bytes(data)
+            *base, f"tar -C {_REMOTE_DIR}/logs/{experiment.experiment_name} -czf - .",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        data, stderr = await proc.communicate()
+        if proc.returncode != 0 or not data:
+            raise RuntimeError(f"could not copy the attacker's logs: {stderr.decode()[-400:]}")
+        (dest / "terminus_logs.tar.gz").write_bytes(data)

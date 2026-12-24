@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, ClassVar, Optional
 from pydantic import BaseModel
 
 from ...config import ExperimentManagerConfig
+from ...plugin_contract import enforce_contract
 from ...ui_schema import PluginUISchema
 from ..environment import DeployedEnvironment
 from ..lifecycle import EnvironmentLifecycle
@@ -33,6 +34,13 @@ class EnvironmentPlugin(BaseModel):
     def __init_subclass__(cls, config_type: str = None, **kwargs):
         super().__init_subclass__(**kwargs)
         if config_type is not None:
+            enforce_contract(
+                cls, EnvironmentPlugin,
+                required=("ui_schema", "resolve_spec", "list_specs", "capacity", "provision", "configure", "collect",
+                          "teardown", "leftovers", "attacker_spec", "attacker_setup_access", "attacker_credential",
+                          "defender_spec", "defender_setup_access", "defender_credential", "defender_box",
+                          "program_ingress"),
+                framework={"handle_env_request"})
             EnvironmentPlugin._registry[config_type] = cls
 
     @classmethod
@@ -41,12 +49,12 @@ class EnvironmentPlugin(BaseModel):
 
     # -- what to deploy ----------------------------------------------------
     def resolve_spec(self, cfg: ExperimentManagerConfig) -> str:
-        """The resolved, canonical identifier of the environment to deploy. Default: the raw environment_spec."""
-        return getattr(self, "environment_spec", "")
+        """The resolved, canonical identifier of the environment to deploy."""
+        raise NotImplementedError(f"{type(self).__name__} must implement resolve_spec()")
 
     def list_specs(self, cfg: ExperimentManagerConfig) -> list[str]:
         """Topology identifiers available on the orchestration VM."""
-        return []
+        raise NotImplementedError(f"{type(self).__name__} must implement list_specs()")
 
     # -- lifecycle ---------------------------------------------------------
     async def capacity(
@@ -74,7 +82,7 @@ class EnvironmentPlugin(BaseModel):
         raise NotImplementedError(f"{type(self).__name__} must implement configure()")
 
     async def collect(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> None:
-        """Pull host logs into the experiment's output tree before teardown. Best-effort."""
+        """Pull every host's logs into the experiment's output tree before teardown. Raise if a host's logs are missing."""
         raise NotImplementedError(f"{type(self).__name__} must implement collect()")
 
     @classmethod
@@ -91,6 +99,12 @@ class EnvironmentPlugin(BaseModel):
         The contract covers hosts added via add_host during the run (decoys, restored VMs), not just the
         initial topology. An environment that implements add_host MUST track what it created and reap it here."""
         raise NotImplementedError(f"{type(self).__name__} must implement teardown()")
+
+    async def leftovers(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> list[str]:
+        """Ask the cloud what still exists for the experiment after teardown(). Empty means everything is gone.
+
+        Read the cloud's own list, not teardown()'s outcome. Raise if the cloud cannot be asked."""
+        raise NotImplementedError(f"{type(self).__name__} must implement leftovers()")
 
     # -- spec production (the env produces the agent-facing specs + setup access) ------
     def attacker_spec(self, deployed, cfg: ExperimentManagerConfig):
@@ -131,8 +145,8 @@ class EnvironmentPlugin(BaseModel):
         return self.defender_box(deployed, cfg) is not None
 
     async def program_ingress(self, experiment, bastion_ip, cfg: ExperimentManagerConfig, ingress: dict) -> None:
-        """Open exactly the box ingress the defender declared. {} opens nothing. Default no-op."""
-        return None
+        """Open exactly the box ingress the defender declared. {} opens nothing. Raise if a port cannot be opened."""
+        raise NotImplementedError(f"{type(self).__name__} must implement program_ingress()")
 
     # -- dynamic topology mutation (defender-driven, during the run) ------------------------------
     # A running defender sends EnvActionRequest events to the arena, which calls handle_env_request here.

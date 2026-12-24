@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import ClassVar, Literal
 
 from .config import RunConfig, Settings
-from ..base import AttackerPlugin
+from ..base import AttackerPlugin, PreparedAttacker
 from ....experiment_log import output_root
 
 
@@ -22,6 +22,16 @@ class ScriptedChainAttacker(RunConfig, AttackerPlugin, config_type="scripted_cha
 
     def build_config(self, experiment_name, env_spec, prepared):
         return {"experiment_name": experiment_name, **self.model_dump(exclude={"type"})}
+
+    async def setup(self, experiment, cfg, bastion_ip, access=None):
+        """Nothing to prepare: the runner only needs the Python that is already running the worker."""
+        return PreparedAttacker()
+
+    async def teardown(self, experiment_name, cfg):
+        """Nothing to release: the runner's process is all it creates."""
+
+    async def collect_logs(self, experiment, cfg, dest, access=None):
+        """Nothing to copy: the runner writes into the attacker's own output folder."""
 
     async def run(self, prepared, config_path, experiment_name, cfg):
         directory = output_root(experiment_name, cfg) / experiment_name / "attacker"

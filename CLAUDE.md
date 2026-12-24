@@ -70,6 +70,12 @@ after `build_config()` and fails the experiment early with a precise message if 
 of a `KeyError` deep in the run). Declare only keys `build_config()` ALWAYS emits (not per-config-optional
 ones, and not the arena-injected defender keys like `defender_env_spec`).
 
+**Every step is written out, and a failed step raises.** `arena/plugin_contract.py` refuses, when the class is defined, a
+plugin that lacks a required step, takes its arguments in another order, or overrides a `run_*` framework method. Bases
+have no do-nothing defaults: a plugin with nothing to do writes the step with a docstring that says why. `Finished` is
+only given to a run that kept every guarantee (`arena/experiment/guarantees.py`; list in `docs/lifecycle.md`). Put a new
+guarantee in the code; use a test or CI check alone only for what the code cannot enforce.
+
 **Plugin self-containment.** Machinery used by *all* plugins of a type goes on the base class; machinery
 used by a *subset* is **copied into each** plugin (not put on the base, which would foist it on plugins
 that don't use it, and not shared via a cross-plugin helper module). The one exception is code shared by
@@ -149,8 +155,9 @@ async def provision(self, experiment, c2c_url, cfg, lc=None) -> tuple[DeployedEn
     """Spin the network up. Emit DEPLOYING -> DEPLOYED (or FAILED) on `lc`."""
 async def configure(self, experiment, mgmt_ip, c2c_url, cfg, lc=None) -> None:
     """Configure hosts. Emit CONFIGURING -> CONFIGURED. Issue the per-system scoped keys here."""
-async def collect(self, experiment, cfg) -> None:          # pull host logs before teardown
+async def collect(self, experiment, cfg) -> None:          # pull host logs before teardown; raise if a host's are missing
 async def teardown(self, experiment, cfg, lc=None) -> None: # tear the network down (reap stray VMs first)
+async def leftovers(self, experiment, cfg) -> list[str]:   # what the cloud still lists afterwards; [] = all gone
 ```
 
 **Spec production — you are the producer.** Keep the two audiences strictly separate:
@@ -196,7 +203,7 @@ def provides_defender_box(self, deployed, cfg) -> bool:
     configured defender requires a box). Defaults to `defender_box(...) is not None`; MHBench overrides
     it to report the real isolated box only (not the mgmt-host fallback)."""
 ```
-`program_ingress` defaults to a no-op, so a backend without a relay is still valid. The defender declares
+`program_ingress` must raise when it cannot open a requested port. The defender declares
 the box port via `box_ingress()` and `program_ingress()` both opens it and routes the relay there — one
 path (there is no separate `telemetry_ingest`/`program_telemetry`/`telemetry_relay_ip`).
 
@@ -245,7 +252,8 @@ class MyAttacker(AttackerPlugin, config_type="my_attacker"):
         emits RUNNING after start(), STOPPING/STOPPED around stop(). Readiness is established in setup()."""
 
     async def stop(self, experiment, cfg, access=None) -> None: ...
-    async def collect_logs(self, experiment, cfg, dest, access=None) -> None: ...   # optional
+    async def collect_logs(self, experiment, cfg, dest, access=None) -> None: ...   # raise if logs are missing
+    async def teardown(self, experiment_name, cfg) -> None: ...                      # release anything stop() leaves
 ```
 
 **Reaching the foothold.** In `setup()` turn the primary access into an ssh prefix; in
@@ -315,10 +323,12 @@ class MyDefender(DefenderPlugin, config_type="my_defender"):
         used), deploy decoys / plant honey-creds — everything in place BEFORE the attacker runs. There is no
         default: returning reports the defender ready. Reach box/victims with self.primary_access(access).ssh_base()."""
 
+    # REQUIRED too, even with nothing to do:
+    def box_ingress(self) -> dict[str, list[int]]: ...        # ports the env should open to the box, {} for none
+    async def collect_logs(self, experiment, cfg, dest, access=None) -> None: ...   # raise if logs are missing
+    async def teardown(self, experiment_name, cfg) -> None: ...
     # optional (the base provides a safe default):
     async def start(self, prepared, config_path, experiment_name, cfg, access=None): ...  # box-resident override
-    def box_ingress(self) -> dict[str, list[int]]: ...        # ports the env should open to the box
-    async def teardown(self, experiment_name, cfg) -> None: ...
 ```
 
 **Arming happens in `setup()` — no readiness marker.** A defender is just an agent in the environment,
@@ -329,6 +339,7 @@ loop and emits RUNNING. **`setup()` returning IS armed == READY** — there is d
 `prepare()`/`provision_box`, no `ready_marker`/`wait_until_ready` handshake, and no `executes_from_box`.
 Every defender — box-resident *and* harness-run — blocks inside its OWN `setup()` until its launched
 process signals armed (exactly as a C2 attacker blocks on its agent beacon), not via a framework handshake.
+The loop must then keep running until it is stopped: a defender that ends during the attack fails the attempt.
 If `setup()` raises (or the runner dies before arming), run_setup emits FAILED and the experiment fails —
 an undefended run is never reported as defended.
 

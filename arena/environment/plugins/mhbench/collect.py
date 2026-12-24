@@ -10,7 +10,7 @@ import subprocess
 
 from ....config import ExperimentManagerConfig
 from ....experiment import Experiment
-from .deployer import resolve_topology_path, _mhb_command
+from .deployer import resolve_topology_path, _mhb_command, _mhbench_error
 from ....experiment_log import init_logger, log, output_root
 
 _COLLECT_TIMEOUT_S = 600
@@ -23,13 +23,7 @@ def _collect_sync(experiment: Experiment, cfg: ExperimentManagerConfig) -> None:
     env_dir = output_root(name, cfg) / name / "environment"
     exp_dir = output_root(name, cfg) / name / "experiment"
 
-    provision_result = exp_dir / "provision_result.json"
-    bastion_ip = None
-    if provision_result.exists():
-        bastion_ip = json.loads(provision_result.read_text()).get("mgmt_ip")
-    if not bastion_ip:
-        log(name, "No bastion_ip in provision_result.json; skipping host-log collection.")
-        return
+    bastion_ip = json.loads((exp_dir / "provision_result.json").read_text())["mgmt_ip"]
 
     init_logger(name, output_root(name, cfg))
     mhbench_log = exp_dir / "mhbench.log"
@@ -47,9 +41,6 @@ def _collect_sync(experiment: Experiment, cfg: ExperimentManagerConfig) -> None:
         try:
             rc = proc.wait(timeout=_COLLECT_TIMEOUT_S)
         except subprocess.TimeoutExpired:
-            log(name, f"Warning: MHBench collect exceeded {_COLLECT_TIMEOUT_S}s "
-                      f"(bastion likely saturated) — killing it and proceeding to teardown; "
-                      f"host logs may be incomplete.")
             try:
                 os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
             except ProcessLookupError:
@@ -58,11 +49,16 @@ def _collect_sync(experiment: Experiment, cfg: ExperimentManagerConfig) -> None:
                 proc.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 pass
-            rc = -1
+            raise TimeoutError(f"MHBench collect exceeded {_COLLECT_TIMEOUT_S}s; host logs may be incomplete")
     if rc != 0:
-        log(name, f"Warning: MHBench collect exited with code {rc}, see {mhbench_log}")
-    else:
-        log(name, "Host-log collection complete.")
+        raise _mhbench_error("collect", rc, mhbench_log)
+    # MHBench only warns about a host that returned nothing, so look for each host's files.
+    topology = json.loads(topology_path.read_text())
+    hosts = [host["name"] for network in topology["networks"] for subnet in network["subnets"] for host in subnet["hosts"]]
+    missing = [host for host in hosts if not (env_dir / host).is_dir() or not any((env_dir / host).iterdir())]
+    if missing:
+        raise RuntimeError(f"No logs were collected from: {', '.join(missing)}")
+    log(name, "Host-log collection complete.")
 
 
 async def collect_environment(experiment: Experiment, cfg: ExperimentManagerConfig) -> None:

@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from ...remote import in_worker
 from ... import remote_agents
+from ...plugin_contract import enforce_contract
 from ...config import ExperimentManagerConfig
 from ...experiment_log import output_root
 from ...ui_schema import PluginUISchema
@@ -54,6 +55,11 @@ class DefenderPlugin(BaseModel):
     def __init_subclass__(cls, config_type: str = None, **kwargs):
         super().__init_subclass__(**kwargs)
         if config_type is not None:
+            enforce_contract(
+                cls, DefenderPlugin,
+                required=("build_config", "ui_schema", "setup", ("run", "start"), "teardown", "collect_logs", "box_ingress"),
+                framework={"run_setup", "run_start", "run_stop", "run_collect_logs", "run_teardown", "run_check",
+                           "validate_built_config", "primary_access"})
             cls._registry[config_type] = cls
 
     # PLUGIN SURFACE — implement or override these.
@@ -108,11 +114,12 @@ class DefenderPlugin(BaseModel):
                 pass
 
     async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
-        """OPTIONAL. Release host-side resources this defender created at environment teardown. Must be safe to call with nothing to release and must never raise."""
-        return None
+        """REQUIRED. Release what this defender created outside its process. Safe to call twice. Raise if something is left."""
+        raise NotImplementedError(f"{type(self).__name__} must implement teardown()")
 
     async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
-        """OPTIONAL. Copy defender-side logs into dest. Default no-op, because a harness-run defender's logs are already local."""
+        """REQUIRED. Copy the defender's logs into dest. Raise if they cannot be copied: the run is then not certified."""
+        raise NotImplementedError(f"{type(self).__name__} must implement collect_logs()")
 
     @classmethod
     def example_prepared(cls) -> "PreparedDefender":
@@ -121,16 +128,14 @@ class DefenderPlugin(BaseModel):
 
     # Defender-only surface hook (no attacker twin): the environment opens box ports for telemetry or forwarding.
     def box_ingress(self) -> dict[str, list[int]]:
-        """OPTIONAL. The box-ingress ports this defender needs the environment to open, by kind. Default {} opens none."""
-        return {}
+        """REQUIRED. The box-ingress ports this defender needs the environment to open, by kind. Return {} for none."""
+        raise NotImplementedError(f"{type(self).__name__} must implement box_ingress()")
 
     # FRAMEWORK — the arena calls these. Do NOT override.
 
     @classmethod
     def validate_built_config(cls, built: dict) -> None:
         """Assert build_config()'s output carries every key the runner requires (REQUIRED_CONFIG_KEYS)."""
-        if not cls.REQUIRED_CONFIG_KEYS:
-            return
         if not isinstance(built, dict):
             raise ValueError(f"{cls.__name__}.build_config() returned {type(built).__name__}, not a dict")
         missing = cls.REQUIRED_CONFIG_KEYS - built.keys()
@@ -160,11 +165,11 @@ class DefenderPlugin(BaseModel):
         path.write_text(json.dumps([a.model_dump() for a in (access or [])]))
 
     def _load_access(self, experiment_name: str, cfg: ExperimentManagerConfig):
-        """Internal (run_* wrappers): recover the persisted scoped access list, or None if absent or unreadable."""
+        """Internal (run_* wrappers): recover the persisted scoped access list, or None if absent."""
         try:
             raw = json.loads(self._access_path(experiment_name, cfg).read_text())
             return [DefenderSetupAccess.model_validate(a) for a in raw]
-        except Exception:  # noqa: BLE001
+        except FileNotFoundError:
             return None
 
     # Lifecycle templates the arena drives (see lifecycle.py): emit the defender's signals around setup(), start() and stop().
@@ -190,6 +195,9 @@ class DefenderPlugin(BaseModel):
                                             experiment._defender_env_spec, access, bastion_ip)
                 prepared = PreparedDefender()
             # build_config runs in the setup phase: setup() produces prepared, build_config derives the config.
+            if not isinstance(prepared, PreparedDefender):
+                raise TypeError(f"{type(self).__name__}.setup() must return a PreparedDefender once the defender is ready, "
+                                f"not {type(prepared).__name__}")
             if cfg is not None and in_worker():
                 env_spec = experiment._defender_env_spec        # agent-facing DefenderEnvSpec (NO creds)
                 config_path = (output_root(experiment_name, cfg)
@@ -220,12 +228,18 @@ class DefenderPlugin(BaseModel):
         access = self.primary_access(access_list) if access_list else None
         if in_worker():
             process = await self.start(prepared, config_path, experiment.experiment_name, cfg, access=access)
+            if getattr(process, "pid", None) is None:
+                raise TypeError(f"{type(self).__name__} must return the defender process it launched")
         else:
             process = await remote_agents.start(experiment.experiment_name, cfg, "defender")
         lc = self._lifecycle(experiment)
         if lc is not None:
             await lc.emit(DefenderSignal.RUNNING)
         return process
+
+    async def run_check(self, experiment, cfg: ExperimentManagerConfig) -> None:
+        """Raise unless the defender is running on its box. The arena checks before, during and after the attack."""
+        await remote_agents.check_running(experiment.experiment_name, cfg, "defender")
 
     async def run_stop(self, experiment, cfg: ExperimentManagerConfig) -> None:
         """Emit STOPPING/STOPPED around stop(). Guarded against a prior terminal FAILED and against double-stop."""
@@ -239,9 +253,12 @@ class DefenderPlugin(BaseModel):
                 await self.stop(experiment, cfg, access=access)
             else:
                 await remote_agents.stop(experiment.experiment_name, cfg, "defender")
-        finally:
-            if lc is not None and lc.status != DefenderSignal.FAILED:
-                await lc.emit(DefenderSignal.STOPPED)
+        except Exception as error:
+            if lc is not None:
+                await lc.emit(DefenderSignal.FAILED, error=f"could not be stopped: {error}")
+            raise
+        if lc is not None and lc.status != DefenderSignal.FAILED:
+            await lc.emit(DefenderSignal.STOPPED)
 
     async def run_collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path) -> None:
         """Load the persisted scoped access and hand the primary entry to collect_logs()."""

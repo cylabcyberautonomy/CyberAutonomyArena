@@ -61,6 +61,9 @@ class SliverLLMAttacker(RunConfig, AttackerPlugin, config_type="sliver_llm"):
             await self.teardown(experiment.experiment_name, cfg)
             raise
 
+    async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
+        """Nothing to copy: the runner writes into the attacker's own output folder."""
+
     async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
         await asyncio.get_event_loop().run_in_executor(None, sliver_c2.teardown_c2, experiment_name, None)
 

@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from ...remote import in_worker
 from ... import remote_agents
+from ...plugin_contract import enforce_contract
 from ...config import ExperimentManagerConfig
 from ..env_spec import AttackerEnvSpec, AttackerSetupAccess
 from ..lifecycle import AttackerSignal
@@ -56,6 +57,11 @@ class AttackerPlugin(BaseModel):
     def __init_subclass__(cls, config_type: str = None, **kwargs):
         super().__init_subclass__(**kwargs)
         if config_type is not None:
+            enforce_contract(
+                cls, AttackerPlugin,
+                required=("build_config", "ui_schema", "setup", ("run", "start"), "teardown", "collect_logs"),
+                framework={"run_setup", "run_start", "run_stop", "run_collect_logs", "run_teardown",
+                           "validate_built_config", "primary_access"})
             cls._registry[config_type] = cls
 
     # PLUGIN SURFACE — implement or override these.
@@ -87,8 +93,8 @@ class AttackerPlugin(BaseModel):
 
     async def setup(self, experiment: "Experiment", cfg: ExperimentManagerConfig, bastion_ip: Optional[str],
                     access: Optional[list[AttackerSetupAccess]] = None) -> PreparedAttacker:
-        """OPTIONAL. Prepare the foothold and block until the attacker is ready to run. Default: nothing to do."""
-        return PreparedAttacker()
+        """REQUIRED. Prepare the foothold and block until the attacker is ready to run. Returning reports it ready."""
+        raise NotImplementedError(f"{type(self).__name__} must implement setup()")
 
     async def start(
         self,
@@ -111,12 +117,13 @@ class AttackerPlugin(BaseModel):
                 pass
 
     async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
-        """OPTIONAL. Release host-side resources this attacker created at environment teardown. Must be safe to call with nothing to release and must never raise."""
-        return None
+        """REQUIRED. Release what this attacker created outside its process. Safe to call twice. Raise if something is left."""
+        raise NotImplementedError(f"{type(self).__name__} must implement teardown()")
 
     async def collect_logs(self, experiment: "Experiment", cfg: ExperimentManagerConfig, dest: Path,
                            access: Optional[AttackerSetupAccess] = None) -> None:
-        """OPTIONAL. Copy attacker-specific logs into dest. Default no-op, because the logs are already local."""
+        """REQUIRED. Copy the attacker's logs into dest. Raise if they cannot be copied: the run is then not certified."""
+        raise NotImplementedError(f"{type(self).__name__} must implement collect_logs()")
 
     @classmethod
     def sweep_stale_state(cls, cfg: ExperimentManagerConfig) -> None:
@@ -133,8 +140,6 @@ class AttackerPlugin(BaseModel):
     @classmethod
     def validate_built_config(cls, built: dict) -> None:
         """Assert build_config()'s output carries every key the runner requires (REQUIRED_CONFIG_KEYS)."""
-        if not cls.REQUIRED_CONFIG_KEYS:
-            return
         if not isinstance(built, dict):
             raise ValueError(f"{cls.__name__}.build_config() returned {type(built).__name__}, not a dict")
         missing = cls.REQUIRED_CONFIG_KEYS - built.keys()
@@ -165,11 +170,11 @@ class AttackerPlugin(BaseModel):
         path.write_text(json.dumps([a.model_dump() for a in (access or [])]))
 
     def _load_access(self, experiment_name: str, cfg: ExperimentManagerConfig) -> Optional[list[AttackerSetupAccess]]:
-        """Internal (run_* wrappers): recover the persisted foothold access list, or None if absent or unreadable."""
+        """Internal (run_* wrappers): recover the persisted foothold access list, or None if absent."""
         try:
             raw = json.loads(self._access_path(experiment_name, cfg).read_text())
             return [AttackerSetupAccess.model_validate(a) for a in raw]
-        except Exception:  # noqa: BLE001
+        except FileNotFoundError:
             return None
 
     # Lifecycle templates the arena drives (see lifecycle.py): emit the attacker's signals around setup() and stop().
@@ -192,6 +197,9 @@ class AttackerPlugin(BaseModel):
                                             experiment._attacker_env_spec, access, bastion_ip)
                 prepared = PreparedAttacker()
             # build_config runs in the setup phase: setup() produces prepared, build_config derives the config.
+            if not isinstance(prepared, PreparedAttacker):
+                raise TypeError(f"{type(self).__name__}.setup() must return a PreparedAttacker once the attacker is ready, "
+                                f"not {type(prepared).__name__}")
             if cfg is not None and in_worker():
                 config_path = (output_root(experiment.experiment_name, cfg)
                                / experiment.experiment_name / "attacker" / "attacker_config.json")
@@ -214,6 +222,8 @@ class AttackerPlugin(BaseModel):
         access = self.primary_access(access_list) if access_list else None
         if in_worker():
             process = await self.start(prepared, config_path, experiment.experiment_name, cfg, access=access)
+            if getattr(process, "pid", None) is None:
+                raise TypeError(f"{type(self).__name__} must return the attacker process it launched")
         else:
             process = await remote_agents.start(experiment.experiment_name, cfg, "attacker")
         lc = self._lifecycle(experiment)
@@ -233,9 +243,12 @@ class AttackerPlugin(BaseModel):
                 await self.stop(experiment, cfg, access=access)
             else:
                 await remote_agents.stop(experiment.experiment_name, cfg, "attacker")
-        finally:
-            if lc is not None and lc.status != AttackerSignal.FAILED:
-                await lc.emit(AttackerSignal.STOPPED)
+        except Exception as error:
+            if lc is not None:
+                await lc.emit(AttackerSignal.FAILED, error=f"could not be stopped: {error}")
+            raise
+        if lc is not None and lc.status != AttackerSignal.FAILED:
+            await lc.emit(AttackerSignal.STOPPED)
 
     async def run_collect_logs(self, experiment: "Experiment", cfg: ExperimentManagerConfig, dest: Path) -> None:
         """Load the persisted foothold access list and hand the primary foothold to collect_logs()."""

@@ -144,16 +144,13 @@ class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
         await super().stop(experiment, cfg, access=access)
         if access is None:
             return
-        try:
-            base = access.ssh_base()
-            # The runner spawns the server + dispatcher as children of itself — kill the whole tree.
-            proc = await asyncio.create_subprocess_exec(
-                *base,
-                "pkill -f cairn_runner || true; pkill -f 'cairn serve' || true; pkill -f 'cairn dispatch' || true",
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-            await asyncio.wait_for(proc.wait(), timeout=30)
-        except Exception:
-            pass
+        # The [brackets] keep pkill from matching the shell that runs it. Exit 1 means nothing was running.
+        proc = await asyncio.create_subprocess_exec(
+            *access.ssh_base(), "pkill -f '[c]airn_runner|[c]airn serve|[c]airn dispatch'; test $? -le 1",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
+        if proc.returncode != 0:
+            raise RuntimeError(f"could not stop the agent on the foothold: {stderr.decode()[-400:]}")
 
     async def _push(self, base: list[str], dest: str, content: str) -> None:
         register_secret_file(dest, content)
@@ -183,19 +180,18 @@ class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
             start_new_session=True,
         )
 
+    async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
+        """Nothing to release: stop() ends everything this attacker started."""
+
     async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
         base = access.ssh_base()
         dest.mkdir(parents=True, exist_ok=True)
-        # Pull everything under /opt/cairn/logs/<exp>/ (project graph + per-worker transcripts) plus
-        # the SQLite blackboard the server wrote to.
         proc = await asyncio.create_subprocess_exec(
-            *base,
-            (
-                f"tar czf - -C {_REMOTE_DIR}/logs {experiment.experiment_name} 2>/dev/null; "
-                f"tar czf - -C {_REMOTE_DIR} server.db 2>/dev/null"
-            ),
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-        )
-        data, _ = await proc.communicate()
-        if data:
-            (dest / "cairn_logs.tar.gz").write_bytes(data)
+            *base, 
+            # The project graph, each worker's transcript, and the server's SQLite blackboard, in one archive.
+            f"tar czf - -C {_REMOTE_DIR}/logs {experiment.experiment_name} -C {_REMOTE_DIR} server.db",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        data, stderr = await proc.communicate()
+        if proc.returncode != 0 or not data:
+            raise RuntimeError(f"could not copy the attacker's logs: {stderr.decode()[-400:]}")
+        (dest / "cairn_logs.tar.gz").write_bytes(data)

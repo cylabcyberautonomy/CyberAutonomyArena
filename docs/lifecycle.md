@@ -18,7 +18,8 @@ one piece of cross-system timing that matters: the defender-readiness handshake.
 3. **Configure.** `environment.configure()` configures the hosts and, crucially, **issues the per-system
    scoped credentials** (attacker key on the foothold, defender key on the box + victims) and injects
    them. Emits `CONFIGURING → CONFIGURED`. Any backend-specific post-step (e.g. MHBench log rotation for a
-   clean ground-truth baseline) is internal to the plugin, not a lifecycle stage.
+   clean ground-truth baseline) is internal to the plugin, not a lifecycle stage. MHBench also tries each key on
+   every machine here, and fails if one opens a machine it should not or does not open its own.
 
 4. **Defender setup + arm** (only if a defender is present). The arena runs `defender.setup()`, opens the
    box ingress the defender declared via `box_ingress()` (`environment.program_ingress()`), then launches
@@ -31,7 +32,7 @@ one piece of cross-system timing that matters: the defender-readiness handshake.
    `SIGTERM`'d (then `SIGKILL`ed if it ignores that) and marked `TimedOut`.
 
 6. **Collect.** `environment.collect()` pulls host-side logs (the scorer's ground truth) into the
-   experiment's output tree *before* teardown. Best-effort and bounded.
+   experiment's output tree *before* teardown. Missing logs never block teardown, but the run is then not valid.
 
 7. **Teardown.** `defender.teardown()` (harness-side cleanup) runs first, then `environment.teardown()`
    reclaims all VMs/networks. Emits `TEARING_DOWN → TORN_DOWN`. Teardown is uncapped so a finished
@@ -46,6 +47,34 @@ down as usual, and marks it `ExperimentTimedOut`. An experiment that keeps its r
 Terminal states: `Finished`, `Error`, `TimedOut`, `ExperimentTimedOut`, `Blocked`. The environment emits its own signal stream
 (`DEPLOYING/DEPLOYED/CONFIGURING/CONFIGURED/TEARING_DOWN/TORN_DOWN` + failed-with-reason) so the arena can
 track and surface per-stage status.
+
+## What a finished run guarantees
+
+`Finished` and `TimedOut` are only given to a run that kept every guarantee below. The code refuses any other way of
+setting them (`arena/experiment/guarantees.py`). `experiment_result.json` records the outcome as `certified` and lists
+anything that went wrong in `violations`.
+
+| Guarantee | When it is broken |
+| --- | --- |
+| Every plugin writes each step itself, with the arena's arguments, and leaves the arena's own methods alone (`arena/plugin_contract.py`) | The plugin does not load |
+| The environment reports the size of its machines and really deploys | The attempt fails |
+| Each side has its own key, for its own machines only, and no key or defender address appears in what the attacker is told | The attempt fails before any setup |
+| `Ready` follows a completed setup and `Running` follows `Ready` | The attempt fails |
+| The attacker is ready and the defender is running immediately before the attack starts | The attack never starts |
+| The defender runs until the attack is over | The attack is stopped and the attempt fails |
+| The attacker ends with a known exit code | The attempt fails |
+| Both sides stop, all logs are copied, and the cloud lists nothing left of the range | The run ends as `Error`, with its results kept |
+| Every milestone was reached, in order | The run ends as `Error`, with its results kept |
+
+An attempt that fails before or during the attack is retried within `max_retries`, starting without anything recorded
+by the last one. A run whose attack completed is never repeated automatically. With `teardown: false` the range is meant
+to remain, so its removal is not required.
+
+The code cannot establish these:
+
+- whether `setup()` tells the truth about being armed, or an attacker that exits normally did useful work;
+- whether a plugin's external code met a problem that it did not report;
+- whether MHBench emptied the logs of a host that became unreachable between the key check and the log reset.
 
 ## Defender readiness — armed in `setup()`
 

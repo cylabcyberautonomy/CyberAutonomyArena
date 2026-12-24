@@ -66,7 +66,8 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
             raise ValueError("The environment topology must provide a defender box")
         return await count_vm_specs(topology_path, Settings.load(cfg).directory(),
                                     flavor_cpu_cost=(env_backend(cfg).gcp_flavor_cpu_cost or None),
-                                    config_file=str(Settings.load(cfg).runtime_config_path()))
+                                    config_file=str(Settings.load(cfg).runtime_config_path()),
+                                    placeholders=env_backend(cfg).cloud_backend != "openstack")
 
     async def provision(
         self, experiment: "Experiment", c2c_url: Optional[str], cfg: ExperimentManagerConfig,
@@ -93,21 +94,20 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         cfg: ExperimentManagerConfig,
         lc: Optional[EnvironmentLifecycle] = None,
     ) -> None:
-        from .deployer import configure_environment
+        import asyncio
+        from .deployer import configure_environment, verify_scoped_keys
         from .rotate import rotate_environment
         if lc:
             lc.emit(EnvironmentSignal.CONFIGURING)
         try:
             await configure_environment(experiment, bastion_ip, c2c_url, cfg)
+            await asyncio.to_thread(verify_scoped_keys, experiment.experiment_name, self.environment_spec, bastion_ip, cfg)
+            # Last, so that the hosts' logs hold only what happens after this point.
+            await rotate_environment(experiment, cfg)
         except Exception as e:  # noqa: BLE001
             if lc:
                 lc.emit(EnvironmentSignal.FAILED, str(e))
             raise
-        # Rotate the host logs right after configuring for a clean ground-truth baseline. Best-effort.
-        try:
-            await rotate_environment(experiment, cfg)
-        except Exception:  # noqa: BLE001
-            pass
         if lc:
             lc.emit(EnvironmentSignal.CONFIGURED)
 
@@ -180,7 +180,8 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         """Remove the dynamically-added decoy VMs on this experiment's networks before the network teardown.
 
         A decoy is a server tagged arena_dynamic_host (the add_host path) or unprefixed (the legacy
-        actuator), on one of this experiment's networks. Best-effort: never fails teardown."""
+        actuator), on one of this experiment's networks. A failure is only logged here, because leftovers() checks
+        afterwards that nothing remains."""
         if env_backend(cfg).cloud_backend == "gcp":
             return  # MHBench's own teardown reaps GCP decoys
         import asyncio
@@ -205,8 +206,9 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
 
         try:
             await asyncio.get_event_loop().run_in_executor(None, _sync)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as error:  # noqa: BLE001
+            from ....experiment_log import log
+            log(experiment.experiment_name, f"Removing the decoy machines failed: {error}")
 
     # -- dynamic topology mutation (defender-driven, during the run) ------------------------------
     def supports_dynamic_topology(self) -> bool:
@@ -228,7 +230,10 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         # Inject the scoped defender pubkey into the new decoy so the box's ConfigureDecoy SSH can reach it.
         # Reach the decoy via the bastion with the mgmt key (the decoy carries that key).
         bastion_ip = getattr(experiment, "_bastion_ip", None)
-        if ip and bastion_ip:
+        error = None if ip else "MHBench add-host returned no ip"
+        if ip and not bastion_ip:
+            error = "the management address is missing, so the defender's key cannot be installed on the new host"
+        elif ip:
             _, dk = issue_scoped_keys(cfg, experiment.experiment_name)
             dk_pub = Path(str(dk) + ".pub").read_text().strip()
             mgmt_key = _mhbench_ssh_key(cfg)
@@ -242,10 +247,12 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
             log(experiment.experiment_name,
                 f"add_host: inject defender_key -> decoy {name} ({ip}): "
                 f"{'ok' if ok else 'FAILED'} after {attempts} attempt(s)")
+            if not ok:
+                error = "the defender's key could not be installed on the new host"
         return EnvActionResult(
-            kind=EnvActionKind.ADD_HOST, ok=bool(ip), name=name, ip=ip,
-            access=new_host_setup_access(name, ip, cfg, experiment.experiment_name) if ip else None,
-            error=None if ip else "MHBench add-host returned no ip")
+            kind=EnvActionKind.ADD_HOST, ok=error is None, name=name, ip=ip,
+            access=new_host_setup_access(name, ip, cfg, experiment.experiment_name) if error is None else None,
+            error=error)
 
     async def rebuild_host(self, experiment, deployed, request, cfg):
         """Rebuild one existing host from its base image (restore a compromised VM)."""
@@ -264,6 +271,11 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         await asyncio.to_thread(_host_op_sync, "remove-host", experiment.experiment_name,
                                 self.environment_spec, cfg, target=request.target)
         return EnvActionResult(kind=EnvActionKind.REMOVE_HOST, ok=True, name=request.target)
+
+    async def leftovers(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> list[str]:
+        import asyncio
+        from .teardown import remaining_resources
+        return await asyncio.to_thread(remaining_resources, experiment, cfg)
 
     async def teardown(
         self, experiment: "Experiment", cfg: ExperimentManagerConfig,

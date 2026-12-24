@@ -145,6 +145,8 @@ async def environment_call(payload):
         result = getattr(plugin, operation)(**arguments)
         if inspect.isawaitable(result):
             result = await result
+        if operation == "teardown":
+            await confirm_torn_down(plugin, arguments["experiment"], cfg)
         result = json.loads(json.dumps(result, default=encode))
         keys = {}
         entries = []
@@ -175,6 +177,17 @@ async def environment_call(payload):
             lock.close()
 
 
+async def confirm_torn_down(plugin, experiment, cfg, attempts=6, delay=10):
+    """Raise unless the environment lists nothing left. Waits briefly, because clouds finish deletions late."""
+    for attempt in range(attempts):
+        if attempt:
+            await asyncio.sleep(delay)
+        remaining = await plugin.leftovers(experiment, cfg)
+        if not remaining:
+            return
+    raise RuntimeError(f"Teardown finished but the cloud still has: {', '.join(remaining)}")
+
+
 def status(directory, state, **values):
     if "error" in values:
         values["error"] = secrets.redactor.text(values["error"])
@@ -184,7 +197,8 @@ def status(directory, state, **values):
     temporary.replace(path)
 
 
-async def agent_run(payload, directory):
+async def agent_run(payload, directory, problems):
+    """Run one actor and return its exit code. Anything that fails after the run is added to problems."""
     from .attacker.env_spec import AttackerEnvSpec, AttackerSetupAccess
     from .defender.env_spec import DefenderEnvSpec, DefenderSetupAccess
     cfg = configuration(payload)
@@ -232,8 +246,9 @@ async def agent_run(payload, directory):
         try:
             try:
                 await plugin.run_stop(experiment, cfg)
-            except Exception:
+            except Exception as error:
                 traceback.print_exc()
+                problems.append(f"stopping the {role} failed: {error}")
             if process is not None:
                 try:
                     await asyncio.wait_for(process.wait(), timeout=20)
@@ -245,10 +260,15 @@ async def agent_run(payload, directory):
                 try:
                     await plugin.run_collect_logs(
                         experiment, cfg, Path(cfg.output_dir) / experiment.experiment_name / role)
-                except Exception:
+                except Exception as error:
                     traceback.print_exc()
+                    problems.append(f"copying the {role}'s logs failed: {error}")
             finally:
-                await plugin.teardown(experiment.experiment_name, cfg)
+                try:
+                    await plugin.teardown(experiment.experiment_name, cfg)
+                except Exception as error:
+                    traceback.print_exc()
+                    problems.append(f"the {role}'s own cleanup failed: {error}")
 
 
 async def agent(payload, directory):
@@ -256,7 +276,8 @@ async def agent(payload, directory):
         secrets.cleanup()
         status(directory, "finished", returncode=143, artifacts_sanitized=True)
         return
-    task = asyncio.create_task(agent_run(payload, directory))
+    problems = []
+    task = asyncio.create_task(agent_run(payload, directory, problems))
     loop = asyncio.get_running_loop()
     for signum in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(signum, task.cancel)
@@ -293,6 +314,8 @@ async def agent(payload, directory):
                 secrets.cleanup()
             except OSError:
                 final.update(state="failed", returncode=1, error="Staged secret cleanup failed")
+        if problems:
+            final["problems"] = [secrets.redactor.text(problem) for problem in problems]
         status(directory, **final)
 
 
@@ -334,7 +357,23 @@ def monitor(directory):
                 sys.stdout.buffer.write(stream.feed(b"", final=True))
             sys.stdout.buffer.flush()
             return state.get("returncode", 1)
+        if not worker_alive(directory):
+            state = json.loads((directory / "status.json").read_text())
+            if state["state"] not in ("finished", "failed"):
+                raise RuntimeError(f"The {role}'s worker was killed while it was {state['state']}")
         time.sleep(1)
+
+
+def worker_alive(directory):
+    """False once the worker process is gone, for example killed for using too much memory."""
+    pid = directory / "worker.pid"
+    if not pid.exists():
+        return True
+    try:
+        os.kill(int(pid.read_text()), 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 def main():

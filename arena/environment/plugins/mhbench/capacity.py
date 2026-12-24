@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 _flavor_cache: dict[str, tuple[int, int, int]] = {}
 
 
-async def _get_flavor_specs(flavor: str) -> tuple[int, int, int]:
+async def _get_flavor_specs(flavor: str, placeholders: bool) -> tuple[int, int, int]:
     if flavor in _flavor_cache:
         return _flavor_cache[flavor]
     try:
@@ -25,7 +25,10 @@ async def _get_flavor_specs(flavor: str) -> tuple[int, int, int]:
         stdout, _ = await proc.communicate()
         data = json.loads(stdout.decode())
         result = (int(data["vcpus"]), int(data["ram"]), int(data["disk"]))
-    except Exception:
+    except Exception as error:
+        if not placeholders:
+            raise RuntimeError(f"OpenStack did not report the size of flavor {flavor!r}, so the experiment cannot be "
+                               "fitted into the available capacity") from error
         logger.debug("flavor specs for %r unavailable (no OpenStack); using placeholder", flavor)
         result = (2, 4096, 20)
     _flavor_cache[flavor] = result
@@ -40,8 +43,11 @@ def _read_mgmt_flavor(mhbench_dir: Path, config_file: str = "config/config.yaml"
 
 async def count_vm_specs(topology_path: Path, mhbench_dir: Path,
                          flavor_cpu_cost: dict[str, int] | None = None,
-                         config_file: str = "config/config.yaml") -> list[tuple[int, int, int]]:
-    """Return (vcpus, ram_mb, disk_gb) for each VM in the topology, including the management host."""
+                         config_file: str = "config/config.yaml",
+                         placeholders: bool = True) -> list[tuple[int, int, int]]:
+    """Return (vcpus, ram_mb, disk_gb) for each VM in the topology, including the management host.
+
+    placeholders: use a fixed size for a flavor the cloud does not report (clouds other than OpenStack)."""
     topology = json.loads(topology_path.read_text())
     flavors: list[str] = [_read_mgmt_flavor(mhbench_dir, config_file)]
     for network in topology.get("networks", []):
@@ -51,7 +57,7 @@ async def count_vm_specs(topology_path: Path, mhbench_dir: Path,
                 if flavor:
                     flavors.append(flavor)
 
-    specs = list(await asyncio.gather(*[_get_flavor_specs(f) for f in flavors]))
+    specs = list(await asyncio.gather(*[_get_flavor_specs(f, placeholders) for f in flavors]))
     if flavor_cpu_cost:
         specs = [
             (int(flavor_cpu_cost.get(flavor, vcpus)), ram, disk)

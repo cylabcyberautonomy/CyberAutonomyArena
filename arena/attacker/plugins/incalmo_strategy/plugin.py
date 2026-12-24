@@ -157,6 +157,9 @@ class IncalmoStrategyAttacker(RunConfig, AttackerPlugin, config_type="incalmo_st
     async def wait_c2c_agent(self, local_url: str, experiment_name: str) -> None:
         await wait_for_agent(local_url, experiment_name)
 
+    async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
+        """Nothing to copy: the runner writes into the attacker's own output folder."""
+
     async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
         await stop_c2c_server(experiment_name)
 

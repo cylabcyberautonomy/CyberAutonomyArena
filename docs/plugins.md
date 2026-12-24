@@ -77,6 +77,9 @@ topology format.
   would foist it on plugins that don't use it) or shared via a cross-plugin helper module. The one
   unavoidable exception is code shared by standalone *runner scripts* (which can't inherit a base) — that
   stays a module and is labelled as such.
+- **Write every step.** A plugin that lacks a required step does not load. When a step has nothing to do, write it
+  with a docstring that says why. A step that fails must raise: the arena finishes the cleanup and marks the run as not
+  certified (see [lifecycle.md](lifecycle.md#what-a-finished-run-guarantees)).
 - **Declare only what you use.** A defender opens exactly the box ports it needs via `box_ingress()`
   (`{}` opens nothing); an environment opens exactly those.
 

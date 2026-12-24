@@ -190,12 +190,11 @@ class VelociraptorDefenderPlugin(RunConfig, DefenderPlugin, config_type="velocir
             stderr=subprocess.STDOUT,
         )
 
-    async def teardown(
-        self,
-        experiment_name: str,
-        cfg: ExperimentManagerConfig,
-    ) -> None:
-        return None
+    async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
+        """Nothing to release: the server and clients are deleted with their machines."""
+
+    async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
+        """Nothing to copy: the runner writes into the defender's own output folder."""
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:

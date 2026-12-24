@@ -22,7 +22,8 @@ cloud credentials, plugin checkouts, or LLM API keys.
 | `scripts/tests/test_experiment_config.py` | Repository defaults, experiment overrides, and workspace isolation | Nested defaults disappear, list overrides append unexpectedly, native model changes are ignored, or one run modifies another run's config |
 | `scripts/tests/test_hydra_composition.py` | Hydra composition, concurrent requests, offline validation, and queued snapshots | The concrete GCP preset changes the wrong native file, leaks a credential, starts a worker during validation, or shares overrides between requests |
 | `scripts/tests/test_batch_submission.py` | Named plugin files, precedence, batch queueing, snapshots, and rollback | File selection leaks between runs, an invalid member partially queues a batch, a failed write leaves entries behind, or the active-experiment limit is ignored |
-| `scripts/tests/test_lifecycle_hooks.py` | Adding a plugin, or renaming or changing a base-class hook | A plugin keeps its install step in a method the arena no longer calls, a defender does not implement `setup()`, or the base class gains a default that reports it ready without arming, or a hook takes its arguments in a different order from the base |
+| `scripts/tests/test_lifecycle_hooks.py` | Adding a plugin, or renaming a base-class hook | A plugin keeps its install step in a method the arena no longer calls |
+| `scripts/tests/test_lifecycle_enforcement.py` | Changing the plugin contract, the VM worker, or MHBench's checks | A plugin without a required step loads, a killed defender is reported as running, a key that opens another side's machine is accepted, or a range is called torn down while the cloud still lists it |
 | `scripts/tests/test_plugin_boundaries.py` | Plugin imports, registration access, and lifecycle calls | Framework code imports a concrete plugin or bypasses the remote lifecycle wrappers |
 | `scripts/tests/test_experiment_orchestration.py` | Changes to submission, API routes, manager state, scheduling, execution, retries, and cleanup | An attacker starts before the defender is ready, deletion leaves a task running or hides incomplete remote cleanup, submission loses credential snapshots, or provisioning failure loses a concurrency slot |
 | `scripts/tests/test_remote_execution.py` | Worker protocol, artifact collection, and live-run verification | A worker loses runtime configuration or exports unredacted credentials |
@@ -57,6 +58,9 @@ MCP matrix planning and protocol tests live in `scripts/tests/test_mcp_interface
 CI installs the MCP extra so these checks run alongside the orchestration suite.
 
 ## When to change or add a test
+
+Put a guarantee in the code first, so that breaking it is impossible or stops the run. A test then only shows that
+the code does so. Rely on a test or workflow alone only for what the code cannot enforce.
 
 - **Adding a plugin:** the existing plugin checks discover plugin packages on every run.
   Add plugin-specific tests for its configuration translation, validation, and other
