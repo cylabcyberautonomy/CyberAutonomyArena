@@ -96,7 +96,7 @@ def install_plugin(plugin, cfg):
 
 ENVIRONMENT_OPERATIONS = {
     "resolve_spec", "list_specs", "capacity", "provision", "configure", "collect", "teardown",
-    "attacker_spec", "defender_spec", "attacker_setup_access", "defender_setup_access",
+    "attacker_spec", "defender_spec", "attacker_setup_access", "defender_setup_access", "host_inventory",
     "provides_defender_box", "program_ingress", "handle_env_request", "clean_slate",
 }
 

@@ -20,7 +20,7 @@ from .gates import gate_priority
 from .lifecycle import environment_lifecycle, attacker_command_recorder
 from .models import Experiment, ExperimentStatus
 from .processes import stop_defender_process, force_kill_attacker, wait_attacker
-from .results import attacker_guardrail_block, write_result
+from .results import attacker_guardrail_block, write_environment_hosts, write_result
 
 if TYPE_CHECKING:
     from .manager import ExperimentManager
@@ -109,6 +109,9 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> 
     finally:
         if deploy_slot_held:
             manager.deploy_buffer.release()   # release the deploy slot on any exit before configure started
+
+    # Record the deployed hosts in the run folder: the attacker's trajectory is built from them after the run.
+    await write_environment_hosts(experiment, cfg)
 
     # Interface-contract validation (the arena's job). A configured defender requires a defender box.
     if experiment.defender is not None and not await asyncio.to_thread(

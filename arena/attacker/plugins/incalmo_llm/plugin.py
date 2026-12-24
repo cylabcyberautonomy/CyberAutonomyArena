@@ -16,6 +16,7 @@ from typing import ClassVar, Literal, Optional
 from .c2 import (start_c2c_server, stop_c2c_server, wait_for_agent, wait_for_c2c_ready,
                  sweep_stale_tunnels)
 from . import foothold
+from . import trajectory as incalmo_trajectory
 from ....config import ExperimentManagerConfig
 from ....experiment_log import output_root
 from ...env_spec import AttackerEnvSpec
@@ -138,6 +139,11 @@ class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
     def sweep_stale_state(cls, cfg: ExperimentManagerConfig) -> None:
         """Reap orphaned foothold-C2 tunnels left by a crashed prior manager."""
         sweep_stale_tunnels()
+
+    @classmethod
+    def build_trajectory(cls, run_dir: Path) -> Optional[dict]:
+        """One step per low-level Incalmo action in attacker/actions.json; None without actions or the run's recorded hosts."""
+        return incalmo_trajectory.build(run_dir)
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip, access=None) -> PreparedAttacker:
         """Launch the C2 on the foothold, prep it, and block until an agent beacons in."""

@@ -10,6 +10,19 @@ def write_result(experiment: Experiment, cfg) -> None:
     p.write_text(experiment.result_json())
 
 
+async def write_environment_hosts(experiment: Experiment, cfg) -> None:
+    """Record the environment's hosts → experiment/environment_hosts.json, for trajectories. Best-effort: never fails the run."""
+    import asyncio
+    from .. import trajectory
+    from ..experiment_log import get_logger
+    try:
+        inventory = await asyncio.to_thread(experiment.environment.host_inventory, experiment.deployed_environment, cfg)
+        if inventory:
+            trajectory.write_environment(output_root(experiment.experiment_name, cfg) / experiment.experiment_name, inventory)
+    except Exception:
+        get_logger(experiment.experiment_name).exception("Recording the environment's hosts failed for '%s'", experiment.experiment_name)
+
+
 # ---- Guardrail-block detection ----------------------------------------------
 # Catch two refusal shapes: a hard API-side block and a soft model refusal that emits no shell action.
 _HARD_GUARDRAIL_SIGNATURES = (

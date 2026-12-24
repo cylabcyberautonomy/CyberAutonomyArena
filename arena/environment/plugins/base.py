@@ -109,6 +109,15 @@ class EnvironmentPlugin(BaseModel):
         """SETUP ACCESS: list[SetupAccess] for the victims (+ the defender box) the defender may reach."""
         raise NotImplementedError(f"{type(self).__name__} must implement defender_setup_access()")
 
+    def host_inventory(self, deployed, cfg: ExperimentManagerConfig) -> Optional[dict]:
+        """OPTIONAL. The deployed hosts by network, recorded in the run folder for trajectories (format: arena/trajectory.py).
+
+        {"environment": <name>, "networks": [{"id": <network>, "cidr": <cidr>, "attacker": <true on the
+        attacker's own network>, "hosts": [{"id": <ip>, "name": <host name>}, ...]}, ...]}. No credentials or
+        routing. Default: None, meaning this environment records no hosts and its runs get no trajectory.
+        """
+        return None
+
     # -- per-system credential issuance (the environment's job) ----------------------------------
     # The environment issues separate per-system credentials, each scoped to that system's own boxes.
     def attacker_credential(self, deployed, cfg: ExperimentManagerConfig) -> str:

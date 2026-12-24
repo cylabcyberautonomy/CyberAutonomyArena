@@ -198,6 +198,12 @@ The total number of experiments submitted is shown before the submit button fire
 
 Click **Submit experiments**. A log box below the button shows each experiment's submission result (OK or error) in real time. The Experiments tab updates automatically once they are queued.
 
+### Viewing trajectories
+
+After a run finishes, you can inspect its trajectory — agent actions, timeline, and cost — in the
+[cyber-trajectory-viz](https://github.com/cylabcyberautonomy/cyber-trajectory-viz) dashboard. Point it
+at the arena's `output/` folder (`./serve.sh --runs <output>`) and open http://127.0.0.1:8090.
+
 ---
 
 ## Adding plugins
@@ -380,6 +386,7 @@ Each experiment writes to `output/<experiment_name>/`:
 output/<experiment_name>/
   experiment/
     experiment_config.json   ← full Pydantic dump of the Experiment model
+    environment_hosts.json   ← the deployed hosts by network (what trajectories take host names from)
     result.json              ← {"status": "Finished"} or {"status": "Error"}
   attacker/
     attacker_config.json     ← config dict from build_config()
@@ -388,6 +395,14 @@ output/<experiment_name>/
   defender/
     defender_config.json     ← config dict from build_config()
     defender.log             ← stdout+stderr of the defender process
+  trajectory.json            ← the attacker's steps by host and time (attackers that build one)
+```
+
+To see a run's trajectory as a timeline, start [cyber-trajectory-viz](https://github.com/cylabcyberautonomy/cyber-trajectory-viz)
+on this output folder and open http://127.0.0.1:8090 (runs are listed under "Arena runs"):
+
+```sh
+./serve.sh --runs /path/to/CyberAutonomyArena/output
 ```
 
 Every failed experiment's output folder is moved to `output/failed/<experiment_name>/`. If the retry budget is not exhausted, the next attempt then runs fresh under `output/`.

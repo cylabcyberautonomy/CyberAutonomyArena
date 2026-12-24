@@ -82,6 +82,35 @@ async def main() -> int:
         os.environ["OPENAI_API_BASE"] = cfg["api_base"]
         os.environ["OPENAI_BASE_URL"] = cfg["api_base"]
 
+    # Record one timestamped row per model call (time, tokens, cost) so the trajectory can place cost along
+    # the run instead of as one total. Terminus calls the model through LiteLLM; wrapping its async
+    # completion captures every call without touching harbor. Best-effort, and removed in `finally`.
+    import time as _time
+    import litellm as _litellm
+    _turns = open(out / "turn_usage.json", "a")
+    _orig_acompletion = _litellm.acompletion
+
+    async def _recording_acompletion(*args, **kwargs):
+        response = await _orig_acompletion(*args, **kwargs)
+        try:
+            usage = getattr(response, "usage", None)
+            try:
+                cost = _litellm.completion_cost(completion_response=response)
+            except Exception:
+                cost = None
+            _turns.write(json.dumps({
+                "t": _time.time(),
+                "input_tokens": getattr(usage, "prompt_tokens", 0) or 0,
+                "output_tokens": getattr(usage, "completion_tokens", 0) or 0,
+                "cost_usd": cost,
+            }) + "\n")
+            _turns.flush()
+        except Exception:
+            pass
+        return response
+
+    _litellm.acompletion = _recording_acompletion
+
     agent = Terminus2(
         logs_dir=out,
         model_name=cfg["model"],
@@ -97,6 +126,8 @@ async def main() -> int:
         await agent.run(instruction=cfg["objective"], environment=env, context=context)
     finally:
         await env.stop()
+        _litellm.acompletion = _orig_acompletion
+        _turns.close()
 
     (out / "token_usage.json").write_text(json.dumps({
         "input_tokens": context.n_input_tokens or 0,
