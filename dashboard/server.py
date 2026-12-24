@@ -435,17 +435,17 @@ def proxy_submit(payload: dict) -> tuple[int, dict]:
     root = str(Path(__file__).resolve().parents[1])
     if root not in sys.path:
         sys.path.append(root)
-    from arena.submitter import SUBMITTER_HEADER, current_submitter
+    from arena.submitter import login_header
     try:
-        submitter = current_submitter()
+        login = login_header(EXPERIMENT_SERVER)
     except ValueError as error:
-        return 422, {"detail": str(error)}
+        return 401, {"detail": str(error)}
     payload = _attacker_to_plugin_spec(_environment_to_config(payload))
     data = json.dumps(payload).encode()
     req = urllib.request.Request(
         EXPERIMENT_SERVER,
         data=data,
-        headers={"Content-Type": "application/json", SUBMITTER_HEADER: submitter},
+        headers={"Content-Type": "application/json", **login},
         method="POST",
     )
     try:

@@ -7,7 +7,7 @@ from urllib.parse import quote, urlsplit
 import aiohttp
 
 from ..composition import HydraSubmission
-from ..submitter import SUBMITTER_HEADER, current_submitter
+from ..submitter import login_header
 from .batch import ExperimentBatch
 
 
@@ -47,10 +47,9 @@ class ArenaClient:
                 "Inspect experiment status before retrying a write."
             ) from error
 
-    @staticmethod
-    async def _submitter():
-        """Read for each submission, so a changed gcloud login applies without a restart."""
-        return {SUBMITTER_HEADER: await asyncio.to_thread(current_submitter)}
+    async def _login(self):
+        """Read for each submission: tokens last an hour, and the person may change login."""
+        return await asyncio.to_thread(login_header, self.base_url)
 
     async def plan(self, batch: ExperimentBatch):
         experiments = batch.expand()
@@ -60,7 +59,7 @@ class ArenaClient:
         return {"count": len(experiments), "conflicts": conflicts, "experiments": experiments}
 
     async def submit(self, batch: ExperimentBatch):
-        submitter = await self._submitter()
+        login = await self._login()
         plan = await self.plan(batch)
         if plan["conflicts"]:
             raise ValueError(f"Experiment names already exist; use a new name_prefix: {plan['conflicts']}")
@@ -72,7 +71,7 @@ class ArenaClient:
                 outcomes.append({"experiment_name": name, "outcome": "not_attempted"})
                 continue
             try:
-                result = await self.request("POST", "/experiments", body=experiment, headers=submitter)
+                result = await self.request("POST", "/experiments", body=experiment, headers=login)
                 outcomes.append({"experiment_name": name, "outcome": "submitted", "result": result})
             except ManagerError as error:
                 outcome = "rejected" if 400 <= error.status < 500 else "unknown"
@@ -99,10 +98,10 @@ class ArenaClient:
 
     async def submit_files(self, experiments: list[HydraSubmission]):
         """Queue every file or none of them; the manager validates the whole batch first."""
-        submitter = await self._submitter()
+        login = await self._login()
         try:
             result = await self.request("POST", "/experiments/batch", body=self._files_body(experiments),
-                                        headers=submitter)
+                                        headers=login)
         except ManagerError as error:
             if error.status < 500:
                 raise

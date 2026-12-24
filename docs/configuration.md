@@ -168,9 +168,8 @@ uv run python -m arena.composition --arena-config config/config.yaml \
 ```
 
 `POST /experiments/batch/validate` accepts
-`{"batch":"config/experiments/example_batch.yaml"}`. To enqueue, send that same body
-to `POST /experiments/batch`. Both also accept an `experiments` list of config/overrides
-objects. File paths refer to files on the Arena server.
+`{"batch":"config/experiments/example_batch.yaml"}`. It also accepts an
+`experiments` list of config/overrides objects. To enqueue them, use the MCP tool `arena_submit_files`. File paths refer to files on the Arena server.
 
 Arena validates all members and writes private snapshots before queueing any.
 Duplicate names, existing output, invalid members, or `overwrite: true` reject the
@@ -205,30 +204,27 @@ The API accepts the same file and optional override list:
 ```
 
 `POST /experiments/validate` returns a redacted preview without registering or
-scheduling anything. `POST /experiments` validates, captures private inputs, and
-queues the run. Do not call the latter until you intend to deploy. Paths refer to
+scheduling anything. Submitting validates, captures private inputs, and
+queues the run. Do not submit until you intend to deploy. Paths refer to
 files on the Arena server. Starting the server still performs its normal orchestration
 worker preparation and recovery cleanup, so use the standalone CLI for an entirely
 local check.
 
 ### Who is submitting
 
-Every submission must name the person making it, in the `X-Arena-Submitter` header. The MCP server,
-the dashboard and the live smoke script fill it in from the active `gcloud` login on the machine they
-run on, using only the part before the `@`. Set `ARENA_SUBMITTER` there to use another name, for
-example where `gcloud` is logged in as a service account. For direct API calls:
+Submit with the [MCP server](mcp.md) or the dashboard, on a machine where you have run
+`gcloud auth login` with your own account. They send your `gcloud` login token with the submission.
+Google signs that token, and the manager checks it, so a name cannot be typed in. The manager refuses a
+submission without a valid token, or with a service account's.
 
-```sh
-curl -X POST http://localhost:8000/experiments \
-  -H 'Content-Type: application/json' \
-  -H "X-Arena-Submitter: $(gcloud config get-value account 2>/dev/null)" \
-  --data '{"config": "config/experiments/gcp_equifax_small_reactive.yaml"}'
-```
+Arena keeps only the part of your address before the `@`, with the experiment and, on Google Cloud, in
+the VPC's description. It never stores the token. Validation needs no login.
 
-A submission without a name, or with a service account, is refused with 422. Validation needs no name.
-Arena keeps the name with the experiment and, on Google Cloud, in the VPC's description. It shows whose
-run it is; the manager does not verify it. The dashboard submits as the person running it, so each
-person should run their own.
+- Any Google account is accepted; the login says who is submitting, not whether they may.
+- The token is sent only over HTTPS or to this machine. For a manager elsewhere, open a tunnel, such as
+  `ssh -L 8000:127.0.0.1:8000 <manager host>`, and use `http://127.0.0.1:8000`.
+- The dashboard submits as the person running it, so each person should run their own.
+- The manager reads Google's public keys from `www.googleapis.com`. Without them it queues nothing.
 
 At submission, all three roles' effective setup, native files, commits, and dotenv
 values are captured privately. Queued runs, retries, and cleanup reuse those snapshots.

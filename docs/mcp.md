@@ -24,8 +24,8 @@ uv run uvicorn arena.main:app --host 127.0.0.1 --port 8000
 ```
 
 The manager's startup/shutdown behavior is unchanged. Keep it running while experiments
-are active. The MCP server should point at this trusted manager endpoint; the manager
-HTTP API does not add authentication in this change.
+are active. The MCP server should point at this trusted manager endpoint. Submitting
+needs your `gcloud` login; the rest of the manager's HTTP API has no authentication.
 
 To register the stdio bridge with the installed Codex CLI, replace `/absolute/path/to/CyberAutonomyArena`
 with this checkout's path:
@@ -69,7 +69,7 @@ After inspecting the plan, a request such as “Run those six experiments” aut
 calling `arena_submit`. Use `arena_experiments` with the prefix to check their progress.
 The assistant can also submit directly when the user has already specified and authorized the runs.
 
-Experiments are submitted under your `gcloud` login on the machine running this server
+Experiments are submitted with your `gcloud` login on the machine running this server
 ([who is submitting](configuration.md#who-is-submitting)).
 
 ## Choose files or a matrix

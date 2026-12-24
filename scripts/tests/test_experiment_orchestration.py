@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from arena import main
+from arena import main, submitter
 from arena.config import ExperimentManagerConfig
 from arena.experiment import Experiment, ExperimentStatus, Registry
 from arena.experiment import cleanup, execution, scheduling
@@ -22,10 +22,21 @@ from arena.remote import SSHHost
 from arena.remote_agents import environment_snapshot_path
 from arena.experiment.manager import ExperimentManager
 from arena.experiment import manager as manager_module
+from scripts.tests.logins import SIGNING_KEY, login_token
 
 
-async def request(app, method, path, body=None, headers=((b"x-arena-submitter", b"tester"),)):
-    """Run an HTTP request against ASGI directly; do not start the cloud lifespan."""
+async def request(app, method, path, body=None, headers=None):
+    """Run an HTTP request against ASGI directly; do not start the cloud lifespan.
+
+    Sent with a test person's login unless headers are given. Tests' signing key stands in for Google's.
+    """
+    if headers is None:
+        headers = [(b"authorization", f"Bearer {login_token()}".encode())]
+    with patch.object(submitter, "_signing_key", return_value=SIGNING_KEY.public_key()):
+        return await _request(app, method, path, body, headers)
+
+
+async def _request(app, method, path, body, headers):
     messages = []
     sent = False
 

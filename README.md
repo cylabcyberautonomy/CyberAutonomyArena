@@ -91,17 +91,11 @@ or upstream runtime behavior. The [upstream config audit](docs/upstream-config-a
 records the source revisions and example checks. Against an already running server,
 `POST /experiments/validate` performs the same read-only validation.
 
-When you intend to deploy, `POST /experiments` accepts the same envelope:
-
-```json
-{"config": "config/experiments/gcp_equifax_small_reactive.yaml", "overrides": []}
-```
-
-Send your username in the `X-Arena-Submitter` header; see
+When you intend to deploy, submit with the [MCP server](docs/mcp.md) or the dashboard. Both use your
+`gcloud` login, and Arena refuses submissions without one; see
 [who is submitting](docs/configuration.md#who-is-submitting).
 
-The legacy direct request remains supported; [`example_experiment.json`](example_experiment.json)
-is its template. Its fields are listed below.
+[`example_experiment.json`](example_experiment.json) shows the fields of one experiment, listed below.
 
 For several runs with the same plugins, select named `experiment_<name>.json` files
 inside each plugin's configuration directory and submit a batch. The
@@ -113,8 +107,8 @@ uv run python -m arena.composition --arena-config config/config.yaml \
   --batch config/experiments/example_batch.yaml
 ```
 
-After supplying its named plugin files, `POST /experiments/batch` with
-`{"batch":"config/experiments/example_batch.yaml"}` queues all members together.
+After supplying its named plugin files, submit its members together with the MCP tool
+`arena_submit_files`.
 Use `/experiments/batch/validate` for a preview. See
 [named configs and batch setup](docs/configuration.md#named-plugin-experiment-files).
 Set `max_active_experiments: 1` for one active run at a time.

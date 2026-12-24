@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from arena.submitter import SUBMITTER_HEADER, current_submitter
+from arena.submitter import login_header
 
 
 def api(base_url, method, path, payload=None, timeout=120, headers=None):
@@ -162,13 +162,13 @@ def main():
     bundle_digest, _ = _bundle(environment_files(cfg))
     report = {"experiment_name": name, "adapter_bundle_digest": bundle_digest,
               "validation": "incomplete", "checks": {}}
-    submitter = {SUBMITTER_HEADER: current_submitter()}   # stop here if unknown, before anything is created
+    login = login_header(args.api_url)   # stop here without a login, before anything is created
     submitted = False
     exit_code = 1
     args.report_dir.mkdir(parents=True, exist_ok=True)
     try:
         submitted = True  # A timed-out POST may still have reached the manager.
-        api(args.api_url, "POST", "/experiments", payload, headers=submitter)
+        api(args.api_url, "POST", "/experiments", payload, headers=login)
         print(f"Submitted live experiment {name}", flush=True)
         deadline = time.monotonic() + args.timeout_seconds
         previous = None

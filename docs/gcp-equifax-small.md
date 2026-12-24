@@ -138,7 +138,7 @@ The remaining steps describe a future real run. They are not part of the local v
 command. Starting the server performs its normal orchestration-worker bootstrap and
 recovery cleanup, so do not start it merely to get an entirely local preview.
 
-When ready to run, start the configured manager as usual and submit the envelope:
+When ready to run, start the configured manager as usual:
 
 ```sh
 uv run uvicorn arena.main:app --port 8000
@@ -152,14 +152,8 @@ curl -X POST http://localhost:8000/experiments/validate \
   --data @config/experiments/gcp_equifax_small_reactive.request.json
 ```
 
-The actual deployment-triggering submission is:
-
-```sh
-curl -X POST http://localhost:8000/experiments \
-  -H 'Content-Type: application/json' \
-  -H "X-Arena-Submitter: $(gcloud config get-value account 2>/dev/null)" \
-  --data @config/experiments/gcp_equifax_small_reactive.request.json
-```
+To deploy, submit the same file with the [MCP server](mcp.md)'s `arena_submit_files` tool. It uses your
+`gcloud` login ([who is submitting](configuration.md#who-is-submitting)).
 
 It returns the experiment name and `Queued` after successful validation. Arena captures
 private native files, environment inputs, and commits before scheduling; edits to

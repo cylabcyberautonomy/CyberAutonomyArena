@@ -52,10 +52,12 @@ class BatchTest(unittest.TestCase):
 
 
 def setUpModule():
-    """Submit under a fixed name instead of this machine's gcloud login."""
-    person = patch.dict("os.environ", {"ARENA_SUBMITTER": "tester"})
-    person.start()
-    unittest.addModuleCleanup(person.stop)
+    """Submit with a test login instead of this machine's gcloud login."""
+    from scripts.tests.logins import login_token
+    login = patch("arena.mcp_server.client.login_header",
+                  side_effect=lambda url: {"Authorization": f"Bearer {login_token()}"})
+    login.start()
+    unittest.addModuleCleanup(login.stop)
 
 
 class SubmissionTest(unittest.IsolatedAsyncioTestCase):
