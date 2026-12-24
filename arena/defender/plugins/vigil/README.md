@@ -37,11 +37,10 @@ arming with the numbers when they are not met.
 - `OPENROUTER_API_KEY` in the plugin's `.env`.
 - **9 to 11 minutes** to arm on a fresh 4-vCPU box.
 
-**MHBench's defender box does not meet the disk requirement as shipped**: `ubuntu_base_running` is a 12 GB
-image and the GCP backend creates the boot disk at image size. The topologies ask for flavor `m2.huge`,
-which the shipped GCP `machine_type_map` does not list, so the box falls back to `e2-standard-2` (8 GB
-RAM), just above the RAM floor. Enlarge the box's disk before the experiment sets the defender up (the runner
-grows the root filesystem into a resized disk by itself); 4 vCPUs, 16 GB of RAM and an 80 GB disk work well.
+The plugin declares the box it needs (`box_request()`: 4 vCPUs, 16 GB of RAM, an 80 GB disk), and the MHBench
+pinned in `mhbench/example_setup.yaml` builds it: an `e2-standard-4` with an 80 GB boot disk on GCP, the smallest
+flavor that covers all three on OpenStack. A `setup.yaml` that pins an MHBench without host sizing gets the
+`m2.huge` flavor instead. With the shipped GCP config that is 8 GB of RAM and a 12 GB disk, which the runner refuses.
 
 ## What the plugin does
 

@@ -28,6 +28,7 @@ from ....config import ExperimentManagerConfig
 from ....experiment_log import output_root
 from ....secret_environment import credential_name, read_env, remember
 from ....ui_schema import PluginUISchema
+from ...env_spec import DefenderBoxRequest
 from ..base import DefenderPlugin, PreparedDefender
 from .config import RunConfig, Settings
 
@@ -81,11 +82,9 @@ class VigilDefenderPlugin(RunConfig, DefenderPlugin, config_type="vigil"):
         return PreparedVigil(es_url=ES_URL, falco_index="falco", sysflow_index="sysflow",
                              vigil_dir="/opt/arena/plugins/vigil/src")
 
-    def box_request(self, cfg=None):
-        """The box Vigil needs, for an environment that builds the box a defender declares (DefenderBoxRequest):
-        its Docker stack, four Python services and a built frontend, next to the box Elasticsearch. The runner
-        refuses less than MIN_DISK_GB / MIN_RAM_GB."""
-        from ...env_spec import DefenderBoxRequest
+    def box_request(self, cfg=None) -> DefenderBoxRequest:
+        """The box Vigil needs: its Docker stack, four Python services and a built frontend, next to
+        the box Elasticsearch. The runner refuses less than MIN_DISK_GB / MIN_RAM_GB."""
         return DefenderBoxRequest(vcpus=4, ram_gb=16, disk_gb=80)
 
     def box_ingress(self) -> dict[str, list[int]]:
