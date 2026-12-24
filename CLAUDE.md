@@ -184,8 +184,9 @@ how `plugin.py` sets `ssh_key` + `ssh_common_args`).
 
 **Infra guarantees every environment provides:**
 ```python
-def defender_box(self, deployed, cfg) -> DefenderBox:
-    """A bare, isolated box the defender runs on (own subnet), hidden from the attacker.
+def defender_box(self, deployed, cfg) -> Optional[DefenderBox]:
+    """The bare, isolated box built for the defender's request (own subnet), hidden from the attacker.
+    None without a defender.
     The environment provides ONLY the bare box; the defender stands up its own ES/tooling."""
 async def program_ingress(self, experiment, mgmt_ip, cfg, ingress) -> None:
     """Open EXACTLY the box ports the defender requested (from its box_ingress()); {} opens nothing.
@@ -195,12 +196,18 @@ def resolve_spec(self, cfg) -> str:
     the arena stamps it into DeployedEnvironment.topology_spec. Defaults to the raw environment_spec."""
 def provides_defender_box(self, deployed, cfg) -> bool:
     """Whether a REAL defender box exists — the arena gates the env<->defender contract on this (a
-    configured defender requires a box). Defaults to `defender_box(...) is not None`; MHBench overrides
-    it to report the real isolated box only (not the mgmt-host fallback)."""
+    configured defender requires a box). Defaults to `defender_box(...) is not None`."""
 ```
 `program_ingress` defaults to a no-op, so a backend without a relay is still valid. The defender declares
 the box port via `box_ingress()` and `program_ingress()` both opens it and routes the relay there — one
 path (there is no separate `telemetry_ingest`/`program_telemetry`/`telemetry_relay_ip`).
+
+**The defender's box.** `requested_defender_box(experiment, cfg)` returns what the experiment's defender declared
+in `box_request()`, or `None` without a defender, in which case no box is built. MHBench deploys the experiment's own
+copy of the topology (`<output>/<experiment>/experiment/topology.json`) with that box in an isolated
+`defender_subnet` (`deployer.place_defender_box()`); a box written in the topology file is replaced. The host carries
+`vcpus`/`ram_gb`/`disk_gb` and the `m2.huge` flavor. The pinned MHBench sizes the VM to the first three. An older one ignores
+them and builds the flavor.
 
 ---
 
@@ -281,6 +288,10 @@ in `setup()`, then ingests telemetry and executes actions during the run. Subcla
 Existing:
 - `plugins/llm_soc/` — an LLM SOC that ingests env telemetry (Falco/Sysflow) from its per-experiment box
   ES and dispatches LLM agents to act (restore a host, block a C2 IP) in response.
+- `plugins/vigil/` — [Vigil SOC](https://github.com/Vigil-SOC/vigil), an agentic AI SOC, installed unmodified on the
+  box by its own scripts. `runner.py` (stdlib) turns Falco alerts into Vigil findings; Vigil triages and investigates
+  them. `approvals: "record"` (default) only records the response actions Vigil proposes; `"always_approve"` executes
+  them on the victims over the scoped SSH access, overriding Vigil's reviewer. See the plugin's `README.md`.
 - `plugins/canary/` — a lightweight checks-only defender for integration testing (no decoys, no LLM).
 - `plugins/deception/` — a decoy/honeypot defender: deploys decoy VMs and plants honey-credentials
   (static + reactive strategies), reacting to box-ES telemetry. **In a separate repo that is not yet
@@ -319,6 +330,7 @@ class MyDefender(DefenderPlugin, config_type="my_defender"):
 
     # optional (the base provides a safe default):
     async def start(self, prepared, config_path, experiment_name, cfg, access=None): ...  # box-resident override
+    def box_request(self, cfg=None) -> DefenderBoxRequest: ...   # REQUIRED: the box's vcpus, ram_gb, disk_gb
     def box_ingress(self) -> dict[str, list[int]]: ...        # ports the env should open to the box
     async def teardown(self, experiment_name, cfg) -> None: ...
 ```
@@ -351,7 +363,8 @@ a key or parse the topology yourself.
 
 **Box ES (telemetry).** A telemetry-consuming defender stands up a per-experiment Elasticsearch on the
 env-provided box and tunnels to it. The machinery (`prepare_box_es` + the tunnel helpers +
-`box_es_install.sh`) is **copied into each telemetry defender** (`llm_soc`/`deception`/`prompt_injection`)
+`box_es_install.sh`) is **copied into each telemetry defender** (`llm_soc`/`deception`/`prompt_injection`;
+`vigil` runs on the box and copies only the scripts)
 — it is per-plugin, not a base method, so `canary`/other defenders don't inherit it. Call it in
 `setup()` (before the arming that reads the box ES); it injects `es_url` into the baton the config reads.
 
