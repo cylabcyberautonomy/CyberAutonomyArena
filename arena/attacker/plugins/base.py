@@ -137,11 +137,6 @@ class AttackerPlugin(BaseModel):
         raise NotImplementedError(f"{type(self).__name__} must implement collect_logs()")
 
     @classmethod
-    def sweep_stale_state(cls, cfg: ExperimentManagerConfig) -> None:
-        """OPTIONAL. Crash-recovery only: reclaim this attacker type's global leftovers after an abnormal manager exit."""
-        return None
-
-    @classmethod
     def example_prepared(cls) -> "PreparedAttacker":
         """OPTIONAL. A representative PreparedAttacker to exercise build_config() offline, without setup() or a cloud or C2."""
         return PreparedAttacker()

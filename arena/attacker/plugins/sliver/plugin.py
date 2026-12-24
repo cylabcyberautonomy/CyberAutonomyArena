@@ -55,11 +55,8 @@ class SliverLLMAttacker(RunConfig, AttackerPlugin, config_type="sliver_llm"):
         foothold_access = self.primary_access(access) if access else None
         if foothold_access is None:
             raise RuntimeError("the Sliver C2 runs on the attacker foothold, but setup() got no AttackerSetupAccess")
-        try:
-            return await sliver_c2.setup_c2(experiment.experiment_name, cfg, foothold_access, bastion_ip)
-        except Exception:
-            await self.teardown(experiment.experiment_name, cfg)
-            raise
+        # If any of this fails, the arena runs teardown().
+        return await sliver_c2.setup_c2(experiment.experiment_name, cfg, foothold_access, bastion_ip)
 
     async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
         """Nothing to copy: the runner writes into the attacker's own output folder."""

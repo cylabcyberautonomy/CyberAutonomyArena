@@ -268,8 +268,9 @@ through the `access` you're handed.
 
 **Running a C2.** Do it in your own `setup()`: bring the C2 up, prep the foothold, block until an agent
 beacons in before returning. There is no shared C2 base class — copy `plugins/incalmo_strategy/`'s shape (it
-keeps `launch_c2c`/`wait_c2c_ready`/`wait_c2c_agent`/`stop_c2c` on itself, plus a `sweep_stale_state()` hook
-to reap orphaned C2 tunnels on clean-slate). Set `requires_docker = True` only if the C2 runs as a Docker
+keeps `launch_c2c`/`wait_c2c_ready`/`wait_c2c_agent`/`stop_c2c` on itself). Record what you are about to start before
+starting it, so that `teardown()` can clean up a setup that stops halfway; the arena runs `teardown()` either way, and
+it must raise if anything remains. Set `requires_docker = True` only if the C2 runs as a Docker
 container on the harness host (it gates an early preflight).
 
 **Lifecycle.** The arena drives setup → ready → running → stopping → stopped and waits on each; you don't

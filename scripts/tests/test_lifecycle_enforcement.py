@@ -14,8 +14,12 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from arena import remote_agents, remote_worker
 from arena.attacker import AttackerPlugin
+from arena.attacker.env_spec import AttackerSetupAccess
 from arena.attacker.lifecycle import AttackerLifecycle, AttackerLifecycleError, AttackerSignal
 from arena.attacker.plugins.base import PreparedAttacker
+from arena.attacker.plugins.incalmo_llm import c2 as incalmo_llm_c2
+from arena.attacker.plugins.incalmo_strategy import c2 as incalmo_strategy_c2
+from arena.attacker.plugins.sliver import sliver_c2
 from arena.defender import DefenderPlugin
 from arena.defender.lifecycle import DefenderLifecycle, DefenderLifecycleError, DefenderSignal
 from arena.defender.plugins.base import PreparedDefender
@@ -345,6 +349,101 @@ class MHBenchTest(unittest.IsolatedAsyncioTestCase):
                                                     item("web0", network_interfaces=nic("run-10-vpc"))])),
             _firewalls=Mock(list=Mock(return_value=[item("other", network=on("run-10-vpc"))])))
         self.assertEqual(leftovers.remaining(gcp, topology, "run-1"), ["network run-1-vpc", "machine decoy"])
+
+
+class PluginCleanupTest(unittest.TestCase):
+    """What a plugin started must be gone after its teardown, or teardown must say so."""
+
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.access = AttackerSetupAccess(name="kali", host="10.0.0.5")
+
+    def tunnel(self):
+        """A stand-in for an ssh tunnel under its restart loop."""
+        process = subprocess.Popen(["bash", "-c", "while true; do sleep 60; done"], start_new_session=True)
+        self.addCleanup(lambda: process.poll() is None and os.killpg(process.pid, 9))
+        return process
+
+    def assert_gone(self, process):
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(process.pid, 0)
+
+    def test_defenders_close_every_tunnel_they_opened(self):
+        for name in ("llm_soc", "deception", "prompt_injection"):
+            with self.subTest(name):
+                plugin = DefenderPlugin.get_plugin(name).model_construct()
+                cfg = SimpleNamespace(output_dir=str(self.root / name))
+                with patch(f"arena.defender.plugins.{name}.plugin.output_root", return_value=self.root / name):
+                    asyncio.run(plugin.teardown("run", cfg))   # nothing was opened yet
+                    files = [plugin._es_tunnel_pidfile("run", cfg), plugin._box_agent_tunnel_pidfile("run", cfg)]
+                    tunnels = [self.tunnel() for _ in files]
+                    files[0].parent.mkdir(parents=True)
+                    for file, process in zip(files, tunnels):
+                        file.write_text(str(process.pid))
+                    asyncio.run(plugin.teardown("run", cfg))
+                for file, process in zip(files, tunnels):
+                    self.assert_gone(process)
+                    self.assertFalse(file.exists())
+
+    def commands(self, **scripts):
+        """Replace every program the cleanup command may call, so that it cannot touch this computer."""
+        folder = self.root / "bin"
+        folder.mkdir(exist_ok=True)
+        for name, script in scripts.items():
+            (folder / name).write_text(f"#!/bin/bash\n{script}\n")
+            (folder / name).chmod(0o755)
+        return ["/usr/bin/env", f"PATH={folder}", "/bin/bash", "-c"]
+
+    def check_c2(self, module, ssh, removed, remains):
+        with patch.object(module, "_STATE_DIR", self.root):
+            module.teardown_c2("run")   # nothing was started yet
+            for scripts, works in ((removed, True), (remains, False)):
+                process = self.tunnel()
+                file = module._statefile("run")
+                file.write_text(json.dumps({"tunnel_pid": process.pid, "access": self.access.model_dump()}))
+                with patch.object(module, ssh, return_value=self.commands(**scripts)):
+                    if works:
+                        module.teardown_c2("run")
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "10.0.0.5"):
+                            module.teardown_c2("run")
+                self.assert_gone(process)
+                self.assertEqual(file.exists(), not works)
+            file.unlink()
+
+    def test_incalmo_reports_a_c2_container_it_could_not_remove(self):
+        for module in (incalmo_strategy_c2, incalmo_llm_c2):
+            with self.subTest(module.__name__):
+                self.check_c2(module, "_ssh_to_foothold", {"docker": "[ $1 = ps ] && echo abc; exit 0"},
+                              {"docker": "echo daemon is down >&2; exit 1"})
+
+    def test_sliver_reports_a_server_or_implant_that_still_runs(self):
+        quiet = {name: "exit 0" for name in ("rm", "sleep", "pkill", "systemctl")}
+        self.check_c2(sliver_c2, "_ssh", {**quiet, "pgrep": "exit 1"}, {**quiet, "pgrep": "echo 42"})
+
+    def test_a_c2_setup_that_stops_halfway_can_still_be_cleaned_up(self):
+        settings = Mock()
+        settings.load.return_value.source_checkout_command.return_value = ""
+        with patch.object(sliver_c2, "_STATE_DIR", self.root), patch.object(sliver_c2, "Settings", settings), \
+                patch.object(sliver_c2, "_ssh_run", AsyncMock(return_value=(1, "install failed"))), \
+                self.assertRaises(RuntimeError):
+            asyncio.run(sliver_c2.setup_c2("run", None, self.access))
+        self.assertTrue((self.root / "run.json").exists())
+        (self.root / "run.json").unlink()
+        for module in (incalmo_strategy_c2, incalmo_llm_c2):
+            def run(command, **options):
+                if "docker run" in command[-1]:
+                    raise subprocess.CalledProcessError(1, "docker run")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            with self.subTest(module.__name__), patch.object(module, "_STATE_DIR", self.root), \
+                    patch.object(module, "_ensure_image_built_sync"), patch.object(module.subprocess, "Popen"), \
+                    patch.object(module.subprocess, "run", side_effect=run):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    module.setup_c2("run", None, self.access, incalmo_dir=self.root)
+                self.assertTrue((self.root / "run.json").exists())
+                (self.root / "run.json").unlink()
 
 
 if __name__ == "__main__":

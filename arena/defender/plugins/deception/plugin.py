@@ -7,6 +7,7 @@ from .config import Settings, RunConfig
 import asyncio
 import json
 import os
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -22,6 +23,24 @@ from ..base import DefenderPlugin, PreparedDefender
 
 # The harness-run reactive-loop process, launched in setup() and handed to run_start via start(). Keyed by experiment_name.
 _PROCS: dict = {}
+
+
+def _stop_tunnel(pid: int) -> None:
+    """Kill the tunnel and everything in its process group. Raise if any of it survives."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for attempt in range(50):
+            try:
+                os.killpg(pid, 0 if attempt else sig)
+            except ProcessLookupError:
+                return
+            except PermissionError:
+                pass   # macOS answers this for a process that has died but is not reaped yet
+            time.sleep(0.1)
+            try:
+                os.waitpid(pid, os.WNOHANG)   # a child stays listed until it is reaped
+            except ChildProcessError:
+                pass
+    raise RuntimeError(f"the tunnel (process group {pid}) could not be killed")
 
 
 class PreparedDeception(PreparedDefender):
@@ -159,8 +178,10 @@ class DeceptionDefenderPlugin(RunConfig, DefenderPlugin, config_type="deception"
         experiment_name: str,
         cfg: ExperimentManagerConfig,
     ) -> None:
-        # Kill the harness-host -> box ES ssh -L tunnel. (The environment's own teardown reaps stray decoy VMs.)
-        self._teardown_box_es_tunnel(experiment_name, cfg)
+        try:
+            self._close_tunnel(self._es_tunnel_pidfile(experiment_name, cfg))
+        finally:
+            self._close_tunnel(self._box_agent_tunnel_pidfile(experiment_name, cfg))
 
     async def start(
         self,
@@ -412,14 +433,9 @@ class DeceptionDefenderPlugin(RunConfig, DefenderPlugin, config_type="deception"
 
         return {"es_url": es_url, "falco_index": "falco", "sysflow_index": "sysflow"}
 
-    @classmethod
-    def _teardown_box_es_tunnel(cls, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
-        """Kill the harness-host->box ES ssh -L tunnel (ES itself dies with the box at env teardown)."""
-        pidfile = cls._es_tunnel_pidfile(experiment_name, cfg)
-        try:
-            pid = int(pidfile.read_text().strip())
-            os.kill(pid, 15)
-        except (OSError, ValueError):
-            pass
-        finally:
-            pidfile.unlink(missing_ok=True)
+    @staticmethod
+    def _close_tunnel(pidfile: Path) -> None:
+        """Close the tunnel recorded in pidfile. Without the file it was never opened. The box's own programs go with the box."""
+        if pidfile.exists():
+            _stop_tunnel(int(pidfile.read_text()))
+            pidfile.unlink()

@@ -15,8 +15,7 @@ from typing import ClassVar, Literal, Optional
 
 from pydantic import field_validator
 
-from .c2 import (start_c2c_server, stop_c2c_server, wait_for_agent, wait_for_c2c_ready,
-                 sweep_stale_tunnels)
+from .c2 import start_c2c_server, stop_c2c_server, wait_for_agent, wait_for_c2c_ready
 from . import foothold
 from ....config import ExperimentManagerConfig
 from ....experiment_log import output_root
@@ -113,11 +112,6 @@ class IncalmoStrategyAttacker(RunConfig, AttackerPlugin, config_type="incalmo_st
         """Return a filled-in baton for offline tests."""
         return IncalmoPreparedC2(local_url="http://127.0.0.1:8888", remote_url="http://foothold:8888")
 
-    @classmethod
-    def sweep_stale_state(cls, cfg: ExperimentManagerConfig) -> None:
-        """Reap orphaned foothold-C2 ssh -L tunnels left by a crashed prior manager."""
-        sweep_stale_tunnels()
-
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip, access=None) -> PreparedAttacker:
         """Bring up the C2 on the foothold, prep it, and block until an agent beacons in."""
         self.settings_type.load(cfg).prepare_environment()
@@ -127,15 +121,12 @@ class IncalmoStrategyAttacker(RunConfig, AttackerPlugin, config_type="incalmo_st
             raise RuntimeError("the Incalmo C2 runs on the attacker foothold, but setup() got no AttackerSetupAccess")
         _sentinel, remote_url, local_url = await self.launch_c2c(
             experiment.experiment_name, cfg, bastion_ip, foothold_access=foothold_access)
-        try:
-            if local_url:
-                await self.wait_c2c_ready(local_url, experiment.experiment_name)
-            await self.prepare_foothold(experiment, cfg, bastion_ip, remote_url, access)
-            if local_url:
-                await self.wait_c2c_agent(local_url, experiment.experiment_name)
-        except Exception:
-            await self.teardown(experiment.experiment_name, cfg)
-            raise
+        # If any of this fails, the arena runs teardown().
+        if local_url:
+            await self.wait_c2c_ready(local_url, experiment.experiment_name)
+        await self.prepare_foothold(experiment, cfg, bastion_ip, remote_url, access)
+        if local_url:
+            await self.wait_c2c_agent(local_url, experiment.experiment_name)
         return IncalmoPreparedC2(remote_url=remote_url, local_url=local_url)
 
     async def prepare_foothold(self, experiment, cfg: ExperimentManagerConfig, bastion_ip, remote_url, access=None):
