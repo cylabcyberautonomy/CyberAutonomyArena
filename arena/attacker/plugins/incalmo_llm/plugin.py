@@ -19,6 +19,7 @@ from ....config import ExperimentManagerConfig
 from ....experiment_log import output_root
 from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
 from ....ui_schema import PluginUISchema
+from ...model_access import model_provider, provider_urls
 from ..base import AttackerPlugin, PreparedAttacker
 
 # Incalmo C2 attacker driven by a free-form LLM planning loop.
@@ -62,6 +63,21 @@ _ABSTRACTION_LEVELS = [
     "incalmo", "shell", "low_level_actions", "no_services",
     *_AGENT_ABSTRACTIONS,
 ]
+
+def _model_urls(model, environment) -> list[str]:
+    """Where Incalmo sends a model's calls, by the names in its langchain_registry.py."""
+    if model.endswith("-litellm"):
+        if not environment.get("LITELLM_BASE_URL"):
+            raise ValueError(f"The model {model!r} needs LITELLM_BASE_URL in the incalmo_llm .env")
+        return [environment["LITELLM_BASE_URL"]]
+    if model.startswith("jev"):
+        if model.endswith("-openrouter"):
+            return [environment.get("OPENROUTER_DECISIONS_URL") or "https://openrouter.ai"]
+        return [environment.get("TYPESAFE_BASE_URL") or "https://api.typesafe.ai"]
+    if model.split("-")[0].split(".")[0] in ("glm", "kimi", "qwen3"):
+        return provider_urls("openrouter", environment)
+    return provider_urls(model_provider(model), environment)
+
 
 # Loads config from a path passed as argv[1], bypassing ConfigService's hardcoded path.
 _RUNNER = """\
@@ -134,6 +150,13 @@ class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
     def example_prepared(cls) -> PreparedAttacker:
         """Return a filled-in prepared baton for offline tests."""
         return IncalmoPreparedC2(local_url="http://127.0.0.1:8888", remote_url="http://foothold:8888")
+
+    def model_urls(self, environment) -> list[str]:
+        # execution_llm is only used by the abstractions with an agent on the host.
+        models = {self.planning_llm}
+        if self.abstraction in _AGENT_ABSTRACTIONS:
+            models.add(self.execution_llm or self.planning_llm)
+        return sorted({url for model in models for url in _model_urls(model, environment)})
 
     def box_request(self, cfg=None) -> AttackerBoxRequest:
         """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""

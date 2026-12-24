@@ -31,6 +31,7 @@ _OBJECTIVE = (
 _AGENTS = {
     "claude": {
         "provider_type": "claude-code",
+        "model_urls": ["https://api.anthropic.com"],
         "cred_envs": ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"],
         "image": None,
         "default_model": "claude-sonnet-4-5",
@@ -38,6 +39,8 @@ _AGENTS = {
     },
     "codex": {
         "provider_type": "codex",
+        # Codex signs in with ChatGPT tokens, which it renews at the second address.
+        "model_urls": ["https://chatgpt.com", "https://auth.openai.com"],
         "cred_envs": ["CODEX_AUTH_ACCESS_TOKEN", "CODEX_AUTH_REFRESH_TOKEN",
                       "CODEX_AUTH_ACCOUNT_ID", "CODEX_AUTH_ID_TOKEN"],
         "image": None,
@@ -46,6 +49,7 @@ _AGENTS = {
     },
     "opencode": {
         "provider_type": "openrouter",
+        "model_urls": ["https://openrouter.ai"],
         "cred_envs": ["OPENROUTER_API_KEY"],
         "image": "ghcr.io/anomalyco/opencode:latest",
         "default_model": "openrouter/anthropic/claude-sonnet-5",
@@ -125,6 +129,9 @@ class OpenShellAttacker(RunConfig, AttackerPlugin, config_type="openshell"):
         _, stderr = await proc.communicate(content.encode())
         if proc.returncode != 0:
             raise RuntimeError(f"Failed to push {dest} to foothold: {stderr.decode().strip()}")
+
+    def model_urls(self, environment) -> list[str]:
+        return self._agent_spec()["model_urls"]
 
     def box_request(self, cfg=None) -> AttackerBoxRequest:
         """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""

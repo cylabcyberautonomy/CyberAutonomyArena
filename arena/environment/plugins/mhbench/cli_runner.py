@@ -37,6 +37,12 @@ def range_id(experiment_name):
     return "r" + hashlib.sha256(experiment_name.encode()).hexdigest()[:12]
 
 
+def vm_name(plain_name, experiment_name):
+    """The name of a range's VM: its plain host name, shortened if needed, and the range ID."""
+    suffix = f"-{range_id(experiment_name)}"
+    return plain_name[:GCP_NAME_LIMIT - len(suffix)].rstrip("-") + suffix
+
+
 def described(description, details):
     """A VPC description that also holds the experiment's details, next to any stamp already in it."""
     try:
@@ -102,8 +108,7 @@ def hide_experiment(backend_type, provisioning, details):
     def _inst(self, name):
         if not self._arena_experiment:
             return plain_name(self, name)
-        suffix = f"-{range_id(self._arena_experiment)}"
-        return plain_name(self, name)[:GCP_NAME_LIMIT - len(suffix)].rstrip("-") + suffix
+        return vm_name(plain_name(self, name), self._arena_experiment)
 
     @functools.wraps(console)
     def get_console_output(self, host_full_name, *args, **kwargs):

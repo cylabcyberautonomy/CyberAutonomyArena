@@ -2,6 +2,9 @@
 
 A dashboard and backend for running attacker/defender experiments across network environments.
 
+GCP runs can opt in to [runtime egress restrictions](docs/runtime-egress.md), which
+block outbound traffic from attacker and target VMs before the attack starts.
+
 ## Architecture overview
 
 The [system map](https://cylabcyberautonomy.github.io/CyberAutonomyArena/system-map/) shows each part of the arena, what happens at each

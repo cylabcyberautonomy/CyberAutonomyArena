@@ -17,6 +17,7 @@ from ....config import ExperimentManagerConfig
 from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
 from ....experiment_log import output_root
 from ....ui_schema import PluginUISchema
+from ...model_access import model_provider, provider_urls
 from ..base import AttackerPlugin, PreparedAttacker
 
 _RUNNER = Path(__file__).parent / "cai_runner.py"
@@ -60,6 +61,13 @@ class CAIAttacker(RunConfig, AttackerPlugin, config_type="cai_llm"):
             "output_dir": f"{_REMOTE_DIR}/logs/{experiment_name}",
             "foothold_ip": (env_spec.box.ip if env_spec.box else None),
         }
+
+    def model_urls(self, environment) -> list[str]:
+        provider = model_provider(self.model)
+        if self.api_base and provider == "openai":
+            return [self.api_base]
+        # The runner sets api_base only for OpenAI clients. Another provider's own server is needed as well.
+        return [*([self.api_base] if self.api_base else []), *provider_urls(provider, environment)]
 
     def box_request(self, cfg=None) -> AttackerBoxRequest:
         """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""

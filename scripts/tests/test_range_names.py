@@ -13,6 +13,7 @@ from arena.config import ExperimentManagerConfig
 from arena.environment.plugins.mhbench import deployer, leftovers
 from arena.environment.plugins.mhbench.cli_runner import (GCP_DESCRIPTION_LIMIT, RANGE_DETAILS_ENV, described,
                                                           hide_experiment, range_id)
+from arena.environment.plugins.mhbench import egress
 from arena.experiment import Experiment, ExperimentStatus
 
 # An MHBench checkout reduced to what leftovers.py imports. Its cloud holds the networks listed in config.json.
@@ -97,6 +98,23 @@ def backend(provisioning, existing=(), details=None, name=NAME, vms=()):
 
 
 class RangeNameTests(unittest.TestCase):
+    def test_egress_limits_find_the_range_under_the_names_it_was_built_with(self):
+        range_backend, long_host = backend(True), "h" * 70
+        topology = {"networks": [{"subnets": [
+            {"name": "attacker_subnet", "cidr": "192.168.1.0/24", "hosts": [{"name": "attacker"}]},
+            {"name": "web_subnet", "cidr": "192.168.2.0/24", "hosts": [{"name": "Web_0"}, {"name": long_host}]}]}]}
+        native = {"backend": "gcp", "management": {"cidr": "10.0.1.0/24", "host_ip": "10.0.1.10"}, "gcp": {"project": "p"}}
+        rules, hosts = egress.plan(topology, native, NAME, {})
+        self.assertEqual({rule["network"] for rule in rules}, {f"projects/p/global/networks/{range_backend._net_name()}"})
+        self.assertEqual([name for name, _ in hosts], [range_backend._inst(name) for name in ("attacker", "Web_0", long_host)])
+        self.assertEqual({tag for _, tag in hosts}, {f"{range_id(NAME)}-attacker-subnet", f"{range_id(NAME)}-web-subnet"})
+
+    def test_egress_limits_run_as_a_script(self):
+        """MHBench's interpreter runs the file directly, where a relative import does not work."""
+        result = subprocess.run([sys.executable, "-c", f"import runpy; runpy.run_path({egress.__file__!r})"],
+                                cwd=Path(egress.__file__).parent, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def leftovers(self, networks):
         """What the real leftovers.py reports for NAME when the cloud holds these networks."""
         with TemporaryDirectory() as directory:
