@@ -1,5 +1,6 @@
 """GCP resources carry an opaque ID; only the VPC's description says which experiment they belong to."""
 import json
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -26,15 +27,31 @@ class Networks:
         self.inserted.append(network_resource)
 
 
-def backend(provisioning, existing=(), details=None, name=NAME):
+class Instances:
+    """The VMs of one zone, by name, each with the network it is in."""
+    def __init__(self, networks):
+        self.networks = dict(networks)
+
+    def get(self, project, zone, instance):
+        return SimpleNamespace(network_interfaces=[SimpleNamespace(
+            network=f"https://www.googleapis.com/compute/v1/projects/p/global/networks/{self.networks[instance]}")])
+
+    def delete(self, project, zone, instance):
+        del self.networks[instance]
+
+
+def backend(provisioning, existing=(), details=None, name=NAME, vms=()):
     """A backend shaped like MHBench's, wrapped as cli_runner wraps it."""
     class Backend:
         def __init__(self, config, online_registry, project_name=None):
             self._project, self._project_name = "p", project_name
-            self._networks = Networks(existing)
+            self._networks, self._instances, self._zone = Networks(existing), Instances(vms), "z"
 
         def _net_name(self):
             return f"{self._project_name}-vpc"
+
+        def _inst(self, name):
+            return re.sub("[^a-z0-9-]", "-", name.lower())[:63]
 
         def get_console_output(self, host_full_name, length=None):
             return host_full_name.removeprefix(f"{self._project_name}-")
@@ -64,12 +81,30 @@ class RangeNameTests(unittest.TestCase):
                 self.assertEqual(backend(False, existing)._net_name(), expected)
 
     def test_console_is_found_by_the_experiment_name(self):
-        self.assertEqual(backend(False).get_console_output(NAME + "-host0", length=5), "host0")
+        self.assertEqual(backend(False).get_console_output(NAME + "-host0", length=5), f"host0-{range_id(NAME)}")
+
+    def test_ranges_sharing_a_zone_have_different_vm_names(self):
+        one, two = backend(True)._inst, backend(True, name=NAME + "1")._inst
+        for host in ("management-host", "external_attacker", "h" * 80):
+            with self.subTest(host=host):
+                self.assertNotEqual(one(host), two(host))
+                self.assertTrue(one(host).endswith("-" + range_id(NAME)))
+                self.assertLessEqual(len(one(host)), 63)
+
+    def test_only_the_ranges_own_vms_are_deleted(self):
+        own, other = range_id(NAME) + "-vpc", range_id(NAME + "1") + "-vpc"
+        made = backend(False, vms={"management-host": other, "decoy": own, f"host0-{range_id(NAME)}": own})
+        with self.assertRaisesRegex(RuntimeError, "Kept VM management-host"):
+            made._instances.delete(project="p", zone="z", instance="management-host")
+        for name in ("decoy", f"host0-{range_id(NAME)}"):
+            made._instances.delete(project="p", zone="z", instance=name)
+        self.assertEqual(made._instances.networks, {"management-host": other})
 
     def test_a_changed_backend_stops_instead_of_exposing_the_name(self):
         class Changed:
             def __init__(self, config, online_registry, project_name=None): pass
             def _net_name(self): return "fixed"
+            def _inst(self, name): return name
             def get_console_output(self, name): pass
         hide_experiment(Changed, True, {})
         with self.assertRaisesRegex(RuntimeError, "update the Arena adapter"):

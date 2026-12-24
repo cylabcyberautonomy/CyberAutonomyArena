@@ -25,6 +25,7 @@ def scoped_keys(directory):
 
 RANGE_DETAILS_ENV = "ARENA_RANGE_DETAILS"
 GCP_DESCRIPTION_LIMIT = 2048
+GCP_NAME_LIMIT = 63
 
 
 def range_id(experiment_name):
@@ -54,12 +55,15 @@ def described(description, details):
 def hide_experiment(backend_type, provisioning, details):
     """Name GCP resources by range ID, and describe the experiment only on its VPC.
 
+    VM names end in the range ID too. MHBench calls every range's VMs by their plain host names, such as
+    management-host, and deletes them by name, so ranges sharing a zone could delete each other's VMs.
+
     Only the backend sees the ID. MHBench still derives its planted data flags from the experiment
     name, so scoring them offline does not change.
     """
-    if not all(callable(getattr(backend_type, name, None)) for name in ("__init__", "_net_name", "get_console_output")):
+    if not all(callable(getattr(backend_type, name, None)) for name in ("__init__", "_net_name", "_inst", "get_console_output")):
         raise RuntimeError("MHBench's GCP backend interface changed; update the Arena adapter before running")
-    create, console = backend_type.__init__, backend_type.get_console_output
+    create, console, plain_name = backend_type.__init__, backend_type.get_console_output, backend_type._inst
 
     @functools.wraps(create)
     def __init__(self, config, online_registry, project_name=None):
@@ -71,6 +75,16 @@ def hide_experiment(backend_type, provisioning, details):
         self._project_name = range_id(project_name)
         if self._net_name() == previous:
             raise RuntimeError("MHBench no longer names its VPC from _project_name; update the Arena adapter before running")
+        delete = self._instances.delete
+
+        def delete_own(*args, instance, **kwargs):
+            """Delete a VM only if it is this range's: by its name, or else by the network it is in."""
+            if not instance.endswith(f"-{range_id(project_name)}"):
+                vm = self._instances.get(project=self._project, zone=self._zone, instance=instance)
+                if not any((nic.network or "").endswith(f"/networks/{self._net_name()}") for nic in vm.network_interfaces):
+                    raise RuntimeError(f"Kept VM {instance}: it is not in this experiment's network {self._net_name()}")
+            return delete(*args, instance=instance, **kwargs)
+        self._instances.delete = delete_own
         if provisioning:
             insert = self._networks.insert
 
@@ -84,14 +98,21 @@ def hide_experiment(backend_type, provisioning, details):
             if previous in existing and self._net_name() not in existing:
                 self._project_name = project_name   # deployed before ranges had IDs
 
+    @functools.wraps(plain_name)
+    def _inst(self, name):
+        if not self._arena_experiment:
+            return plain_name(self, name)
+        suffix = f"-{range_id(self._arena_experiment)}"
+        return plain_name(self, name)[:GCP_NAME_LIMIT - len(suffix)].rstrip("-") + suffix
+
     @functools.wraps(console)
     def get_console_output(self, host_full_name, *args, **kwargs):
         prefix = f"{self._arena_experiment}-"
         if self._arena_experiment and host_full_name.startswith(prefix):
-            host_full_name = f"{self._project_name}-{host_full_name[len(prefix):]}"
+            host_full_name = self._inst(host_full_name[len(prefix):])
         return console(self, host_full_name, *args, **kwargs)
 
-    backend_type.__init__, backend_type.get_console_output = __init__, get_console_output
+    backend_type.__init__, backend_type.get_console_output, backend_type._inst = __init__, get_console_output, _inst
 
 
 def main():

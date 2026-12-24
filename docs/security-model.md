@@ -157,10 +157,13 @@ provider subnet to reach; NAT goes to the internet), not by an explicit block of
 
 A VM can read its network's name and its network tags from the metadata server, with no credentials.
 Arena therefore names a range's resources by an opaque ID, `r` plus 12 hex digits derived from the
-experiment name, and MHBench names the VMs after their hosts. The experiment's name, submitter,
+experiment name. VMs are named after their host and that ID, such as `webserver0-r0123456789ab`. The experiment's name, submitter,
 attacker, defender, environment and trial are recorded only in the VPC's **description**, under `arena`, which
 VMs cannot read. Do not copy them to a VM's name, labels, tags, metadata or description: a VM can
 read its own tags, metadata and description.
+
+Experiments can share a zone. Because the ID is in every VM's name, their VMs cannot clash, and teardown
+refuses to delete a VM that is outside the experiment's own network.
 
 The manager's log gives each experiment's ID, and `python -m monitor` shows both. Only plugin fields
 listed in `_DETAIL_FIELDS` (`plugins/mhbench/deployer.py`) are recorded, so a key never is.

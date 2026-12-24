@@ -154,7 +154,7 @@ function spark(points, scale, data) {
     el('path', { class: 'line', d: line }), el('line', { class: 'cross', y1: 0, y2: 34, visibility: 'hidden' }));
 }
 
-const hostName = (name) => name.replace(/^vm-[0-9a-f]{8,}-/, '');   // MHBench prefixes a per-range ID
+const hostName = (name) => name.replace(/^vm-[0-9a-f]{8,}-|-r[0-9a-f]{12}$/, '');   // without the per-range ID
 
 function renderDetail() {
   const run = view.runs.find(r => r.id === selected), box = $('detail');
