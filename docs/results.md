@@ -20,9 +20,11 @@ output/<experiment_name>/
 When an attempt fails, its folder moves to `output/failed/<experiment_name>_<attempt>/`. If retries remain, the next attempt starts with an empty folder under `output/`.
 
 After collection, the harness also fetches each host's ground-truth logs into
-`output/<experiment_name>/environment/<host>/` (auth.log, syslog, `audit.log`, cmdlog,
+`output/<experiment_name>/environment/environment/<host>/` (auth.log, syslog, `audit.log`, cmdlog,
 `/etc/passwd`+`/etc/group` id maps, and the `auditctl-rules.txt` / `auditctl-status.txt`
 sensor-state dumps).
+The first `environment/` is a copy of the environment plugin's output folder on the orchestration VM, which is why the
+name appears twice. MHBench's own log is in `environment/experiment/mhbench.log`.
 
 ## What each status means
 
