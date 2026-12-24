@@ -37,7 +37,7 @@ TOPOLOGY = {"networks": [{"subnets": [
 
 def hooks(base, *leave_out, **replace):
     """Every step a plugin must write, doing nothing."""
-    names = ["build_config", "ui_schema", "setup", "run", "teardown", "collect_logs"]
+    names = ["build_config", "ui_schema", "setup", "run", "teardown", "collect_logs", "acts_on_range"]
     names += ["box_ingress"] if base is DefenderPlugin else []
     members = {}
     for name in names:
@@ -77,6 +77,10 @@ class PluginContractTest(unittest.TestCase):
                     self.define(base, hooks(base, name))
         with self.assertRaisesRegex(ValueError, "leftovers"):
             self.define(EnvironmentPlugin, {})
+
+    def test_the_refusal_says_what_the_missing_step_is_for(self):
+        with self.assertRaisesRegex(ValueError, r"must implement acts_on_range\(\) \(Return True when .* False for a dry run"):
+            self.define(DefenderPlugin, hooks(DefenderPlugin, "acts_on_range"))
 
     def test_framework_methods_cannot_be_replaced(self):
         async def run_setup(self, *args, **kwargs):

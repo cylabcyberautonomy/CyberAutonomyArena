@@ -91,6 +91,9 @@ class LLMSOCDefenderPlugin(RunConfig, DefenderPlugin, config_type="llm_soc"):
             return value[0] if value else "FalcoLLM"
         return value
 
+    def acts_on_range(self) -> bool:
+        return True
+
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
         return {

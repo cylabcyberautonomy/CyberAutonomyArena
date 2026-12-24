@@ -15,6 +15,7 @@ from typing import ClassVar, Literal, Optional
 from ....config import ExperimentManagerConfig
 from ...env_spec import AttackerEnvSpec
 from ....experiment_log import output_root
+from ....tooling import install_uv
 from ....ui_schema import PluginUISchema
 from ..base import AttackerPlugin, PreparedAttacker
 
@@ -33,6 +34,9 @@ class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
     type: Literal["terminus_llm"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"model", "objective", "foothold_ip", "max_turns"})
+
+    def acts_on_range(self) -> bool:
+        return True
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
@@ -78,7 +82,7 @@ class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
         install = (
             "set -e; mkdir -p /opt/terminus/logs; "
             "export PATH=$HOME/.local/bin:$PATH; "
-            "command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh; "
+            + install_uv() + "; "
             "export PATH=$HOME/.local/bin:$PATH; "
             "test -d /opt/terminus/venv || uv venv /opt/terminus/venv --python 3.12; "
             "uv pip install --python /opt/terminus/venv/bin/python "

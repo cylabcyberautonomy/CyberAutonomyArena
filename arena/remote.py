@@ -19,6 +19,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from .orchestration import OrchestrationVM
+from .tooling import install_uv
 
 
 class SSHHost(BaseModel):
@@ -125,7 +126,7 @@ flock 9
 if test -f {quoted}/{marker}; then cat >/dev/null; exit 0; fi
 if test -f {quoted}/.ready-environment; then cat >/dev/null; exit 0; fi
 tar xzf - -C {quoted}
-command -v uv >/dev/null || {{ curl -LsSf https://astral.sh/uv/install.sh | sh >&2; }}
+{install_uv()}
 cd {quoted}
 # A range image may only have Python 3.8. An unconstrained download can select a
 # newer Python than the locked dependencies have wheels for (e.g. 3.15).

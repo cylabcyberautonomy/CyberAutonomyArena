@@ -18,7 +18,7 @@ from arena.attacker.lifecycle import AttackerSignal
 from arena.defender.lifecycle import DefenderSignal
 from arena.attacker.env_spec import AttackerBox, AttackerEnvSpec, AttackerSetupAccess
 from arena.defender.env_spec import DefenderBox, DefenderEnvSpec, DefenderHost, DefenderSetupAccess
-from arena.environment import DeployedEnvironment
+from arena.environment import DeployedEnvironment, ObjectiveVerdict
 from arena.environment.capacity import CapacityTracker
 from arena.remote import SSHHost
 from arena.remote_agents import environment_snapshot_path
@@ -474,7 +474,7 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNot(other.state.manager.tasks, self.tasks)
 
     async def drive_attempt(self, *, timed_out=False, defender_fails=False, deploy_fails=False,
-                            stuck=None, queued_for=0, run=execution.run_experiment, change=None):
+                            stuck=None, queued_for=0, run=execution.run_experiment, change=None, dry_run=()):
         """Run the real lifecycle driver with fake environment and actor contracts.
 
         change(environment, attacker, defender, processes) breaks one of them before the run."""
@@ -553,13 +553,14 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
             defender_setup_access=Mock(return_value=[
                 DefenderSetupAccess(name=name, host=host, ssh_key=str(self.root / "defender_key"))
                 for name, host in (("web0", "10.0.1.1"), ("box", "10.0.9.9"))]),
-            collect=action("host logs"), teardown=action("environment teardown"),
+            collect=action("host logs"), teardown=action("environment teardown"), judge_objective=Mock(return_value=None),
         )
         if deploy_fails:
             environment.provision.side_effect = RuntimeError("provision failed")
         if change:
             change(environment, attacker, defender, SimpleNamespace(attacker=attacker_process, defender=defender_process))
         experiment = self.experiment(attacker=attacker, defender=defender)
+        experiment.dry_run = list(dry_run)
         await self.registry.add(experiment)
         self.cfg.max_retries = 0
         self.manager.capacity = CapacityTracker(active_source=self.registry.load)
@@ -699,6 +700,66 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
                 # The attack did happen, so it is not silently repeated.
                 self.assertEqual(experiment.retry_count, 0)
             await self.registry.remove("run")
+
+    async def test_a_dry_run_is_never_reported_as_defended(self):
+        for dry_run, defended in ((), True), (("defender",), False), (("attacker",), False):
+            with self.subTest(dry_run=dry_run):
+                experiment, *_ = await self.drive_attempt(dry_run=dry_run)
+                self.assertEqual(experiment.status, ExperimentStatus.FINISHED)
+                result = json.loads((self.root / "run/experiment/experiment_result.json").read_text())["experiment"]
+                self.assertEqual((result["dry_run"], result["defended"]), (list(dry_run), defended))
+                await self.registry.remove("run")
+        experiment, *_ = await self.drive_attempt(defender_fails=True)
+        self.assertIs(experiment.defended, False)
+
+    async def test_the_submitter_is_told_about_a_dry_run(self):
+        self.cfg.plugins["canary"] = {"env_file": str(self.root / "openshell.env")}
+        with patch.object(manager_module, "run_experiment_gated", side_effect=self.idle):
+            status, answer = await request(self.app, "POST", "/experiments", self.submission(defender={"type": "canary"}))
+            self.assertEqual(status, 201, answer)
+            self.assertIn("'canary' does not act on the range", answer["notices"][0])
+            self.assertEqual(self.manager.get("submitted").dry_run, ["defender"])
+            with patch("arena.defender.plugins.canary.plugin.CanaryDefenderPlugin.acts_on_range", return_value="maybe"):
+                status, answer = await request(self.app, "POST", "/experiments", self.submission(
+                    experiment_name="other", defender={"type": "canary"}))
+            self.assertEqual(status, 422)
+            self.assertIn("must return True or False, not 'maybe'", answer["detail"])
+
+    async def test_the_outcome_is_unknown_until_collected_files_show_it(self):
+        def judge(verdict, *, collect_fails=False):
+            def change(environment, attacker, defender, processes):
+                folder = self.root / "run/environment"
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / "flag.txt").write_text("stolen")
+                (folder / "empty.txt").write_text("")
+                (self.root / "run/attacker").mkdir(exist_ok=True)
+                (self.root / "run/attacker/ground_truth.json").write_text('{"objective_met": true}')
+                environment.judge_objective.return_value = verdict
+                if collect_fails:
+                    environment.collect.side_effect = RuntimeError("no logs")
+            return change
+        met = ObjectiveVerdict(met=True, evidence=["flag.txt"])
+        not_met = ObjectiveVerdict(met=False, evidence=["flag.txt"])
+        for label, options, objective, certified in (
+                ("nobody can tell", {"change": judge(None)}, "unknown", True),
+                ("met", {"change": judge(met)}, "met", True), ("not met", {"change": judge(not_met)}, "not_met", True),
+                ("the attacker's own claim", {"change": judge(ObjectiveVerdict(met=True, evidence=["../attacker/ground_truth.json"]))},
+                 "unknown", False),
+                ("no such file", {"change": judge(ObjectiveVerdict(met=False, evidence=["none.txt"]))}, "unknown", False),
+                ("empty file", {"change": judge(ObjectiveVerdict(met=False, evidence=["empty.txt"]))}, "unknown", False),
+                ("a bare answer", {"change": judge(False)}, "unknown", False),
+                ("no logs", {"change": judge(met, collect_fails=True)}, "unknown", False),
+                ("dry run", {"change": judge(not_met), "dry_run": ("attacker",)}, "unknown", True),
+                ("no attack", {"change": judge(not_met), "defender_fails": True}, "unknown", False)):
+            with self.subTest(label):
+                experiment, *_ = await self.drive_attempt(**options)
+                self.assertEqual(experiment.outcome["objective"], objective)
+                self.assertIs(experiment.certified, certified)
+                await self.registry.remove("run")
+        with self.assertRaisesRegex(ValueError, "without evidence"):
+            experiment.outcome = {"objective": "not_met", "evidence": []}
+        with self.assertRaises(ValueError):
+            ObjectiveVerdict(met=False, evidence=[])
 
     async def test_a_run_cannot_be_finished_without_its_milestones(self):
         experiment = self.experiment()

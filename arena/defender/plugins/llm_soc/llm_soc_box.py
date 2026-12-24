@@ -17,6 +17,7 @@ from ....remote import in_worker
 from ....config import ExperimentManagerConfig
 from ....env_action_server import close_reverse_tunnel, open_reverse_tunnel
 from ....experiment_log import output_root
+from ....tooling import install_uv
 from ....ui_schema import PluginUISchema
 from .plugin import LLMSOCDefenderPlugin, PreparedLLMSOC, _LLM_MODEL_SUGGESTIONS
 
@@ -198,7 +199,7 @@ class LLMSOCBoxDefenderPlugin(LLMSOCDefenderPlugin, config_type="llm_soc_box"):
         boot = (
             "export PATH=$HOME/.local/bin:$PATH; "
             f"{preflight}"
-            "command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh; "
+            + install_uv() + "; "
             "export PATH=$HOME/.local/bin:$PATH; "
             f"test -d {shlex.quote(p['venv'])} || uv venv {shlex.quote(p['venv'])} --python {shlex.quote(self.box_python)}; "
             f"{install}"

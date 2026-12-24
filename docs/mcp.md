@@ -57,6 +57,7 @@ For another MCP host, configure the same `uv` command and argument list as a std
 | `arena_experiments` | List status summaries, optionally filtered by name prefix |
 | `arena_experiment` | Inspect the configuration and runtime state of a named experiment |
 | `arena_set_priority` | Change a named experiment's queue priority |
+| `arena_renew_lease` | Keep an experiment that was submitted with `lease_seconds` |
 | `arena_cancel` | Cancel/delete a named experiment and request range cleanup through the manager |
 
 For example, tell the assistant:
@@ -89,7 +90,8 @@ combinations without writing a file for each. Both file tools take the same list
 
 Paths refer to files on the machine running the manager; relative paths resolve from the
 manager's working directory. Each experiment needs a unique name, and `overwrite: true`
-is rejected. If the manager returns a server error or the connection drops, list
+is rejected. A file submitted with `lease_seconds` is deleted unless `arena_renew_lease` is called in time, so leave
+that out for a run that should outlive the chat. If the manager returns a server error or the connection drops, list
 experiments before retrying.
 
 ## Matrix input and submission results

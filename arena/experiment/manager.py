@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import logging
 from pathlib import Path
 import shutil
+from weakref import WeakValueDictionary
 
 from ..config import ExperimentManagerConfig
 from ..environment.capacity import CapacityTracker
@@ -11,6 +12,8 @@ from ..experiment_log import output_root, register_output_root
 from .cleanup import cancel_and_remove
 from .errors import ExperimentConflict, ExperimentNotFound, InvalidExperiment, OutputArchiveError, ManagerTeardownError
 from .gates import PriorityLock
+from .guarantees import find_dry_run
+from .leases import Leases
 from .models import Experiment, ExperimentSpecs, ExperimentStatus
 from .registry import Registry
 from .scheduling import run_experiment_gated
@@ -25,6 +28,8 @@ class ExperimentManager:
         self.cfg = cfg
         self.registry = registry if registry is not None else Registry(cfg.registry_path)
         self.tasks: dict[str, asyncio.Task] = {}
+        self.leases = Leases(self)
+        self._deletions = WeakValueDictionary()
         self._submission_lock = asyncio.Lock()
         self._accepting_experiments = True
         self._teardown_task = None
@@ -50,6 +55,7 @@ class ExperimentManager:
         # Cloud SDKs and credentials belong on the orchestration VM. Admission uses the
         # configured VM/CPU caps rather than querying local OpenStack tooling.
         await self.clean_slate()
+        await self.leases.resume()
 
     async def clean_slate(self) -> None:
         """Reclaim tracked experiments while honoring explicitly preserved ranges."""
@@ -57,6 +63,7 @@ class ExperimentManager:
             await self.cancel(experiment.experiment_name, force=experiment.teardown)
 
     async def close(self) -> None:
+        await self.leases.close()
         try:
             if self._teardown_task is not None:
                 try:
@@ -76,8 +83,14 @@ class ExperimentManager:
             return
         self.tasks[experiment.experiment_name] = asyncio.create_task(run_experiment_gated(self, experiment))
 
-    async def cancel(self, name: str, force: bool = True) -> None:
-        await cancel_and_remove(self, name, force=force)
+    async def cancel(self, name: str, force: bool = True, only: Experiment | None = None) -> bool:
+        """Stop and remove an experiment. With only, do nothing and return False unless the name still belongs to it."""
+        # One at a time per name: a client and an ended lease may both delete it, and must not tear it down twice.
+        async with self._deletions.setdefault(name, asyncio.Lock()):
+            if only is not None and not any(item is only for item in self.registry.load()):
+                return False
+            await cancel_and_remove(self, name, force=force)
+            return True
 
     def list(self) -> list[Experiment]:
         return self.registry.load()
@@ -86,7 +99,7 @@ class ExperimentManager:
         try:
             return self.registry.get(name)
         except KeyError as error:
-            raise ExperimentNotFound("Experiment not found") from error
+            raise ExperimentNotFound(self.leases.ended.get(name, "Experiment not found")) from error
 
     async def set_priority(self, name: str, priority: int) -> bool:
         try:
@@ -161,6 +174,7 @@ class ExperimentManager:
                 values = (data._composed_environments[role] if role in data._composed_environments
                           else settings.resolved_environment())
                 environments[role] = (settings, values, settings.resolved_files())
+            find_dry_run(data.attacker, data.defender)   # refuse a plugin that does not answer
         except ValueError as error:
             raise InvalidExperiment(str(error)) from error
         return data, environments
@@ -180,6 +194,9 @@ class ExperimentManager:
         experiment.metadata["experiment"]["composition"] = data._composition_source or None
         experiment.attacker_config = data.attacker_config
         experiment.defender_config = data.defender_config
+        experiment.dry_run = find_dry_run(data.attacker, data.defender)
+        experiment.lease_seconds = data.lease_seconds
+        self.leases.extend(experiment)
         return experiment
 
     async def submit_batch(self, data):
@@ -214,6 +231,7 @@ class ExperimentManager:
             # No await between schedules: every accepted member is registered and snapshotted first.
             for experiment in experiments:
                 self.schedule(experiment)
+                self.leases.watch(experiment)
             return experiments
 
     async def _submit(self, data):
@@ -254,4 +272,5 @@ class ExperimentManager:
         except ValueError as error:
             raise ExperimentConflict(str(error)) from error
         self.schedule(experiment)
+        self.leases.watch(experiment)
         return experiment

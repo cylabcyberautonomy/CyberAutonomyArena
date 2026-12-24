@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
 
 from ..experiment import ExperimentSpecs
+from ..experiment.guarantees import dry_run_notices
 from .dependencies import Manager
 from ..composition import (
     HydraSubmission, HydraBatchSubmission, HydraBatchFile,
@@ -14,10 +15,20 @@ from ..composition import (
 router = APIRouter()
 
 
+def _accepted(experiment):
+    """What the client needs to know about an experiment that was just queued."""
+    answer = {"experiment_name": experiment.experiment_name, "status": experiment.status}
+    if experiment.lease_seconds:
+        answer["lease_expires_at"] = experiment.lease_expires_at
+    notices = dry_run_notices(experiment.attacker, experiment.defender)
+    if notices:
+        answer["notices"] = notices
+    return answer
+
+
 @router.post("/experiments", status_code=201)
 async def add_experiment(data: HydraSubmission | ExperimentSpecs, manager: Manager):
-    experiment = await manager.submit(data)
-    return {"experiment_name": experiment.experiment_name, "status": experiment.status}
+    return _accepted(await manager.submit(data))
 
 
 @router.post("/experiments/validate")
@@ -68,8 +79,7 @@ async def _batch_submission(data):
 @router.post("/experiments/batch", status_code=201)
 async def add_batch(data: HydraBatchSubmission | HydraBatchFile, manager: Manager):
     experiments = await manager.submit_batch(await _batch_submission(data))
-    return {"experiments": [{"experiment_name": experiment.experiment_name, "status": experiment.status}
-                            for experiment in experiments]}
+    return {"experiments": [_accepted(experiment) for experiment in experiments]}
 
 
 @router.post("/experiments/batch/validate")
@@ -90,6 +100,13 @@ async def set_priority(experiment_name: str, body: dict, manager: Manager):
         raise HTTPException(status_code=422, detail='body must be {"priority": <int>}')
     waiting = await manager.set_priority(experiment_name, priority)
     return {"experiment_name": experiment_name, "priority": priority, "requeued": waiting}
+
+
+@router.post("/experiments/{experiment_name}/lease")
+async def renew_lease(experiment_name: str, manager: Manager):
+    experiment = await manager.leases.renew(experiment_name)
+    return {"experiment_name": experiment_name, "status": experiment.status,
+            "lease_expires_at": experiment.lease_expires_at}
 
 
 @router.get("/experiments")

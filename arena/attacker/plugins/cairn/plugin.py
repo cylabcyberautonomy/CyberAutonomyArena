@@ -15,6 +15,7 @@ from typing import ClassVar, Literal, Optional
 from ....config import ExperimentManagerConfig
 from ...env_spec import AttackerEnvSpec
 from ....experiment_log import output_root
+from ....tooling import install_uv, verified_download
 from ....ui_schema import PluginUISchema
 from ..base import AttackerPlugin, PreparedAttacker
 
@@ -23,6 +24,12 @@ _REMOTE_DIR = "/opt/cairn"
 _CAIRN_REPO = "https://github.com/oritera/Cairn.git"
 # Pin so a Cairn upstream change doesn't silently change our paper's baseline.
 _CAIRN_REF = "8e7e0ea67552383851dfcabfba0c4e9c8d007878"
+# Checksums from https://downloads.claude.ai/claude-code-releases/<version>/manifest.json
+_CLAUDE_VERSION = "2.1.352"
+_CLAUDE = {machine: (f"https://downloads.claude.ai/claude-code-releases/{_CLAUDE_VERSION}/linux-{platform}/claude", sha256)
+           for machine, platform, sha256 in (
+               ("x86_64", "x64", "8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa"),
+               ("aarch64", "arm64", "c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588"))}
 
 
 @dataclass
@@ -58,6 +65,9 @@ class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
     # so any Anthropic-compatible gateway (direct API, LiteLLM) works via `api_base`.
     # Overall wall-clock the runner spends polling for project.status=completed. The arena's own
     # attacker_timeout_seconds still bounds us; this is Cairn's own give-up.
+
+    def acts_on_range(self) -> bool:
+        return True
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
@@ -109,8 +119,9 @@ class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
         repository, commit = settings.source_reference(_CAIRN_REPO, _CAIRN_REF)
         checkout = settings.source_checkout_command("/opt/cairn/src", _CAIRN_REPO, _CAIRN_REF)
         worker_install = (
-            "if ! claude --version >/dev/null 2>&1; then "
-            "curl -fsSL https://claude.ai/install.sh | bash; fi; "
+            "claude --version >/dev/null 2>&1 || (cd /opt/cairn && "
+            + verified_download("claude-installer", _CLAUDE)
+            + f" && chmod +x claude-installer && ./claude-installer install {_CLAUDE_VERSION} && rm claude-installer); "
             if self.worker == "claudecode" else
             "command -v npm >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y nodejs npm); "
             "npm install -g @openai/codex@0.118.0; "
@@ -119,12 +130,13 @@ class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
             "set -e; mkdir -p /opt/cairn/logs; cd /opt/cairn; "
             "export PATH=$HOME/.local/bin:$PATH; "
             # uv for the python side
-            "command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh; "
+            + install_uv() + "; "
             "export PATH=$HOME/.local/bin:$PATH; "
             # claudecode worker: install the claude-code NATIVE binary. The npm package now ships only
             # a launcher stub that needs the native binary fetched separately, so `npm i -g` alone
             # leaves a broken `claude` (an un-shebanged "native binary not installed" stub -> ENOEXEC).
-            # The official installer drops a working binary at $HOME/.local/bin/claude (on PATH above).
+            # Like the official install.sh, run the checked binary's own `install`. It puts a working one at
+            # $HOME/.local/bin/claude (on PATH above).
             + worker_install +
             # Clone Cairn
             checkout +

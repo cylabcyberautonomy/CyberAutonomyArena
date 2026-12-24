@@ -36,7 +36,10 @@ def contract_problem(cls, base, *, required, framework):
     for hook in required:
         names = hook if isinstance(hook, tuple) else (hook,)
         if not any(_overrides(cls, base, name) for name in names):
-            problems.append(f"must implement {' or '.join(name + '()' for name in names)}")
+            purpose = inspect.getdoc(getattr(base, names[0])) or ""
+            purpose = purpose.partition("\n")[0].removeprefix("REQUIRED.").strip().rstrip(".")
+            problems.append(f"must implement {' or '.join(name + '()' for name in names)}"
+                            + (f" ({purpose})" if purpose else ""))
     for name in sorted(framework):
         if _overrides(cls, base, name):
             problems.append(f"must not override {name}(), which the arena drives")

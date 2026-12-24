@@ -218,6 +218,9 @@ record includes the source composition path, selected plugin names, and named
 experiment filenames, without raw
 secret-bearing override values.
 
+Add `"lease_seconds": 300` beside `config` when a program submits the run and must keep it alive. See
+[clients that submit experiments](plugins.md#clients-that-submit-experiments).
+
 See [the concrete GCP Equifax Small workflow](gcp-equifax-small.md).
 
 ## Credentials and materialization

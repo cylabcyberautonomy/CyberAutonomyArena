@@ -163,7 +163,7 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
         async with Client(self.server) as client:
             result = await client.list_tools()
         tools = {tool.name: tool for tool in result.tools}
-        self.assertEqual(len(tools), 10)
+        self.assertEqual(len(tools), 11)
         self.assertTrue(tools["arena_plan"].annotations.read_only_hint)
         self.assertFalse(tools["arena_submit"].annotations.read_only_hint)
         self.assertTrue(tools["arena_validate_files"].annotations.read_only_hint)

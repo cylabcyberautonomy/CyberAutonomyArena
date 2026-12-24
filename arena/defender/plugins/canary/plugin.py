@@ -32,6 +32,10 @@ class CanaryDefenderPlugin(RunConfig, DefenderPlugin, config_type="canary"):
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "checks", "fail_closed"})
     _BOX_DIR: ClassVar[str] = "/opt/arena-defender"
 
+    def acts_on_range(self) -> bool:
+        """It only checks that the defender's connections work."""
+        return False
+
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
         return {

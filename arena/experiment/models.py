@@ -8,6 +8,7 @@ from typing import Optional, Union
 import yaml
 from pydantic import BaseModel, TypeAdapter, PrivateAttr, field_validator, model_validator
 
+from ..config import LeaseSeconds
 from ..plugin_config import normalize_plugin_config
 
 from ..attacker import AttackerConfig
@@ -83,6 +84,7 @@ class ExperimentSpecs(BaseModel):
     teardown: bool = True
     overwrite: bool = False
     priority: int = 0
+    lease_seconds: LeaseSeconds = None
 
     @model_validator(mode="before")
     @classmethod
@@ -193,7 +195,7 @@ def _json_default(o):
 
 
 _CONFIG_KEYS = {
-    "experiment": ("name", "trial", "teardown", "priority", "output_dir", "composition"),
+    "experiment": ("name", "trial", "teardown", "priority", "output_dir", "composition", "lease_seconds"),
     "environment": ("config", "spec"),
     "attacker": ("config", "plugin", "spec_path", "config_path"),
     "defender": ("config", "config_path"),
@@ -224,6 +226,19 @@ class _Status(_Field):
         super().__set__(obj, value)
 
 
+class _Outcome(_Field):
+    """Whether the attacker met its objective. Unknown until collected files show it (see guarantees.judge_objective)."""
+
+    def __set__(self, obj, value) -> None:
+        if value["objective"] != "unknown" and not value["evidence"]:
+            raise ValueError(f"The objective cannot be {value['objective']!r} without evidence")
+        super().__set__(obj, value)
+
+
+def _unknown_outcome() -> dict:
+    return {"objective": "unknown", "evidence": []}
+
+
 class Experiment:
     """One experiment. All state lives in `self.metadata`, grouped by concern, with flat descriptor accessors."""
 
@@ -232,11 +247,16 @@ class Experiment:
     status = _Status("experiment", "status")
     certified = _Field("experiment", "certified")
     violations = _Field("experiment", "violations")
+    dry_run = _Field("experiment", "dry_run")   # roles that do not act on the range; None: nobody asked
+    defended = _Field("experiment", "defended")
+    outcome = _Outcome("experiment", "outcome")
     error = _Field("experiment", "error")
     retry_count = _Field("experiment", "retry_count")
     base_name = _Field("experiment", "base_name")
     teardown = _Field("experiment", "teardown")
     priority = _Field("experiment", "priority")
+    lease_seconds = _Field("experiment", "lease_seconds")
+    lease_expires_at = _Field("experiment", "lease_expires_at")
     created_at = _Field("experiment", "created_at")
     updated_at = _Field("experiment", "updated_at")
     environment_config = _Field("environment", "config")
@@ -284,8 +304,10 @@ class Experiment:
             "experiment": {
                 "name": experiment_name, "trial": trial, "status": status, "error": None,
                 "certified": None, "violations": [],
+                "dry_run": None, "defended": None, "outcome": _unknown_outcome(),
                 "output_dir": None,
                 "composition": None,
+                "lease_seconds": None, "lease_expires_at": None,
                 "retry_count": 0, "base_name": "", "teardown": teardown, "priority": priority,
                 "created_at": created_at, "updated_at": updated_at or created_at,
             },
@@ -332,8 +354,9 @@ class Experiment:
             if metadata[role].get("config"):
                 metadata[role]["config"] = TypeAdapter(schema).validate_python(metadata[role]["config"])
         metadata["experiment"].setdefault("output_dir", None)
-        metadata["experiment"].setdefault("composition", None)
-        metadata["experiment"].setdefault("certified", None)
+        for key in ("composition", "certified", "lease_seconds", "lease_expires_at", "dry_run", "defended"):
+            metadata["experiment"].setdefault(key, None)
+        metadata["experiment"].setdefault("outcome", _unknown_outcome())
         metadata["experiment"].setdefault("violations", [])
         metadata["experiment"]["status"] = ExperimentStatus(metadata["experiment"]["status"])
         for group in metadata.values():
@@ -349,6 +372,7 @@ class Experiment:
             for key in self.metadata[role].keys() - set(_CONFIG_KEYS[role]):
                 self.metadata[role][key] = None
         self.error, self.certified, self.violations = None, None, []
+        self.defended, self.outcome = None, _unknown_outcome()
         for name in [name for name in vars(self) if name.startswith("_")]:
             delattr(self, name)
 

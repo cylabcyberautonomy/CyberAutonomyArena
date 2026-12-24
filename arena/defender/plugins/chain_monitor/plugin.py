@@ -17,6 +17,9 @@ class ChainMonitorDefender(RunConfig, DefenderPlugin, config_type="chain_monitor
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "target_host", "poll_seconds"})
 
+    def acts_on_range(self) -> bool:
+        return True
+
     @classmethod
     def ui_schema(cls):
         return {"config_type": "chain_monitor", "label": "Chain marker monitor (smoke test)",

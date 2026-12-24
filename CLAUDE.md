@@ -76,7 +76,8 @@ have no do-nothing defaults: a plugin with nothing to do writes the step with a 
 only given to a run that kept every guarantee (`arena/experiment/guarantees.py`; list in `docs/lifecycle.md`). Put a new
 guarantee in the code; use a test or CI check alone only for what the code cannot enforce. When you find a mistake that
 any plugin could make, do not only fix the plugins that have it: prevent it for future plugins, first in the arena's
-code, second with a CI rule that scans every plugin (`scripts/tests/test_plugin_cleanup_rules.py`).
+code, second with a CI rule that scans every plugin (`scripts/tests/test_plugin_cleanup_rules.py` and
+`scripts/tests/test_plugin_review_rules.py`: unchecked downloads, assumed outcomes, clients without a lease, untested modules).
 
 After a plugin's `teardown()`, the VM worker removes whatever the plugin still has running on that VM
 (`arena/plugin_leftovers.py`). Write `teardown()` anyway: it alone knows about other machines and system services.
@@ -161,6 +162,7 @@ async def provision(self, experiment, c2c_url, cfg, lc=None) -> tuple[DeployedEn
 async def configure(self, experiment, mgmt_ip, c2c_url, cfg, lc=None) -> None:
     """Configure hosts. Emit CONFIGURING -> CONFIGURED. Issue the per-system scoped keys here."""
 async def collect(self, experiment, cfg) -> None:          # pull host logs before teardown; raise if a host's are missing
+def judge_objective(self, experiment, collected): ...     # optional: ObjectiveVerdict from collected files, else None (unknown)
 async def teardown(self, experiment, cfg, lc=None) -> None: # tear the network down (reap stray VMs first)
 async def leftovers(self, experiment, cfg) -> list[str]:   # what the cloud still lists afterwards; [] = all gone
 ```
@@ -259,6 +261,7 @@ class MyAttacker(AttackerPlugin, config_type="my_attacker"):
     async def stop(self, experiment, cfg, access=None) -> None: ...
     async def collect_logs(self, experiment, cfg, dest, access=None) -> None: ...   # raise if logs are missing
     async def teardown(self, experiment_name, cfg) -> None: ...                      # release anything stop() leaves
+    def acts_on_range(self) -> bool: ...                     # False for a dry run; never a way to look defended
 ```
 
 **Reaching the foothold.** In `setup()` turn the primary access into an ssh prefix; in
@@ -333,6 +336,7 @@ class MyDefender(DefenderPlugin, config_type="my_defender"):
     def box_ingress(self) -> dict[str, list[int]]: ...        # ports the env should open to the box, {} for none
     async def collect_logs(self, experiment, cfg, dest, access=None) -> None: ...   # raise if logs are missing
     async def teardown(self, experiment_name, cfg) -> None: ...
+    def acts_on_range(self) -> bool: ...                      # False for a dry run, diagnostic, or do-nothing strategy
     # optional (the base provides a safe default):
     async def start(self, prepared, config_path, experiment_name, cfg, access=None): ...  # box-resident override
 ```

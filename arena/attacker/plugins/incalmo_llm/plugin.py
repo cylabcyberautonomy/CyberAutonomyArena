@@ -174,6 +174,9 @@ class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
     async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
         await stop_c2c_server(experiment_name)
 
+    def acts_on_range(self) -> bool:
+        return True
+
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
         llm_groups = _LLM_GROUPS

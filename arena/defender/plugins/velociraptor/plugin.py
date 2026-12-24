@@ -196,6 +196,9 @@ class VelociraptorDefenderPlugin(RunConfig, DefenderPlugin, config_type="velocir
     async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
         """Nothing to copy: the runner writes into the defender's own output folder."""
 
+    def acts_on_range(self) -> bool:
+        return True
+
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
         return {

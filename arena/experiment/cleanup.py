@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Optional
 
 from ..environment import EnvironmentCommand, EnvironmentSignal
 from ..experiment_log import get_logger, output_root
-from .guarantees import finish, record_violation
+from .guarantees import finish, judge_objective, record_violation
 from .lifecycle import environment_lifecycle
 from .models import Experiment, ExperimentStatus
 from .processes import force_kill_attacker
@@ -54,12 +54,22 @@ async def teardown(manager: ExperimentManager, experiment: Experiment, delete_c2
             record_violation(experiment, f"the defender's cleanup failed: {error}")
 
     # Pull host logs while the range is still up, under manager.collect_gate. A failure never blocks teardown, but the run is then not certified.
+    collected = False
     try:
         async with manager.collect_gate:
             await experiment.environment.collect(experiment, cfg)
+        collected = True
     except Exception as error:
         get_logger(experiment.experiment_name).exception("Host-log collection failed for '%s'", experiment.experiment_name)
         record_violation(experiment, f"the hosts' logs were not collected: {error}")
+
+    if collected:
+        try:
+            await asyncio.to_thread(judge_objective, experiment, output_root(experiment.experiment_name, cfg)
+                                    / experiment.experiment_name / "environment")
+        except Exception as error:
+            get_logger(experiment.experiment_name).exception("Judging the objective failed for '%s'", experiment.experiment_name)
+            record_violation(experiment, f"the outcome could not be judged: {error}")
 
     if experiment.attacker:
         try:

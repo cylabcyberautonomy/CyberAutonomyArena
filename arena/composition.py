@@ -17,6 +17,7 @@ from omegaconf.errors import OmegaConfBaseException
 from pydantic import BaseModel, ConfigDict, Field
 import yaml
 
+from .config import LeaseSeconds
 from .plugin_config import ExternalCodeSettings, merge_config, normalize_arena_vars, read_config_object, serialize_config
 from .plugin_experiments import load_experiment_config
 from .secret_environment import credential_name, private_write, Redactor, redact_structure
@@ -31,6 +32,7 @@ class HydraSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     config: Path
     overrides: list[str] = Field(default_factory=list)
+    lease_seconds: LeaseSeconds = None   # belongs to the client, so an experiment file cannot set it
 
 
 class HydraBatchSubmission(BaseModel):
@@ -163,7 +165,9 @@ class ComposedExperiment:
     choices: dict
 
     def preview(self):
+        from .experiment.guarantees import dry_run_notices
         return {"valid": True, "deployment_started": False,
+                "notices": dry_run_notices(self.specs.attacker, self.specs.defender),
                 "choices": self.choices, "config": _safe_preview(self.tree, self.environments, self.settings)}
 
 
@@ -284,6 +288,7 @@ def compose_experiment(submission: HydraSubmission, cfg) -> ComposedExperiment:
         "environment": {"environment_plugin": choices["environment"],
                         "environment_spec": actors["environment"].environment_spec},
         "attacker_plugin": choices["attacker"], "attacker_spec": {},
+        "lease_seconds": submission.lease_seconds,
     })
     specs.attacker = actors["attacker"]
     specs.defender = actors.get("defender")

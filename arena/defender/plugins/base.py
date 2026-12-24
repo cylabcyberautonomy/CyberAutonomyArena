@@ -65,7 +65,7 @@ class DefenderPlugin(BaseModel):
         if config_type is not None:
             problem = contract_problem(
                 cls, DefenderPlugin,
-                required=("build_config", "ui_schema", "setup", ("run", "start"), "teardown", "collect_logs", "box_ingress"),
+                required=("build_config", "ui_schema", "setup", ("run", "start"), "teardown", "collect_logs", "box_ingress", "acts_on_range"),
                 framework={"run_setup", "run_start", "run_stop", "run_collect_logs", "run_teardown", "run_check",
                            "validate_built_config", "primary_access"})
             if problem:
@@ -131,6 +131,10 @@ class DefenderPlugin(BaseModel):
     async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
         """REQUIRED. Copy the defender's logs into dest. Raise if they cannot be copied: the run is then not certified."""
         raise NotImplementedError(f"{type(self).__name__} must implement collect_logs()")
+
+    def acts_on_range(self) -> bool:
+        """REQUIRED. Return True when this configuration really defends the range. False for a dry run, a diagnostic, or a strategy that does nothing."""
+        raise NotImplementedError(f"{type(self).__name__} must implement acts_on_range()")
 
     @classmethod
     def example_prepared(cls) -> "PreparedDefender":
