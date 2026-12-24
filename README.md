@@ -4,6 +4,9 @@ A dashboard and backend for running attacker/defender experiments across network
 
 ## Architecture overview
 
+The [system map](https://cylabcyberautonomy.github.io/CyberAutonomyArena/system-map/) shows each part of the arena, what happens at each
+stage of an experiment, and every plugin.
+
 ```
 dashboard/server.py   — browser UI (port 8080 by default)
 arena/   — FastAPI backend (port 8000)

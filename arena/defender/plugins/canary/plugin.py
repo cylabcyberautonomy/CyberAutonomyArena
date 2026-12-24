@@ -25,7 +25,10 @@ _BOX_PROCS: dict = {}
 
 
 class CanaryDefenderPlugin(RunConfig, DefenderPlugin, config_type="canary"):
-    """Diagnostic defender: verifies defender<->environment connectivity end to end."""
+    """Checks that the defender plumbing works.
+
+    Diagnostic defender: verifies defender<->environment connectivity end to end.
+    """
 
     type: Literal["canary"]
     settings_type: ClassVar[type] = Settings

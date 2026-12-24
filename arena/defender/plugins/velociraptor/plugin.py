@@ -34,7 +34,10 @@ def _defender_out(experiment_name: str, cfg: ExperimentManagerConfig) -> Path:
 
 
 class VelociraptorDefenderPlugin(RunConfig, DefenderPlugin, config_type="velociraptor"):
-    """Velociraptor endpoint DFIR/EDR defender: detection + active response."""
+    """Endpoint detection and response.
+
+    Velociraptor endpoint DFIR/EDR defender: detection + active response.
+    """
 
     type: Literal["velociraptor"]
     _server_ip: Optional[str] = PrivateAttr(default=None)
