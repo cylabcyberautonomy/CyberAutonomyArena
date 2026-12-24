@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from ...remote import in_worker
 from ... import remote_agents
@@ -15,6 +15,7 @@ from ...config import ExperimentManagerConfig
 from ..env_spec import AttackerEnvSpec, AttackerSetupAccess
 from ..lifecycle import AttackerSignal
 from ...experiment_log import output_root
+from ...plugin_config import require_plugin_methods
 from ...ui_schema import PluginUISchema
 
 if TYPE_CHECKING:
@@ -52,6 +53,13 @@ class AttackerPlugin(BaseModel):
 
     def _code_python(self, cfg: ExperimentManagerConfig) -> Path:
         return self.settings_type.load(cfg).interpreter()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _require_methods(cls, values):
+        """Refuse an incomplete plugin with an error the submitter can act on, not a TypeError."""
+        require_plugin_methods(cls, "attacker")
+        return values
 
     def __init_subclass__(cls, config_type: str = None, **kwargs):
         super().__init_subclass__(**kwargs)

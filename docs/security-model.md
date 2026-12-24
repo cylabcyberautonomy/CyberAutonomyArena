@@ -38,11 +38,6 @@ before log rotation.
 legitimately earn by playing the game. The attacker key opens its foothold and nothing else; a leak buys
 the adversary only what it already had.
 
-### Known exception
-
-The Velociraptor server runs on the bastion, which its scoped key cannot reach. Moving the server
-to the defender box would let it consume the injected `SetupAccess` like other plugins.
-
 ---
 
 ## 2. Run spec vs setup access
