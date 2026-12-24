@@ -1,5 +1,8 @@
 """Refuse a plugin class that would skip a lifecycle step. Runs when the class is defined, before any experiment."""
 import inspect
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _overrides(cls, base, name):
@@ -22,8 +25,10 @@ def _signature_problem(cls, base, name):
     return None
 
 
-def enforce_contract(cls, base, *, required, framework):
-    """Raise TypeError unless cls implements every required hook and leaves the framework's own methods alone.
+def contract_problem(cls, base, *, required, framework):
+    """Why cls cannot be used, or None when it implements every required hook and leaves the framework's methods alone.
+
+    The caller refuses only this plugin. Raising here would stop the import that loads all the others too.
 
     A tuple in `required` means at least one of those hooks. A hook with nothing to do must still be written out,
     so that skipping a step is a decision in the plugin and never an oversight."""
@@ -41,5 +46,8 @@ def enforce_contract(cls, base, *, required, framework):
             problem = _signature_problem(cls, base, name)
             if problem:
                 problems.append(problem)
-    if problems:
-        raise TypeError(f"{cls.__name__}: " + "; ".join(problems))
+    if not problems:
+        return None
+    problem = f"{cls.__name__} cannot be used: " + "; ".join(problems)
+    logger.error(problem)
+    return problem

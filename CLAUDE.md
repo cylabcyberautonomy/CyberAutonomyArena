@@ -377,6 +377,7 @@ A defender that needs nothing returns `{}` and opens nothing.
 Import `AttackerPlugin`, `DefenderPlugin`, or `EnvironmentPlugin` from
 `arena.attacker`, `arena.defender`, or `arena.environment`.
 Use `get_plugin(name)` for lookup. Unknown names return `None`.
+`get_plugin` raises, with the reason, for a plugin that breaks the contract; `refused_plugins()` lists those.
 Use `registered_plugins()` for a dictionary snapshot in registration order.
 Changing the snapshot leaves the registry intact. Subclassing with `config_type` registers plugins.
 

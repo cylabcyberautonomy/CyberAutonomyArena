@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, ClassVar, Optional
 from pydantic import BaseModel
 
 from ...config import ExperimentManagerConfig
-from ...plugin_contract import enforce_contract
+from ...plugin_contract import contract_problem
 from ...ui_schema import PluginUISchema
 from ..environment import DeployedEnvironment
 from ..lifecycle import EnvironmentLifecycle
@@ -19,11 +19,14 @@ class EnvironmentPlugin(BaseModel):
     """Base for environment deployers. Subclass with ``config_type="..."`` to register a selectable plugin."""
 
     _registry: ClassVar[dict[str, type["EnvironmentPlugin"]]] = {}
+    _refused: ClassVar[dict[str, str]] = {}   # plugins that break the contract, and why
     settings_type: ClassVar[type | None] = None
 
     @classmethod
     def get_plugin(cls, name: str) -> Optional[type["EnvironmentPlugin"]]:
-        """Return the plugin registered under name, or None when unknown."""
+        """Return the plugin registered under name, or None when unknown. Raise if it was refused."""
+        if name in cls._refused:
+            raise ValueError(cls._refused[name])
         return cls._registry.get(name)
 
     @classmethod
@@ -31,16 +34,24 @@ class EnvironmentPlugin(BaseModel):
         """Return a snapshot of registered names and classes in registration order."""
         return dict(cls._registry)
 
+    @classmethod
+    def refused_plugins(cls) -> dict[str, str]:
+        """Return a snapshot of the plugins that break the contract, with the reason for each."""
+        return dict(cls._refused)
+
     def __init_subclass__(cls, config_type: str = None, **kwargs):
         super().__init_subclass__(**kwargs)
         if config_type is not None:
-            enforce_contract(
+            problem = contract_problem(
                 cls, EnvironmentPlugin,
                 required=("ui_schema", "resolve_spec", "list_specs", "capacity", "provision", "configure", "collect",
                           "teardown", "leftovers", "attacker_spec", "attacker_setup_access", "attacker_credential",
                           "defender_spec", "defender_setup_access", "defender_credential", "defender_box",
                           "program_ingress"),
                 framework={"handle_env_request"})
+            if problem:
+                cls._refused[config_type] = problem
+                return
             EnvironmentPlugin._registry[config_type] = cls
 
     @classmethod

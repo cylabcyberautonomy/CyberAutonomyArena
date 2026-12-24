@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from ...remote import in_worker
 from ... import remote_agents
-from ...plugin_contract import enforce_contract
+from ...plugin_contract import contract_problem
 from ...config import ExperimentManagerConfig
 from ..env_spec import AttackerEnvSpec, AttackerSetupAccess
 from ..lifecycle import AttackerSignal
@@ -31,16 +31,24 @@ class AttackerPlugin(BaseModel):
     """Base class for an attacker plugin: the plugin surface to override, and the framework wrappers the arena drives."""
 
     _registry: ClassVar[dict[str, type["AttackerPlugin"]]] = {}
+    _refused: ClassVar[dict[str, str]] = {}   # plugins that break the contract, and why
 
     @classmethod
     def get_plugin(cls, name: str) -> Optional[type["AttackerPlugin"]]:
-        """Return the plugin registered under name, or None when unknown."""
+        """Return the plugin registered under name, or None when unknown. Raise if it was refused."""
+        if name in cls._refused:
+            raise ValueError(cls._refused[name])
         return cls._registry.get(name)
 
     @classmethod
     def registered_plugins(cls) -> dict[str, type["AttackerPlugin"]]:
         """Return a snapshot of registered names and classes in registration order."""
         return dict(cls._registry)
+
+    @classmethod
+    def refused_plugins(cls) -> dict[str, str]:
+        """Return a snapshot of the plugins that break the contract, with the reason for each."""
+        return dict(cls._refused)
 
     # Keys this plugin's runner requires in build_config()'s output. Empty means no declared contract.
     REQUIRED_CONFIG_KEYS: ClassVar[frozenset[str]] = frozenset()
@@ -57,11 +65,14 @@ class AttackerPlugin(BaseModel):
     def __init_subclass__(cls, config_type: str = None, **kwargs):
         super().__init_subclass__(**kwargs)
         if config_type is not None:
-            enforce_contract(
+            problem = contract_problem(
                 cls, AttackerPlugin,
                 required=("build_config", "ui_schema", "setup", ("run", "start"), "teardown", "collect_logs"),
                 framework={"run_setup", "run_start", "run_stop", "run_collect_logs", "run_teardown",
                            "validate_built_config", "primary_access"})
+            if problem:
+                cls._refused[config_type] = problem
+                return
             cls._registry[config_type] = cls
 
     # PLUGIN SURFACE — implement or override these.

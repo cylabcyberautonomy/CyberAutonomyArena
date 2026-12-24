@@ -56,7 +56,7 @@ anything that went wrong in `violations`.
 
 | Guarantee | When it is broken |
 | --- | --- |
-| Every plugin writes each step itself, with the arena's arguments, and leaves the arena's own methods alone (`arena/plugin_contract.py`) | The plugin does not load |
+| Every plugin writes each step itself, with the arena's arguments, and leaves the arena's own methods alone (`arena/plugin_contract.py`) | That plugin is refused with the reason when an experiment selects it; the others are unaffected |
 | The environment reports the size of its machines and really deploys | The attempt fails |
 | Each side has its own key, for its own machines only, and no key or defender address appears in what the attacker is told | The attempt fails before any setup |
 | `Ready` follows a completed setup and `Running` follows `Ready` | The attempt fails |

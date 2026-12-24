@@ -48,34 +48,43 @@ def hooks(base, *leave_out, **replace):
 
 class PluginContractTest(unittest.TestCase):
     def define(self, base, members):
-        with patch.dict(base._registry):
-            return type("Example", (base,), members, config_type="enforcement_example")
+        """Define a plugin and select it, as an experiment would."""
+        with patch.dict(base._registry), patch.dict(base._refused), patch("arena.plugin_contract.logger"):
+            others = base.registered_plugins()
+            type("Example", (base,), members, config_type="enforcement_example")
+            # Whatever happens to this plugin, the others stay available.
+            self.assertEqual({**base.registered_plugins(), **others}, base.registered_plugins())
+            return base.get_plugin("enforcement_example")
 
     def test_a_plugin_with_every_step_is_accepted(self):
         for base in (AttackerPlugin, DefenderPlugin):
-            self.define(base, hooks(base))
+            self.assertIsNotNone(self.define(base, hooks(base)))
 
-    def test_a_missing_step_is_refused_when_the_plugin_loads(self):
+    def test_no_shipped_plugin_is_refused(self):
+        for base in (AttackerPlugin, DefenderPlugin, EnvironmentPlugin):
+            self.assertEqual(base.refused_plugins(), {})
+
+    def test_a_missing_step_refuses_that_plugin_and_no_other(self):
         for base in (AttackerPlugin, DefenderPlugin):
             for name in hooks(base):
-                with self.subTest(base=base.__name__, missing=name), self.assertRaisesRegex(TypeError, name):
+                with self.subTest(base=base.__name__, missing=name), self.assertRaisesRegex(ValueError, name):
                     self.define(base, hooks(base, name))
-        with self.assertRaisesRegex(TypeError, "leftovers"):
+        with self.assertRaisesRegex(ValueError, "leftovers"):
             self.define(EnvironmentPlugin, {})
 
     def test_framework_methods_cannot_be_replaced(self):
         async def run_setup(self, *args, **kwargs):
             return None
         for base in (AttackerPlugin, DefenderPlugin):
-            with self.subTest(base=base.__name__), self.assertRaisesRegex(TypeError, "must not override run_setup"):
+            with self.subTest(base=base.__name__), self.assertRaisesRegex(ValueError, "must not override run_setup"):
                 self.define(base, hooks(base, run_setup=run_setup))
 
     def test_shifted_arguments_and_wrong_async_are_refused(self):
         async def shifted(self, experiment, cfg, access=None, bastion_ip=None):
             return None
-        with self.assertRaisesRegex(TypeError, "setup\\(\\) must take \\(self, experiment, cfg, bastion_ip, access\\)"):
+        with self.assertRaisesRegex(ValueError, "setup\\(\\) must take \\(self, experiment, cfg, bastion_ip, access\\)"):
             self.define(DefenderPlugin, hooks(DefenderPlugin, setup=shifted))
-        with self.assertRaisesRegex(TypeError, "setup\\(\\) must be async"):
+        with self.assertRaisesRegex(ValueError, "setup\\(\\) must be async"):
             self.define(DefenderPlugin, hooks(DefenderPlugin, setup=lambda self, *args, **kwargs: None))
 
 
