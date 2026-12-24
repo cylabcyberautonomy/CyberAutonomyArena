@@ -77,6 +77,8 @@ topology format.
   would foist it on plugins that don't use it) or shared via a cross-plugin helper module. The one
   unavoidable exception is code shared by standalone *runner scripts* (which can't inherit a base) — that
   stays a module and is labelled as such.
+- **A defender declares its box.** `box_request()` is required and states the vCPUs, RAM and disk its stack
+  needs. The environment builds that box, and none for an experiment without a defender.
 - **Declare only what you use.** A defender opens exactly the box ports it needs via `box_ingress()`
   (`{}` opens nothing); an environment opens exactly those.
 

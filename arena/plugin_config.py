@@ -21,6 +21,22 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, PrivateAttr, fi
 import yaml
 
 
+def require_plugin_methods(plugin_type, role):
+    """Raise a ValueError naming each required method that a plugin class does not implement."""
+    missing = []
+    for name in sorted(plugin_type.__abstractmethods__):
+        method = getattr(plugin_type, name)
+        arguments = ", ".join(inspect.signature(method).parameters)
+        purpose = " ".join((inspect.getdoc(method) or "").split()).removeprefix("REQUIRED. ")
+        missing.append(f"{name}({arguments}): {purpose}")
+    if missing:
+        registered = [name for name, cls in plugin_type.registered_plugins().items() if cls is plugin_type]
+        raise ValueError(
+            f"{role.capitalize()} plugin {(registered or [plugin_type.__name__])[0]!r} cannot be used because it does "
+            f"not implement every required method. Add to {plugin_type.__name__} in {plugin_type.__module__}: "
+            + "; ".join(missing))
+
+
 def merge_config(defaults, overrides):
     """Merge objects recursively; replace lists and scalars without mutating inputs."""
     # Preserve upstream placeholders literally on the legacy/native-file path.
