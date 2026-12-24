@@ -92,6 +92,9 @@ class Monitor:
 
 
 def make_server(monitor: Monitor, host: str, port: int) -> ThreadingHTTPServer:
+    # Read once, so an update on disk cannot pair a newer page with this older server.
+    pages = {path: (kind, (STATIC / name).read_bytes()) for path, (name, kind) in FILES.items()}
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -112,9 +115,8 @@ def make_server(monitor: Monitor, host: str, port: int) -> ThreadingHTTPServer:
             wanted = (urllib.parse.parse_qs(url.query).get("id") or [""])[0]
             routes = {"/api/overview": monitor.overview, "/api/run": lambda: monitor.run(wanted),
                       "/api/console": lambda: monitor.console(wanted)}
-            if url.path in FILES:
-                name, kind = FILES[url.path]
-                self._send(200, kind, (STATIC / name).read_bytes())
+            if url.path in pages:
+                self._send(200, *pages[url.path])
             elif url.path in routes:
                 try:
                     code, value = 200, routes[url.path]()

@@ -2,7 +2,9 @@
 from datetime import datetime, timedelta, timezone
 import io
 import json
+from pathlib import Path
 import subprocess
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -10,6 +12,7 @@ import urllib.error
 import urllib.request
 
 from monitor import gcp, model
+from monitor import server as server_module
 from monitor.server import Monitor, make_server
 
 T0 = datetime(2026, 12, 5, 18, 0, tzinfo=timezone.utc)
@@ -230,6 +233,19 @@ class ProjectTests(unittest.TestCase):
             urllib.request.urlopen(url + "/api/console?id=404")
         with caught.exception as error:
             self.assertIn("no longer exists", json.load(error)["error"])
+
+    def test_page_stays_the_one_the_server_started_with(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, _ in server_module.FILES.values():
+                (Path(folder) / name).write_text("old")
+            with patch.object(server_module, "STATIC", Path(folder)):
+                server = make_server(Monitor(gcp.Project("p", client=FakeClient(self.PAGES))), "127.0.0.1", 0)
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                self.addCleanup(server.server_close)
+                self.addCleanup(server.shutdown)
+                (Path(folder) / "app.js").write_text("new")
+                with urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}/app.js") as response:
+                    self.assertEqual(response.read(), b"old")
 
     def test_expired_login_names_the_fix_and_stale_token_is_renewed(self):
         with patch.object(gcp.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "x")):
