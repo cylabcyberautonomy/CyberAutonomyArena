@@ -38,7 +38,8 @@ async def drive_attacker_setup(experiment: Experiment, cfg, bastion_ip, lc: Atta
     return prepared
 
 
-async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> None:
+async def run_experiment(manager: ExperimentManager, experiment: Experiment, on_deploy=None) -> None:
+    """Drive one attempt. on_deploy is called when it leaves the queue and starts deploying its network."""
     cfg = manager.cfg
     registry = manager.registry
     name = experiment.experiment_name
@@ -75,7 +76,8 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> 
         deploy_slot_held = True
 
         async with manager.provision_gate.acquire(gate_priority(experiment)):
-
+            if on_deploy is not None:
+                on_deploy()
             experiment.status = ExperimentStatus.DEPLOYING
             experiment.environment_deploy_started_at = datetime.now(timezone.utc)
             await registry.update(experiment)
