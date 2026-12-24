@@ -4,11 +4,12 @@ An experiment passes through provisioning, agent preparation, engagement and cle
 
 | Stage | Owner and action | What can go wrong |
 | --- | --- | --- |
-| Admit | Manager asks the environment for the size of every machine and waits for room within its limits | The capacity estimate fails; the run waits in the queue |
+| Admit | Manager asks the environment for the size of every machine and waits for room within its limits. If the run will cut off Internet access, it first checks that the attacker can still reach its AI model | The capacity estimate fails; a model server is not allowed; the run waits in the queue |
 | Provision | Environment creates the machines and network, including the foothold and defender box at the sizes their plugins declare | Backend provisioning fails |
 | Configure | Environment configures hosts and issues a separate key for each side. MHBench tries each key on every machine | A host cannot be configured, or a key opens a machine that it should not |
 | Prepare attacker | Attacker plugin prepares its foothold and reports ready. The attack does not start yet | Setup fails |
 | Arm defender | If selected: the environment opens the ports that the defender declared, defender setup completes, and its program starts | Arming fails; the attempt fails instead of becoming an undefended run |
+| Seal | If the experiment asks for it, the environment [cuts off Internet access](security.md#cutting-off-internet-access) | The restriction cannot be applied; the attack never starts |
 | Engage | Arena starts the attacker; the defender runs until the attack is over | The attacker exits with an error, reaches its time limit or is refused by its model provider; the defender stops early |
 | Collect | Environment and plugins copy their logs while the machines still exist | Some logs are missing. Cleanup continues, but the run is not certified |
 | Tear down | Environment removes the machines and network, then asks the cloud whether anything is left | Resources remain. The run is not certified |
@@ -29,6 +30,7 @@ The Arena cannot tell whether `setup()` was truthful. A plugin that launches a b
 | --- | --- |
 | Each side has its own key, for its own machines only, and the attacker is not told about the defender box | The attempt fails before either side is set up |
 | The attacker is ready and the defender is running immediately before the attack | The attack never starts |
+| A requested egress restriction is applied before the attack | The attack never starts |
 | The defender runs until the attack is over | The attack is stopped and the attempt fails |
 | The attacker's program ends normally or at its time limit | The attempt fails |
 | Both sides stop, all logs are copied, and nothing is left in the cloud | The run ends as `Error`, with its results kept |

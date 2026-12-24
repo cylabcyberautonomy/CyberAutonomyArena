@@ -41,6 +41,7 @@ Each run writes to `output/<experiment_name>/`. The Manager's `output_dir` chang
 | `environment/experiment/mhbench.log` | Output of the MHBench environment while it built the network | Whether the machines behaved as intended |
 | `attacker/attacker.log` | Output of the attacker's program | Ground truth about network state |
 | `defender/defender.log` | Output of the defender's program | That a decision actually stopped an attacker |
+| `environment/orchestration/egress.json` | The outbound restrictions that were applied, if the experiment asked for any | That no traffic left by another route, such as DNS |
 | `environment/environment/<host>/` | Each host's own logs, such as `auth.log`, `syslog` and `audit.log` | Complete visibility across all hosts |
 
 The environment plugin runs on the orchestration VM, and `environment/` is a copy of its output folder there. That is why `environment` appears twice in the path to the host logs.

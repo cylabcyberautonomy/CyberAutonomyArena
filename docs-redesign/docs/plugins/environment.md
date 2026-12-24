@@ -24,6 +24,12 @@ This table is generated from the base class.
 
 <!-- methods: environment -->
 
+## Cutting off Internet access
+
+`seal()` is optional. The Arena calls it after both sides are set up and just before the attack, so that an environment can restrict outbound traffic. An error stops the run before the attack starts.
+
+An environment that implements `seal()` must also implement `attacker_destinations(cfg)`. It returns the outside addresses that the attacker may still reach, or `None` when the experiment asks for no restriction. The Arena compares them with the attacker's model servers before it builds anything.
+
 ## Changing the network during a run
 
 `add_host()`, `remove_host()` and `rebuild_host()` are optional. To support them, implement them and return `True` from `supports_dynamic_topology()`. Record created hosts durably enough that `teardown()` finds them even after a partial failure. Never report success for an operation that you do not support.

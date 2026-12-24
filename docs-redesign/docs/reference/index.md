@@ -7,6 +7,7 @@
 | The options of one plugin | The `example_config.json` in its folder, or `GET /plugin-configs` for the schemas of all plugins |
 | The methods that a plugin writes | [Attacker](../plugins/attacker.md), [defender](../plugins/defender.md) and [environment](../plugins/environment.md) contracts |
 | Statuses and output files | [Inspect evidence and results](../run/results.md) |
+| Blocking Internet access during an attack | [Runtime egress](https://cylabcyberautonomy.github.io/CyberAutonomyArena/runtime-egress/) on the current site; [summary](../understand/security.md#cutting-off-internet-access) here |
 | Which upstream versions were checked | [Upstream configuration audit](https://cylabcyberautonomy.github.io/CyberAutonomyArena/upstream-config-audit/) on the current site |
 
 ## HTTP API

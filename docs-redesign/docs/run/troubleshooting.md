@@ -9,6 +9,8 @@ Find the run through `GET /experiments/{experiment_name}`, then read its `error`
 | Submission returns HTTP 422 | The message names the field, file or plugin method that is wrong | Fix it, then repeat the check with `POST /experiments/validate` |
 | A plugin is refused | The message lists the methods it lacks | See the [plugin contracts](../plugins/index.md) |
 | Stays `Queued` | `max_active_experiments`, `max_active_vms`, `max_active_cpus` and competing runs | Wait, or change the limits. A higher priority changes the order, not the capacity |
+| Fails before deployment, and `error` mentions `runtime_egress` | The model servers that the error names | Add the entries from the error to `runtime_egress.attacker_destinations`. Prefer the provider's published ranges, because single addresses can change |
+| `error` says that runtime egress sealing failed | `environment/orchestration/egress.log` | Resolve the firewall problem. The attack did not start |
 | Fails in deployment or configuration | Cloud credentials, quota, the topology and `environment/experiment/mhbench.log`. If that file was not copied, it is still on the orchestration VM, in `output/<experiment_name>/experiment/` under `orchestration.directory` | Resolve the cloud or topology problem before you retry |
 | Attacker or defender setup fails | `attacker/attacker.log` or `defender/defender.log`, and the plugin's `setup.yaml` and `.env` | Fix the input that the log names. The attack never starts without a ready defender |
 | `Blocked` | The attacker's logs | The model provider refused. This is not a defender success |

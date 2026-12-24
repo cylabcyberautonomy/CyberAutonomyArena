@@ -31,6 +31,17 @@ def box_request(self, cfg=None):
 
 Import it with `from ...env_spec import AttackerBoxRequest`. Add `disk_gb` only if you need more disk than the attacker's image has.
 
+## Your AI model
+
+`model_urls(environment)` returns the URLs of the model servers that your attacker calls during the attack, or `[]` if it uses no model. `environment` holds the variables from your `.env`.
+
+```python
+def model_urls(self, environment):
+    return []
+```
+
+The Arena asks only when an experiment [cuts off Internet access](../understand/security.md#cutting-off-internet-access) during the attack. It then refuses the run before it builds anything if one of those servers is not allowed, or if the method is missing. [`model_access.py`](../../arena/attacker/model_access.py) has the addresses of the common providers.
+
 ## Access
 
 `setup()` receives a list of `AttackerSetupAccess` records; `self.primary_access(access)` picks the foothold. The other methods receive that one record directly. Both have `ssh_base()`, which returns the start of an `ssh` command as a list.

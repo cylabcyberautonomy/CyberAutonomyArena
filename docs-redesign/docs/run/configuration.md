@@ -72,6 +72,8 @@ Paths are relative to the experiment file. Leave out both `defender` entries to 
 
 You do not provide a machine for the defender. Each attacker and defender declares the size that it needs, and the environment builds it.
 
+To block Internet access during the attack, on Google Cloud only, add `runtime_egress` to the environment. [Isolation and access](../understand/security.md#cutting-off-internet-access) explains it.
+
 ## 4. Check it
 
 ```bash
@@ -80,7 +82,7 @@ uv run python -m arena.composition --arena-config config/config.yaml --config co
 
 This only reads local files. It connects to nothing and starts nothing. A valid experiment prints `"valid": true`; otherwise the error says what is missing. The Google Cloud example reads your project from the `GOOGLE_CLOUD_PROJECT` environment variable, so export that first.
 
-The check cannot see cloud quota, permissions, model credentials or the contents of the topology on the VM.
+The check cannot see cloud quota, permissions, model credentials, the contents of the topology on the VM, or whether `runtime_egress` allows the attacker's model servers. The Arena checks those servers when the run starts, before it builds anything.
 
 !!! warning "Starting the Manager cleans up"
     When it starts, the Manager deletes the machines of experiments that an earlier run left in its registry, except those submitted with `teardown: false`. See [Operate the Arena](../operate/index.md).

@@ -7,6 +7,7 @@ Plugin tests answer different questions. Passing the offline suite is the first 
 | `test_plugin_layout.py`, `test_setup_files.py` | The package has its files, and its examples are complete | That the upstream project installs on a VM |
 | `test_lifecycle_hooks.py`, `test_lifecycle_enforcement.py` | Required methods exist, with the right arguments, and the Arena refuses plugins without them | That `setup()` really waits until the plugin is ready |
 | `test_plugin_boundaries.py`, `test_plugin_cleanup_rules.py` | The plugin uses public interfaces and does not hide errors | That everything the plugin starts is also stopped |
+| `test_model_access.py`, `test_runtime_egress.py` | An AI attacker names its model servers, and the planned firewall rules allow only what is listed | That a live range blocks the rest |
 | `test_experiment_orchestration.py` | The Arena's own order of events, with fake plugins | Backend operation on live machines |
 | One live experiment | Provisioning, running, observing, and collecting from a selected deployment | Reliability across every topology or cloud |
 
