@@ -26,6 +26,8 @@ theme:
 
 plugins: [search]
 hooks: [scripts/docs_hooks.py]
+extra_css: [assets/system-map.css]
+extra_javascript: [assets/system-map.js]
 
 markdown_extensions:
   - admonition
@@ -38,9 +40,8 @@ markdown_extensions:
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
 
-# system-map/ is a template that scripts/docs_hooks.py builds. agent-symmetry.md is an internal design note.
+# An internal design note.
 exclude_docs: |
-  /system-map/
   /agent-symmetry.md
 
 validation:
@@ -50,7 +51,7 @@ validation:
 nav:
   - Home: index.md
   - Understand the arena:
-      - System map: https://cylabcyberautonomy.github.io/CyberAutonomyArena/system-map/
+      - System map: system-map.md
       - Architecture: architecture.md
       - Experiment lifecycle: lifecycle.md
       - Security model: security-model.md

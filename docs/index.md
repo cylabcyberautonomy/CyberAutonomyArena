@@ -26,12 +26,12 @@ flowchart LR
   end
 ```
 
-The [system map](https://cylabcyberautonomy.github.io/CyberAutonomyArena/system-map/) shows the same picture in
+The [system map](system-map.md) shows the same picture in
 detail, stage by stage.
 
 ## Where to go next
 
-- **See how it works:** the [system map](https://cylabcyberautonomy.github.io/CyberAutonomyArena/system-map/), then the
+- **See how it works:** the [system map](system-map.md), then the
   [experiment lifecycle](lifecycle.md).
 - **Run an experiment:** [get started](getting-started.md).
 - **Add an attacker or a defender:** [your first plugin](first-plugin.md) takes you from an empty folder to a plugin

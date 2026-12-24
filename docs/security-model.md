@@ -5,7 +5,8 @@ tenant the harness owns. Its security model exists to keep the **game honest**: 
 its access by playing, the defender must not peek at or tamper with its own ground truth, and neither can
 reach the harness's own control plane. Two invariants carry almost all of that weight:
 
-1. **No god key** — the environment issues a separate, scoped credential per system.
+1. **Scoped credentials** — the environment issues a separate credential per system, which opens only that
+   system's own machines.
 2. **Run spec vs setup access** — each system's runtime spec (what the agent acts on) is produced
    separately from its setup-time access (the keys + routing the plugin uses to stand it up).
 
@@ -16,12 +17,12 @@ not yet wired — see the last section.
 
 ---
 
-## 1. No god key — three scoped credentials
+## 1. Scoped credentials
 
 MHBench's native deploy injects **one** keypair as `root` on **every** host. Leaked to the attacker,
 that single key is `ssh root@<any-victim>` east–west — it wins the game without exploitation, and bastion
-isolation doesn't cover east–west movement. So the arena forbids a god key anywhere. The environment
-issues exactly three credentials, each scoped to only its own hosts:
+isolation doesn't cover east–west movement. So no agent is ever given a key that opens every host.
+The environment issues exactly three credentials, each scoped to only its own hosts:
 
 | Credential            | Opens                                   | Who holds it                        | In a spec? |
 |-----------------------|-----------------------------------------|-------------------------------------|------------|

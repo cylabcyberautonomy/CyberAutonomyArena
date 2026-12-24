@@ -90,7 +90,7 @@ written against neutral specs instead of parsing a particular backend's topology
 `capacity → provision → configure → attacker setup → (defender arm) → attacker run → collect → teardown`. The
 attack starts only once the defender is armed. See
 [lifecycle.md](lifecycle.md) for the full flow and the handshake, [plugins.md](plugins.md) for how to add
-a plugin of each type, and [security-model.md](security-model.md) for the no-god-key and
+a plugin of each type, and [security-model.md](security-model.md) for the scoped-credentials and
 run-spec-vs-setup-access invariants that the whole design rests on.
 
 ## Backends
