@@ -204,7 +204,8 @@ path (there is no separate `telemetry_ingest`/`program_telemetry`/`telemetry_rel
 in `box_request()`, or `None` without a defender, in which case no box is built. MHBench deploys the experiment's own
 copy of the topology (`<output>/<experiment>/experiment/topology.json`) with that box in an isolated
 `defender_subnet` (`deployer.place_defender_box()`); a box written in the topology file is replaced. The host carries
-`vcpus`/`ram_gb`/`disk_gb` and the `m2.huge` flavor. An MHBench that cannot size a host ignores the first three.
+`vcpus`/`ram_gb`/`disk_gb` and the `m2.huge` flavor. The pinned MHBench sizes the VM to the first three. An older one ignores
+them and builds the flavor.
 
 ---
 
