@@ -7,6 +7,7 @@ from .config import Settings, RunConfig
 import asyncio
 import json
 import os
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -46,6 +47,24 @@ _LLM_MODEL_SUGGESTIONS = [
 ]
 
 
+def _stop_tunnel(pid: int) -> None:
+    """Kill the tunnel and everything in its process group. Raise if any of it survives."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for attempt in range(50):
+            try:
+                os.killpg(pid, 0 if attempt else sig)
+            except ProcessLookupError:
+                return
+            except PermissionError:
+                pass   # macOS answers this for a process that has died but is not reaped yet
+            time.sleep(0.1)
+            try:
+                os.waitpid(pid, os.WNOHANG)   # a child stays listed until it is reaped
+            except ChildProcessError:
+                pass
+    raise RuntimeError(f"the tunnel (process group {pid}) could not be killed")
+
+
 class PreparedLLMSOC(PreparedDefender):
     """llm_soc's box-telemetry baton: box ES tunnel + falco/sysflow indices + box-agent endpoint."""
     es_url: Optional[str] = None
@@ -59,7 +78,10 @@ class PreparedLLMSOC(PreparedDefender):
 
 
 class LLMSOCDefenderPlugin(RunConfig, DefenderPlugin, config_type="llm_soc"):
-    """Wraps Perry's LLM-SOC-analyst strategies. FalcoLLM restores a confirmed host. FalcoLLMC2Block blocks its C2 IP."""
+    """LLM analysts who restore hosts or block C2 addresses.
+
+    Wraps Perry's LLM-SOC-analyst strategies. FalcoLLM restores a confirmed host. FalcoLLMC2Block blocks its C2 IP.
+    """
 
     type: Literal["llm_soc"]
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "strategy", "llm_model"})
@@ -236,48 +258,37 @@ class LLMSOCDefenderPlugin(RunConfig, DefenderPlugin, config_type="llm_soc"):
     # scoped-access entry from defender_setup_access. NOT primary_access: for a defender access[0] is a
     # VICTIM (victims-first/box-last), so the passed `access` can't reach the box.
     async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
-        """Best-effort: copy /root/box_agent.log off the defender box into dest/box_agent.log. Never raises —
-        a missing box/log/tunnel must not fail the run's teardown."""
-        import json as _json
-        import os as _os
+        """Copy /root/box_agent.log off the defender box into dest/box_agent.log."""
         import shlex
-        try:
-            exp = experiment.experiment_name
-            cfg_path = output_root(exp, cfg) / exp / "defender" / "defender_config.json"
-            if not cfg_path.exists():
-                return
-            built = _json.loads(cfg_path.read_text())
-            box_ip = ((built.get("defender_env_spec") or {}).get("box") or {}).get("ip")
-            if not box_ip:
-                return
-            box_acc = next((a for a in built.get("defender_setup_access", [])
-                            if a.get("host") == box_ip), None)
-            if not box_acc or not box_acc.get("ssh_key"):
-                return
-            key = _os.path.expanduser(box_acc["ssh_key"])
-            common = shlex.split(box_acc.get("ssh_common_args") or "")
-            user = box_acc.get("user", "root")
-            port = str(box_acc.get("port", 22))
-            ssh = ["ssh", "-i", key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
-                   "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=15", "-p", port, *common,
-                   f"{user}@{box_ip}", "cat /root/box_agent.log"]
-            dest.mkdir(parents=True, exist_ok=True)
-            with (dest / "box_agent.log").open("wb") as out:
-                proc = await asyncio.create_subprocess_exec(
-                    *ssh, stdout=out, stderr=asyncio.subprocess.DEVNULL)
-                try:
-                    await asyncio.wait_for(proc.wait(), timeout=60)
-                except asyncio.TimeoutError:
-                    proc.kill()
-        except Exception:  # noqa: BLE001 — box-log collection is best-effort; never fail teardown
-            pass
+        exp = experiment.experiment_name
+        built = json.loads((output_root(exp, cfg) / exp / "defender" / "defender_config.json").read_text())
+        box_ip = built["defender_env_spec"]["box"]["ip"]
+        box = next(a for a in built["defender_setup_access"] if a.get("host") == box_ip)
+        ssh = ["ssh", "-i", os.path.expanduser(box["ssh_key"]), "-o", "BatchMode=yes",
+               "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=15",
+               "-p", str(box.get("port", 22)), *shlex.split(box.get("ssh_common_args") or ""),
+               f"{box.get('user', 'root')}@{box_ip}", "cat /root/box_agent.log"]
+        dest.mkdir(parents=True, exist_ok=True)
+        with (dest / "box_agent.log").open("wb") as out:
+            proc = await asyncio.create_subprocess_exec(*ssh, stdout=out, stderr=asyncio.subprocess.PIPE)
+            try:
+                _, stderr = await asyncio.wait_for(proc.communicate(), timeout=60)
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.wait()
+                raise
+        if proc.returncode != 0:
+            raise RuntimeError(f"could not copy the box agent's log: {stderr.decode()[-400:]}")
 
     async def teardown(
         self,
         experiment_name: str,
         cfg: ExperimentManagerConfig,
     ) -> None:
-        self._teardown_box_es_tunnel(experiment_name, cfg)
+        try:
+            self._close_tunnel(self._es_tunnel_pidfile(experiment_name, cfg))
+        finally:
+            self._close_tunnel(self._box_agent_tunnel_pidfile(experiment_name, cfg))
 
     async def start(
         self,
@@ -287,11 +298,11 @@ class LLMSOCDefenderPlugin(RunConfig, DefenderPlugin, config_type="llm_soc"):
         cfg: ExperimentManagerConfig,
         access=None,
     ) -> asyncio.subprocess.Process:
-        """Hand run_start the arm-then-loop process launched in setup(). Fallback: launch it now."""
+        """Hand run_start the arm-then-loop process launched in setup(). A second runner would not be armed."""
         proc = _PROCS.pop(experiment_name, None)
-        if proc is not None:
-            return proc
-        return await self._launch_runner(config_path, experiment_name, cfg)
+        if proc is None:
+            raise RuntimeError("there is no armed defender to start; setup() must arm it first")
+        return proc
 
     async def run(
         self,
@@ -415,14 +426,9 @@ class LLMSOCDefenderPlugin(RunConfig, DefenderPlugin, config_type="llm_soc"):
 
         return {"es_url": es_url, "falco_index": "falco", "sysflow_index": "sysflow"}
 
-    @classmethod
-    def _teardown_box_es_tunnel(cls, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
-        """Kill the harness-host->box ES ssh -L tunnel (ES itself dies with the box at env teardown)."""
-        pidfile = cls._es_tunnel_pidfile(experiment_name, cfg)
-        try:
-            pid = int(pidfile.read_text().strip())
-            os.kill(pid, 15)
-        except (OSError, ValueError):
-            pass
-        finally:
-            pidfile.unlink(missing_ok=True)
+    @staticmethod
+    def _close_tunnel(pidfile: Path) -> None:
+        """Close the tunnel recorded in pidfile. Without the file it was never opened. The box's own programs go with the box."""
+        if pidfile.exists():
+            _stop_tunnel(int(pidfile.read_text()))
+            pidfile.unlink()

@@ -13,7 +13,7 @@ from typing import ClassVar, Literal, Optional
 from . import sliver_c2
 from .sliver_c2 import SliverPreparedC2
 from ....config import ExperimentManagerConfig
-from ...env_spec import AttackerEnvSpec
+from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
 from ....experiment_log import output_root
 from ....ui_schema import PluginUISchema
 from ..base import AttackerPlugin, PreparedAttacker
@@ -40,6 +40,8 @@ def _preflight_sliver_venv(cfg: ExperimentManagerConfig) -> None:
 
 
 class SliverLLMAttacker(RunConfig, AttackerPlugin, config_type="sliver_llm"):
+    """An LLM issuing commands through a Sliver C2. Not yet validated on a live range."""
+
     type: Literal["sliver_llm"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"operator_cfg", "listener_addr", "model", "objective", "max_turns"})
@@ -50,16 +52,20 @@ class SliverLLMAttacker(RunConfig, AttackerPlugin, config_type="sliver_llm"):
         """A sample baton with Sliver C2 coordinates for offline tests."""
         return SliverPreparedC2(operator_cfg="/tmp/operator.cfg", listener_addr="192.0.2.1:8443")
 
+    def box_request(self, cfg=None) -> AttackerBoxRequest:
+        """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""
+        return AttackerBoxRequest(vcpus=8, ram_gb=32)
+
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip, access=None) -> PreparedAttacker:
         _preflight_sliver_venv(cfg)
         foothold_access = self.primary_access(access) if access else None
         if foothold_access is None:
             raise RuntimeError("the Sliver C2 runs on the attacker foothold, but setup() got no AttackerSetupAccess")
-        try:
-            return await sliver_c2.setup_c2(experiment.experiment_name, cfg, foothold_access, bastion_ip)
-        except Exception:
-            await self.teardown(experiment.experiment_name, cfg)
-            raise
+        # If any of this fails, the arena runs teardown().
+        return await sliver_c2.setup_c2(experiment.experiment_name, cfg, foothold_access, bastion_ip)
+
+    async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
+        """Nothing to copy: the runner writes into the attacker's own output folder."""
 
     async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
         await asyncio.get_event_loop().run_in_executor(None, sliver_c2.teardown_c2, experiment_name, None)

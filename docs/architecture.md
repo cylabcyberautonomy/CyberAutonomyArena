@@ -16,8 +16,8 @@ An experiment pairs three pluggable systems. Two are required, one optional:
 | **defender**    | the defensive system — detection, deception, and/or active response | optional |
 
 Each is a plugin: a class that subclasses its system's base (`EnvironmentPlugin` / `AttackerPlugin` /
-`DefenderPlugin`) and registers itself with a `config_type`. See the repo-root
-`CLAUDE.md` (one section per system) for how to write one.
+`DefenderPlugin`) and registers itself with a `config_type`. See [your first plugin](first-plugin.md)
+for how to write one.
 
 ## The arena vs. the plugins
 
@@ -53,14 +53,15 @@ The API keeps the existing paths and response shapes. Starting the app still use
 
 ## How a matchup is specified
 
-A matchup is a spec naming one plugin per system. The selection *shapes* differ by system (see the
-repo-root `CLAUDE.md` for the exact form):
+The preferred form is an experiment YAML file that names a plugin and a config file per system; see
+[configuration](configuration.md#select-complete-configs-by-path). A matchup can also be submitted directly, as a
+spec naming one plugin per system. Its selection *shapes* differ by system:
 
 - **environment** — the explicit `{environment_plugin, environment_spec}` (`environment_plugin` names a
   registered plugin, `environment_spec` is a path; no bare-string shorthand).
 - **attacker** — a `(plugin, spec)` pair: `attacker_plugin` + `attacker_spec` (an inline dict *or* a path
-  to a JSON/YAML file). This is the only attacker form.
-- **defender** — the embedded `{type, ...}` form.
+  to a JSON/YAML file), or `attacker_plugin` with an optional `attacker_config` file path.
+- **defender** — the embedded `{type, ...}` form, or `defender_plugin` with an optional `defender_config` path.
 
 ```json
 {
@@ -86,10 +87,10 @@ written against neutral specs instead of parsing a particular backend's topology
 
 ## Lifecycle, in one line
 
-`capacity → provision → configure → (defender arm) → attacker run → collect → teardown`, with a
-readiness handshake gating the attacker on the defender being armed. See
+`capacity → provision → configure → attacker setup → (defender arm) → attacker run → collect → teardown`. The
+attack starts only once the defender is armed. See
 [lifecycle.md](lifecycle.md) for the full flow and the handshake, [plugins.md](plugins.md) for how to add
-a plugin of each type, and [security-model.md](security-model.md) for the no-god-key and
+a plugin of each type, and [security-model.md](security-model.md) for the scoped-credentials and
 run-spec-vs-setup-access invariants that the whole design rests on.
 
 ## Backends

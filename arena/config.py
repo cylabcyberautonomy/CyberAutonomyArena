@@ -41,7 +41,7 @@ class ExperimentManagerConfig(BaseModel):
     max_active_cpus: Optional[int] = None
     max_deployed: int = 10
     attacker_timeout_seconds: Optional[float] = None
-    experiment_timeout_seconds: Optional[float] = None
+    experiment_timeout_seconds: Optional[float] = 21600  # 6 hours from the start of deployment; None or 0 = no limit
     ansible_verbosity: int = int(os.environ.get("ANSIBLE_VERBOSITY", "0"))
     defender_ready_timeout_seconds: float = 1800
     attacker_setup_started_timeout_seconds: float = 120

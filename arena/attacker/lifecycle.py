@@ -24,8 +24,12 @@ class AttackerSignal(str, Enum):
     FAILED = "Failed"
 
 
+# Signals that are only true directly after another one.
+_REQUIRES = {AttackerSignal.READY: AttackerSignal.SETUP_STARTED, AttackerSignal.RUNNING: AttackerSignal.READY}
+
+
 class AttackerLifecycleError(RuntimeError):
-    """Raised from wait() when the attacker emitted FAILED before the awaited signal."""
+    """The attacker failed before an awaited signal, or reported a stage it has not reached."""
 
 
 class AttackerLifecycle:
@@ -61,6 +65,11 @@ class AttackerLifecycle:
 
     async def emit(self, signal: AttackerSignal, error: Optional[str] = None) -> None:
         async with self._cond:
+            needed = _REQUIRES.get(signal)
+            if needed is not None and self._status != needed:
+                raise AttackerLifecycleError(
+                    f"attacker cannot be {signal.value}: it must be {needed.value} first, "
+                    f"and it is {self._status.value if self._status else 'not set up'}")
             self._status = signal
             self._history.append(signal)
             if error is not None:

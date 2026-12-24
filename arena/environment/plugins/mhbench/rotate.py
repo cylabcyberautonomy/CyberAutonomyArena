@@ -8,7 +8,7 @@ import subprocess
 
 from ....config import ExperimentManagerConfig
 from ....experiment import Experiment
-from .deployer import topology_of, _mhb_command
+from .deployer import topology_of, _mhb_command, _mhbench_error
 from ....experiment_log import init_logger, log, output_root
 
 
@@ -18,13 +18,7 @@ def _rotate_sync(experiment: Experiment, cfg: ExperimentManagerConfig) -> None:
     topology_path = topology_of(experiment.experiment_name, experiment.environment_spec, cfg)
     exp_dir = output_root(name, cfg) / name / "experiment"
 
-    provision_result = exp_dir / "provision_result.json"
-    bastion_ip = None
-    if provision_result.exists():
-        bastion_ip = json.loads(provision_result.read_text()).get("mgmt_ip")
-    if not bastion_ip:
-        log(name, "No bastion_ip in provision_result.json; skipping pre-attack log rotation.")
-        return
+    bastion_ip = json.loads((exp_dir / "provision_result.json").read_text())["mgmt_ip"]
 
     init_logger(name, output_root(name, cfg))
     mhbench_log = exp_dir / "mhbench.log"
@@ -38,9 +32,9 @@ def _rotate_sync(experiment: Experiment, cfg: ExperimentManagerConfig) -> None:
             stdout=lf, stderr=lf,
         )
     if result.returncode != 0:
-        log(name, f"Warning: MHBench rotate-logs exited with code {result.returncode}, see {mhbench_log}")
-    else:
-        log(name, "Pre-attack log rotation complete.")
+        # Deployment activity left in the logs would later read as the attacker's.
+        raise _mhbench_error("rotate-logs", result.returncode, mhbench_log)
+    log(name, "Pre-attack log rotation complete.")
 
 
 async def rotate_environment(experiment: Experiment, cfg: ExperimentManagerConfig) -> None:

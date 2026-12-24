@@ -7,7 +7,10 @@ import asyncio
 import json
 import os
 import re
+import shlex
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
@@ -27,7 +30,7 @@ def _mhbench_error(action: str, returncode: int, mhbench_log: Path) -> RuntimeEr
         lines = [ln.rstrip() for ln in mhbench_log.read_text(errors="replace").splitlines() if ln.strip()]
         err_lines = [ln for ln in lines if _EXC_RE.match(ln.strip())]
         detail = (err_lines[-1] if err_lines else lines[-1]).strip()
-    except Exception:
+    except (OSError, IndexError):
         pass
     detail = f": {detail}" if detail else ""
     return RuntimeError(f"MHBench {action} failed (exit {returncode}){detail} (see {mhbench_log})")
@@ -79,15 +82,9 @@ def _mhb_command(cfg, experiment_name):
 def _mhbench_ssh_key(cfg: ExperimentManagerConfig) -> str:
     """The key MHBench injected into the hosts, read from MHBench's own config (backend-aware)."""
     import yaml
-    default = str(Path("~/.ssh/id_ed25519").expanduser())
-    try:
-        data = yaml.safe_load(Settings.load(cfg).runtime_config_path().read_text())
-        backend = data.get("backend", "openstack")
-        block = data.get(backend, {}) if isinstance(data.get(backend), dict) else {}
-        key = block.get("ssh_key_path") or data.get("ssh_key_path")
-        return os.path.expanduser(key) if key else default
-    except Exception:  # noqa: BLE001
-        return default
+    data = yaml.safe_load(Settings.load(cfg).runtime_config_path().read_text())
+    block = data.get(data.get("backend", "openstack")) or {}
+    return os.path.expanduser(block.get("ssh_key_path") or data.get("ssh_key_path") or "~/.ssh/id_ed25519")
 
 
 _KALI_FOOTHOLD = "kali"
@@ -208,9 +205,29 @@ def place_defender_box(topology: dict, request) -> dict:
     return topo
 
 
-def write_experiment_topology(experiment_name: str, environment_spec: str, request, cfg) -> Path:
-    """Write the topology this experiment deploys, with the defender's box as declared. The shared file is not changed."""
-    placed = place_defender_box(json.loads(resolve_topology_path(environment_spec, cfg).read_text()), request)
+def size_attacker_box(topology: dict, request) -> dict:
+    """The topology with the attacker's machine at the size the attacker declared (an AttackerBoxRequest). Its image,
+    address and subnet stay the topology's, and so does its flavor, which only an MHBench that cannot size a host uses.
+    Unchanged when `request` is None. Returns a new dict."""
+    import copy
+    topo = copy.deepcopy(topology)
+    if request is None:
+        return topo
+    hosts = (h for n in topo.get("networks") or [] for s in n.get("subnets", []) for h in s.get("hosts", []))
+    host = next((h for h in hosts if h.get("vm_type") == "kali_running"), None)
+    if host is None:
+        raise ValueError("cannot size the attacker's machine: the topology has none")
+    # Without a disk size MHBench uses the image's, so a size in the topology must not remain.
+    host.pop("disk_gb", None)
+    host.update(request.model_dump(exclude_none=True))
+    return topo
+
+
+def write_experiment_topology(experiment_name: str, environment_spec: str, request, cfg, *, attacker=None) -> Path:
+    """Write the topology this experiment deploys, with both machines as declared: `request` is the defender's and
+    `attacker` the attacker's. The shared file is not changed."""
+    topology = json.loads(resolve_topology_path(environment_spec, cfg).read_text())
+    placed = place_defender_box(size_attacker_box(topology, attacker), request)
     path = experiment_topology_path(experiment_name, cfg)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(placed, indent=2))
@@ -288,28 +305,6 @@ def issue_scoped_keys(cfg: ExperimentManagerConfig, experiment_name: str) -> tup
     return scoped_keys(scoped_key_directory(cfg, experiment_name))
 
 
-def _inject_bastion_jump(pubkey: str, targets: list[str], bastion_ip: str, mgmt_key: str) -> bool:
-    """Add a forward-only entry for pubkey to the bastion's authorized_keys (tunnel to targets only)."""
-    if not targets:
-        return True
-    opts = ('command="/bin/false",restrict,port-forwarding,'
-            + ",".join(f'permitopen="{t}"' for t in targets))
-    entry = f"{opts} {pubkey}"
-    keymat = pubkey.split()[1]
-    remote = (
-        "install -d -m700 ~/.ssh && touch ~/.ssh/authorized_keys && "
-        f"{{ grep -vF {keymat!r} ~/.ssh/authorized_keys || true; }} > ~/.ssh/ak.tmp && "
-        "mv ~/.ssh/ak.tmp ~/.ssh/authorized_keys && "
-        f"printf '%s\\n' {entry!r} >> ~/.ssh/authorized_keys"
-    )
-    r = subprocess.run(
-        ["ssh", "-i", mgmt_key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
-         "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=15", f"root@{bastion_ip}", remote],
-        capture_output=True, text=True, timeout=60,
-    )
-    return r.returncode == 0
-
-
 def _inject_pubkey(pubkey: str, host_ip: str, bastion_ip: str, mgmt_key: str) -> bool:
     """Append pubkey to root's authorized_keys on host_ip (via the bastion with the mgmt key)."""
     proxy = (f"ssh -W %h:%p -i {mgmt_key} -o BatchMode=yes -o StrictHostKeyChecking=no "
@@ -325,43 +320,55 @@ def _inject_pubkey(pubkey: str, host_ip: str, bastion_ip: str, mgmt_key: str) ->
     return r.returncode == 0
 
 
-def inject_scoped_keys(experiment: Experiment, bastion_ip: Optional[str], cfg: ExperimentManagerConfig) -> None:
-    """Issue + inject the per-system scoped keys (full shell on own hosts + forward-only on the bastion)."""
-    name = experiment.experiment_name
-    if not bastion_ip:
-        log(name, "inject_scoped_keys: no bastion_ip; skipping per-system key injection.")
-        return
-    topo = topology_of(experiment.experiment_name, experiment.environment_spec, cfg)
-    ak, dk = issue_scoped_keys(cfg, name)
-    ak_pub = Path(str(ak) + ".pub").read_text().strip()
-    dk_pub = Path(str(dk) + ".pub").read_text().strip()
-    mgmt_key = _mhbench_ssh_key(cfg)
+def verify_scoped_keys(experiment_name: str, environment_spec: str, bastion_ip: str, cfg) -> None:
+    """Try each issued key on every machine. Raise unless it opens all of its own machines and none of the others.
 
-    kali_ip = _kali_ip_from_spec(topo)
-    if kali_ip:
-        ok = _inject_pubkey(ak_pub, kali_ip, bastion_ip, mgmt_key)
-        log(name, f"per-system key: attacker_key -> foothold {kali_ip}: {'ok' if ok else 'FAILED'}")
-        jok = _inject_bastion_jump(ak_pub, [f"{kali_ip}:22"], bastion_ip, mgmt_key)
-        log(name, f"jump: attacker_key forward-only on bastion -> {kali_ip}:22: {'ok' if jok else 'FAILED'}")
+    MHBench installs the keys but only logs a failure, so this is where a missing or too-powerful key is caught."""
+    topology = topology_of(experiment_name, environment_spec, cfg)
+    attacker_key, defender_key = (str(path) for path in issue_scoped_keys(cfg, experiment_name))
+    management_key = _mhbench_ssh_key(cfg)
+    foothold = _kali_ip_from_spec(topology)
+    box = _defender_box_host(topology)
+    defended = [str(h["ip_address"]) for h in [*([box] if box else []), *_iter_victims(topology)] if h.get("ip_address")]
 
-    targets: list[tuple[str, str]] = []
-    box = _defender_box_host(topo)
-    if box and box.get("ip_address"):
-        targets.append((box["name"], str(box["ip_address"])))
-    for h in _iter_victims(topo):
-        if h.get("ip_address"):
-            targets.append((h["name"], str(h["ip_address"])))
-    for hname, hip in targets:
-        ok = _inject_pubkey(dk_pub, hip, bastion_ip, mgmt_key)
-        log(name, f"per-system key: defender_key -> {hname} {hip}: {'ok' if ok else 'FAILED'}")
-    if targets:
-        jok = _inject_bastion_jump(dk_pub, [f"{ip}:22" for _, ip in targets], bastion_ip, mgmt_key)
-        log(name, f"jump: defender_key forward-only on bastion -> {len(targets)} hosts: {'ok' if jok else 'FAILED'}")
+    def connect(key: str, host: str, route: Optional[str]) -> subprocess.CompletedProcess:
+        # -F none and IdentitiesOnly: no other key on this machine may answer for the one being tried.
+        routing = shlex.split(_bastion_proxy_args(bastion_ip, route)) if route else []
+        return subprocess.run(
+            ["ssh", "-F", "none", "-i", key, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
+             "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+             "-o", "ConnectTimeout=15", *routing, f"root@{host}", "true"],
+            capture_output=True, text=True, timeout=60)
 
+    def problem(name: str, key: str, host: str, allowed: bool) -> Optional[str]:
+        where = "the bastion's shell" if host == bastion_ip else host
+        # Its own machines are tried over the key's own route. The others are tried over the management route, so that
+        # a refusal comes from the machine itself.
+        route = None if host == bastion_ip else key if allowed else management_key
+        for attempt in range(4):
+            if attempt:
+                time.sleep(5)
+            try:
+                result = connect(key, host, route)
+            except subprocess.TimeoutExpired:
+                continue
+            if result.returncode == 0:
+                return None if allowed else f"the {name} key opens {where}, which it must not"
+            # ssh reports its own failures as 255. On the bastion, any other code is the forced /bin/false.
+            if not allowed and ("Permission denied" in result.stderr or result.returncode != 255):
+                return None
+        return f"the {name} key does not open {where}" if allowed else f"could not check that the {name} key is refused by {where}"
 
-async def inject_scoped_keys_env(experiment: Experiment, bastion_ip: Optional[str], cfg: ExperimentManagerConfig) -> None:
-    loop = asyncio.get_event_loop()
-    await loop.run_in_executor(None, inject_scoped_keys, experiment, bastion_ip, cfg)
+    checks = [("attacker", attacker_key, foothold, True), ("attacker", attacker_key, bastion_ip, False),
+              ("defender", defender_key, bastion_ip, False), ("defender", defender_key, foothold, False)]
+    checks += [("defender", defender_key, host, True) for host in defended]
+    checks += [("attacker", attacker_key, host, False) for host in defended]
+    # Few at a time: the bastion's SSH server drops connections beyond ten that are still signing in.
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        problems = [found for found in pool.map(lambda check: problem(*check), checks) if found]
+    if problems:
+        raise RuntimeError("Scoped keys are not limited to their own machines: " + "; ".join(problems))
+    log(experiment_name, f"Scoped keys verified on {len(defended) + 2} machines.")
 
 
 def defender_env_spec(deployed: Optional[DeployedEnvironment], cfg: ExperimentManagerConfig):
@@ -443,7 +450,11 @@ def _provision_sync(
     if provision_result_path.exists():
         bastion_ip = json.loads(provision_result_path.read_text()).get("mgmt_ip")
 
+    if not bastion_ip:
+        raise RuntimeError(f"MHBench provision reported no management address (see {mhbench_log})")
     kali_ip = _kali_ip_from_spec(topology_path)
+    if not kali_ip:
+        raise ValueError("The environment topology has no attacker machine with an address")
     log(experiment_name, f"Provisioning complete. Kali IP: {kali_ip}, mgmt IP: {bastion_ip}")
     return DeployedEnvironment(
         # The experiment's own copy: request-private input files are removed after each RPC.
@@ -461,8 +472,8 @@ def _configure_sync(
     c2c_url: Optional[str],
     cfg: ExperimentManagerConfig,
 ) -> None:
-    if bastion_ip is None:
-        return
+    if not bastion_ip:
+        raise ValueError("Cannot configure the environment without its management address")
 
     mhbench_dir = Settings.load(cfg).directory()
     topology_path = topology_of(experiment_name, environment_spec, cfg)
@@ -496,10 +507,13 @@ async def provision_environment(
 ) -> tuple[DeployedEnvironment, Optional[str]]:
     from ..base import EnvironmentPlugin
     name, request = experiment.experiment_name, EnvironmentPlugin.requested_defender_box(experiment, cfg)
-    write_experiment_topology(name, experiment.environment_spec, request, cfg)
+    attacker = EnvironmentPlugin.requested_attacker_box(experiment, cfg)
+    write_experiment_topology(name, experiment.environment_spec, request, cfg, attacker=attacker)
     init_logger(name, output_root(name, cfg))
-    log(name, "Defender box: " + ("none (no defender)" if request is None else
-                                  f"{request.vcpus} vCPUs, {request.ram_gb} GB RAM, {request.disk_gb} GB disk"))
+    for side, box in (("Attacker", attacker), ("Defender", request)):
+        log(name, f"{side} box: " + (f"none (no {side.lower()})" if box is None else
+                                     f"{box.vcpus} vCPUs, {box.ram_gb} GB RAM, "
+                                     + (f"{box.disk_gb} GB disk" if box.disk_gb else "the image's own disk size")))
     loop = asyncio.get_event_loop()
     return await loop.run_in_executor(
         None, _provision_sync, experiment.experiment_name, experiment.environment_spec, c2c_url, cfg
@@ -523,6 +537,9 @@ def _request_ingress_sync(experiment_name: str, environment_spec: str, bastion_i
     """Provision the defender-requested box ingress via `cli.py request-ingress`."""
     telemetry = list(ingress.get("telemetry", []))
     forward = list(ingress.get("forward", []))
+    unknown = sorted(set(ingress) - {"telemetry", "forward"})
+    if unknown:
+        raise ValueError(f"MHBench cannot open defender box ports of kind {unknown}; use telemetry or forward")
     if not (telemetry or forward):
         return
     mhbench_dir = Settings.load(cfg).directory()
@@ -545,8 +562,10 @@ def _request_ingress_sync(experiment_name: str, environment_spec: str, bastion_i
 
 async def request_ingress_env(experiment: Experiment, bastion_ip: Optional[str],
                               cfg: ExperimentManagerConfig, ingress: dict) -> None:
-    if not bastion_ip or not ingress:
+    if not ingress:
         return
+    if not bastion_ip:
+        raise ValueError(f"Cannot open the defender's ports {ingress} without the management address")
     loop = asyncio.get_event_loop()
     await loop.run_in_executor(None, _request_ingress_sync,
                                experiment.experiment_name, experiment.environment_spec, bastion_ip, cfg, ingress)

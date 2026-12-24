@@ -63,7 +63,7 @@
         executable: /bin/bash
 
     - name: Wait for agent process to be running
-      shell: pgrep -f splunkd
+      shell: pgrep -f '[s]plunkd'
       register: pgrep_result
       retries: 12
       delay: 5

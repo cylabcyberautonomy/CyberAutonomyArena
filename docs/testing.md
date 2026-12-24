@@ -24,6 +24,10 @@ cloud credentials, plugin checkouts, or LLM API keys.
 | `scripts/tests/test_batch_submission.py` | Named plugin files, precedence, batch queueing, snapshots, and rollback | File selection leaks between runs, an invalid member partially queues a batch, a failed write leaves entries behind, or the active-experiment limit is ignored |
 | `scripts/tests/test_lifecycle_hooks.py` | Adding a plugin, or renaming or changing a base-class hook | A plugin keeps its install step in a method the arena no longer calls, a defender does not implement `setup()`, or the base class gains a default that reports it ready without arming, or a hook takes its arguments in a different order from the base |
 | `scripts/tests/test_submission_errors.py` | Changing plugin base classes, submission models or the experiment endpoints | The submitter gets a generic server error, or errors about a format they did not use, instead of what is wrong and how to fix it |
+| `scripts/tests/test_system_map.py` | Adding or renaming a plugin, or changing the system map | A plugin is missing from the published map, or has no description |
+| `scripts/tests/test_docs_site.py` | Changing the plugin contract or the documentation | The plugin in the tutorial no longer runs, a method that plugins write has no description, or a link from the docs to the code is broken |
+| `scripts/tests/test_plugin_cleanup_rules.py` | Adding or changing any plugin, or a base-class hook | A plugin hides an error, a `pkill -f` or `pgrep -f` command matches its own shell, or the arena offers a hook it never calls |
+| `scripts/tests/test_lifecycle_enforcement.py` | Changing the plugin contract, the VM worker, or MHBench's checks | A plugin without a required step loads, a killed defender is reported as running, a key that opens another side's machine is accepted, or a range is called torn down while the cloud still lists it |
 | `scripts/tests/test_plugin_boundaries.py` | Plugin imports, registration access, and lifecycle calls | Framework code imports a concrete plugin or bypasses the remote lifecycle wrappers |
 | `scripts/tests/test_experiment_orchestration.py` | Changes to submission, API routes, manager state, scheduling, execution, retries, and cleanup | An attacker starts before the defender is ready, deletion leaves a task running or hides incomplete remote cleanup, submission loses credential snapshots, or provisioning failure loses a concurrency slot |
 | `scripts/tests/test_remote_execution.py` | Worker protocol, artifact collection, and live-run verification | A worker loses runtime configuration or exports unredacted credentials |
@@ -33,7 +37,7 @@ cloud credentials, plugin checkouts, or LLM API keys.
 | `scripts/tests/test_remind_to_merge.py` | Reminders on approved pull requests | An unapproved pull request gets a reminder, or one is reminded every day |
 | `scripts/tests/test_legacy_config.py` | Older arena config files | A deployed config stops loading, a legacy value is dropped or overrides a current one, or a typo is silently accepted |
 | `scripts/tests/test_runtime_egress.py` | GCP runtime egress policy, firewall planning, and sealing | An unlisted destination becomes reachable, an exception reopens the management subnet, or a failed seal lets the attacker start |
-| `scripts/tests/test_defender_box_request.py` | The box a defender declares | A defender gets a box of the wrong size, a shared topology is edited, or teardown misses the box |
+| `scripts/tests/test_defender_box_request.py` | The boxes attackers and defenders declare | A plugin gets a box of the wrong size or gives none, a shared topology is edited, or teardown misses the box |
 | `scripts/tests/test_environment_config.py` | Explicit environment config options and parallel orchestration on one installed checkout | An environment omits its config-path contract, a lifecycle command falls back to a shared config, or one worker blocks or overwrites another worker's inputs |
 
 The orchestration tests use the real Arena manager and lifecycle driver with fake
@@ -61,6 +65,9 @@ MCP matrix planning and protocol tests live in `scripts/tests/test_mcp_interface
 CI installs the MCP extra so these checks run alongside the orchestration suite.
 
 ## When to change or add a test
+
+Put a guarantee in the code first, so that breaking it is impossible or stops the run. A test then only shows that
+the code does so. Rely on a test or workflow alone only for what the code cannot enforce.
 
 - **Adding a plugin:** the existing plugin checks discover plugin packages on every run.
   Add plugin-specific tests for its configuration translation, validation, and other

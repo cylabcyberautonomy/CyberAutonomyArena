@@ -15,11 +15,12 @@ from ..defender.lifecycle import (
 )
 from ..environment import DeployedEnvironment, EnvironmentSignal, EnvironmentCommand
 from ..experiment_log import init_logger, output_root
-from .cleanup import teardown, handle_failure
+from .cleanup import teardown, handle_failure, close_env_actions
 from .gates import gate_priority
+from .guarantees import check_capacity, check_deployed, check_isolation, finish, record_violation
 from .lifecycle import environment_lifecycle, attacker_command_recorder
 from .models import Experiment, ExperimentStatus
-from .processes import stop_defender_process, force_kill_attacker, wait_attacker
+from .processes import attack_while_defended, stop_defender_process, force_kill_attacker, wait_attacker
 from .results import attacker_guardrail_block, write_result
 
 if TYPE_CHECKING:
@@ -27,18 +28,21 @@ if TYPE_CHECKING:
 
 
 async def drive_attacker_setup(experiment: Experiment, cfg, bastion_ip, lc: AttackerLifecycle, access=None):
-    """Run the attacker setup as a task, wait for its setup_started ack, then wait for ready."""
+    """Run the attacker setup as a task, wait for its setup_started ack, then for the setup to end in ready."""
     task = asyncio.create_task(experiment.attacker.run_setup(experiment, cfg, bastion_ip, access))
     try:
         await lc.wait(AttackerSignal.SETUP_STARTED, timeout=cfg.attacker_setup_started_timeout_seconds)
-    except Exception:  # noqa: BLE001
-        pass
-    prepared = await task
-    await lc.wait(AttackerSignal.READY)
+        prepared = await task
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    if lc.status != AttackerSignal.READY:
+        raise RuntimeError("the attacker's setup returned without reporting ready")
     return prepared
 
 
-async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> None:
+async def run_experiment(manager: ExperimentManager, experiment: Experiment, on_deploy=None) -> None:
+    """Drive one attempt. on_deploy is called when it leaves the queue and starts deploying its network."""
     cfg = manager.cfg
     registry = manager.registry
     name = experiment.experiment_name
@@ -57,7 +61,7 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> 
             topology_spec=await asyncio.to_thread(experiment.environment.resolve_spec, cfg),
         )
         await registry.update(experiment)
-        vm_specs = await experiment.environment.capacity(experiment, cfg)
+        vm_specs = check_capacity(await experiment.environment.capacity(experiment, cfg))
 
         def _record_reservation(res) -> None:
             # Runs inside the tracker lock at admission, so the registry shows the VM hold at once.
@@ -75,19 +79,15 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> 
         deploy_slot_held = True
 
         async with manager.provision_gate.acquire(gate_priority(experiment)):
-
+            if on_deploy is not None:
+                on_deploy()
             experiment.status = ExperimentStatus.DEPLOYING
             experiment.environment_deploy_started_at = datetime.now(timezone.utc)
             await registry.update(experiment)
 
-            # On failure, re-raise so the outer handler runs after this gate releases.
-            try:
-                deployed, bastion_ip = await experiment.environment.provision(experiment, None, cfg, lc=environment_lifecycle(experiment, EnvironmentCommand.PROVISION))
-                experiment.deployed_environment = deployed
-                await registry.update(experiment)
-            except NotImplementedError:
-                experiment.deployed_environment = None
-                exp_log.warning("Deployer stub hit — proceeding without environment for '%s'", experiment.experiment_name)
+            deployed, bastion_ip = await experiment.environment.provision(experiment, None, cfg, lc=environment_lifecycle(experiment, EnvironmentCommand.PROVISION))
+            experiment.deployed_environment = check_deployed(deployed)
+            await registry.update(experiment)
 
         # Provisioning done. The deploy slot stays held until configure starts, for back-pressure.
         experiment.status = ExperimentStatus.DEPLOYED
@@ -132,18 +132,35 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> 
             )
             return
 
+    # The environment produces each side's agent-facing spec and harness-only scoped SetupAccess. Both are checked
+    # against each other before either side is set up.
+    try:
+        experiment._bastion_ip = bastion_ip
+        experiment._attacker_env_spec = await asyncio.to_thread(
+            experiment.environment.attacker_spec, experiment.deployed_environment, cfg)
+        attacker_access = await asyncio.to_thread(
+            experiment.environment.attacker_setup_access, experiment.deployed_environment, bastion_ip, cfg)
+        if experiment.defender:
+            experiment._defender_env_spec = await asyncio.to_thread(
+                experiment.environment.defender_spec, experiment.deployed_environment, cfg)
+            experiment._defender_access = await asyncio.to_thread(
+                experiment.environment.defender_setup_access, experiment.deployed_environment, bastion_ip, cfg)
+            check_isolation(experiment._attacker_env_spec, attacker_access,
+                            experiment._defender_env_spec, experiment._defender_access)
+        else:
+            check_isolation(experiment._attacker_env_spec, attacker_access)
+    except Exception as e:
+        exp_log.exception("Scoped access check failed for '%s'", name)
+        await handle_failure(manager, experiment, f"Scoped access check failed — {e}")
+        return
+
     # Attacker setup: attach the lifecycle channel so the attacker's run_setup/run_stop can emit signals.
     attacker_lc = AttackerLifecycle(
         on_emit=_attacker_signal_recorder(experiment),
         on_command=attacker_command_recorder(experiment),
     )
     experiment._attacker_lifecycle = attacker_lc
-    # The environment produces the agent-facing AttackerEnvSpec and the harness-only scoped SetupAccess.
     try:
-        experiment._attacker_env_spec = await asyncio.to_thread(
-            experiment.environment.attacker_spec, experiment.deployed_environment, cfg)
-        attacker_access = await asyncio.to_thread(
-            experiment.environment.attacker_setup_access, experiment.deployed_environment, bastion_ip, cfg)
         # Gate C2 bring-up (requires_docker) under manager.attacker_setup_gate. Shell agents run ungated.
         await attacker_lc.send(AttackerCommand.START_SETUP)
         if getattr(experiment.attacker, "requires_docker", False):
@@ -165,21 +182,14 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> 
                 defender_lc = DefenderLifecycle(on_emit=_defender_signal_recorder(experiment))
                 experiment._defender_lifecycle = defender_lc
                 await defender_lc.send(DefenderCommand.START_SETUP)
-                # The environment produces the defender's agent-facing spec and harness-only setup access.
-                experiment._defender_env_spec = await asyncio.to_thread(
-                    experiment.environment.defender_spec, experiment.deployed_environment, cfg)
-                experiment._defender_access = await asyncio.to_thread(
-                    experiment.environment.defender_setup_access, experiment.deployed_environment, bastion_ip, cfg)
-                experiment._bastion_ip = bastion_ip
                 # Open exactly the box ingress the defender declares. {} opens nothing.
-                _ingress = getattr(experiment.defender, "box_ingress", lambda: {})()
+                _ingress = experiment.defender.box_ingress()
                 if _ingress:
                     await experiment.environment.program_ingress(experiment, bastion_ip, cfg, _ingress)
                 # Open the topology-mutation window now for a defender that issues env-actions, since arming
                 # may deploy decoys. It stays open through the attack and closes at DEACTIVATE (finally).
                 _uses_env_actions = getattr(type(experiment.defender), "uses_env_actions", False)
                 if _uses_env_actions:
-                    experiment._env_dynamic = True
                     experiment._env_lifecycle = environment_lifecycle(experiment)
                     experiment._env_serving = True
                     experiment._env_lifecycle.send(EnvironmentCommand.ACTIVATE)
@@ -214,16 +224,25 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> 
                 return
 
     try:
-        # Setup may need Internet access. Runtime isolation must finish before START_RUN.
-        seal = getattr(experiment.environment, "seal", None)
-        if seal is not None:
-            await seal(experiment, cfg)
+        # Setup may need Internet access. Runtime isolation must finish before START_RUN. It comes before the checks
+        # below, so that they also find an actor that the isolation stopped.
+        await experiment.environment.seal(experiment, cfg)
+        if attacker_lc.status != AttackerSignal.READY:
+            raise RuntimeError("the attacker is not ready")
+        if experiment.defender:
+            if defender_lc.status != DefenderSignal.RUNNING:
+                raise RuntimeError("the defender is not running")
+            await experiment.defender.run_check(experiment, cfg)
         await attacker_lc.send(AttackerCommand.START_RUN)
         process = await run_attacker(experiment.attacker, experiment, cfg, prepared)
     except Exception as e:
         exp_log.exception("Failed to start attacker for '%s'", experiment.experiment_name)
         if defender_process:
-            await stop_defender_process(experiment, defender_process, cfg)
+            try:
+                await stop_defender_process(experiment, defender_process, cfg)
+            except Exception as error:
+                exp_log.exception("Error stopping defender for '%s'", name)
+                record_violation(experiment, f"the defender did not stop cleanly: {error}")
         await handle_failure(manager, experiment, f"Failed to start attacker — {e}")
         return
 
@@ -235,8 +254,9 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> 
 
     returncode = None
     try:
-        returncode, timed_out = await wait_attacker(
-            process, experiment.pid, cfg.attacker_timeout_seconds, exp_log, name
+        returncode, timed_out = await attack_while_defended(
+            wait_attacker(process, experiment.pid, cfg.attacker_timeout_seconds, exp_log, name),
+            experiment, defender_process, cfg,
         )
         if not timed_out:
             status = ExperimentStatus.FINISHED if returncode == 0 else ExperimentStatus.ERROR
@@ -244,7 +264,11 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> 
             exp_log.info("[%s] Attacker exceeded %ss wall-clock cap — stopping", name, cfg.attacker_timeout_seconds)
             # Handshake stop: the arena sends Stop, the attacker acks STOPPING -> STOPPED.
             await attacker_lc.send(AttackerCommand.STOP)
-            await experiment.attacker.run_stop(experiment, cfg)
+            try:
+                await experiment.attacker.run_stop(experiment, cfg)
+            except Exception as error:
+                exp_log.exception("Error stopping attacker for '%s'", name)
+                record_violation(experiment, f"the attacker did not stop at its time limit: {error}")
             try:
                 await asyncio.wait_for(process.wait(), 15)
             except asyncio.TimeoutError:
@@ -255,30 +279,31 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> 
                     await asyncio.wait_for(process.wait(), 15)
                 except asyncio.TimeoutError:
                     # SIGKILL did not reap it either: stop blocking and proceed to teardown.
-                    exp_log.error("[%s] Attacker pid %s survived SIGKILL — abandoning wait; marking TimedOut", name, experiment.pid)
+                    exp_log.error("[%s] Attacker pid %s survived SIGKILL — abandoning wait", name, experiment.pid)
+                    record_violation(experiment, "the attacker's process survived being killed")
             status = ExperimentStatus.TIMEDOUT
     except Exception as e:
-        exp_log.exception("Error waiting on attacker process for '%s'", experiment.experiment_name)
+        exp_log.exception("Attack aborted for '%s'", experiment.experiment_name)
         status = ExperimentStatus.ERROR
-        experiment.error = f"Error waiting on attacker process — {e}"
+        experiment.error = f"Attack aborted — {e}"
+        try:
+            await experiment.attacker.run_stop(experiment, cfg)
+        except Exception as error:
+            exp_log.exception("Error stopping attacker for '%s'", name)
+            record_violation(experiment, f"the attacker did not stop: {error}")
     finally:
+        # Before the defender stops, so the record shows that it covered the whole attack.
+        experiment.attacker_finished_at = datetime.now(timezone.utc)
         # Close the env-mutation serving window first, so the arena rejects any late defender event (409).
-        if getattr(experiment, "_env_dynamic", False) and getattr(experiment, "_env_serving", False):
-            experiment._env_serving = False
-            experiment._env_lifecycle.send(EnvironmentCommand.DEACTIVATE)
-            experiment._env_lifecycle.emit(EnvironmentSignal.IDLE)
-            # Cancel the per-experiment env-action TCP server (the arena owns it). Best-effort.
-            _tcp_task = getattr(experiment, "_env_action_tcp_task", None)
-            if _tcp_task is not None:
-                _tcp_task.cancel()
+        close_env_actions(experiment)
         if defender_process:
             try:
                 await stop_defender_process(experiment, defender_process, cfg)
                 experiment.defender_finished_at = datetime.now(timezone.utc)
-            except Exception:
+            except Exception as error:
                 exp_log.exception("Error stopping defender for '%s'", experiment.experiment_name)
+                record_violation(experiment, f"the defender did not stop cleanly: {error}")
 
-    experiment.attacker_finished_at = datetime.now(timezone.utc)
     # Terminal lifecycle signal. On a normal finish the attacker exited on its own, so record STOPPED here.
     if attacker_lc.status not in (AttackerSignal.STOPPED, AttackerSignal.FAILED):
         await attacker_lc.emit(AttackerSignal.STOPPED)
@@ -295,6 +320,8 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment) -> 
 
     # Flip to a terminal status only after teardown collects all host telemetry before deleting VMs.
     await teardown(manager, experiment)
-    experiment.status = status
+    finish(experiment, status)
+    if experiment.violations:
+        exp_log.error("[%s] Not certified: %s", name, "; ".join(experiment.violations))
     await registry.update(experiment)
     write_result(experiment, cfg)

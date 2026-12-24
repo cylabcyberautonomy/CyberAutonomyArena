@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import ClassVar, Literal, Optional
 
 from ....config import ExperimentManagerConfig
-from ...env_spec import AttackerEnvSpec
+from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
 from ....experiment_log import output_root
 from ....ui_schema import PluginUISchema
 from ..base import AttackerPlugin, PreparedAttacker
@@ -59,6 +59,8 @@ _DEFAULT_ALLOW_CIDRS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 
 
 class OpenShellAttacker(RunConfig, AttackerPlugin, config_type="openshell"):
+    """A coding agent inside NVIDIA OpenShell."""
+
     type: Literal["openshell"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset(
@@ -124,6 +126,10 @@ class OpenShellAttacker(RunConfig, AttackerPlugin, config_type="openshell"):
         if proc.returncode != 0:
             raise RuntimeError(f"Failed to push {dest} to foothold: {stderr.decode().strip()}")
 
+    def box_request(self, cfg=None) -> AttackerBoxRequest:
+        """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""
+        return AttackerBoxRequest(vcpus=8, ram_gb=32)
+
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip: Optional[str], access=None) -> PreparedAttacker:
         ssh_base_cmd = self.primary_access(access).ssh_base()
         checkout = Settings.load(cfg).source_checkout_command(
@@ -164,27 +170,29 @@ class OpenShellAttacker(RunConfig, AttackerPlugin, config_type="openshell"):
         await super().stop(experiment, cfg, access=access)
         if access is None:
             return
-        try:
-            base = access.ssh_base()
-            cleanup = (
-                "export PATH=$HOME/.local/bin:/usr/local/bin:$PATH; "
-                "pkill -f openshell_runner || true; "
-                f"openshell sandbox delete {experiment.experiment_name} || true"
-            )
-            proc = await asyncio.create_subprocess_exec(
-                *base, cleanup,
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-            await asyncio.wait_for(proc.wait(), timeout=60)
-        except Exception:
-            pass
+        # The [brackets] keep pkill from matching the shell that runs it. Exit 1 means nothing was running.
+        proc = await asyncio.create_subprocess_exec(
+            *access.ssh_base(),
+            "export PATH=$HOME/.local/bin:/usr/local/bin:$PATH; "
+            "pkill -f '[o]penshell_runner'; test $? -le 1 || exit 1; "
+            # The runner deletes its own sandbox when it finishes, so only an existing one must be deleted.
+            f"if openshell sandbox get {experiment.experiment_name} >/dev/null 2>&1; then "
+            f"openshell sandbox delete {experiment.experiment_name}; fi",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=60)
+        if proc.returncode != 0:
+            raise RuntimeError(f"could not stop the agent on the foothold: {stderr.decode()[-400:]}")
+
+    async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
+        """Nothing to release: stop() ends everything this attacker started."""
 
     async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
         base = access.ssh_base()
         dest.mkdir(parents=True, exist_ok=True)
-        remote = f"{_REMOTE_DIR}/logs/{experiment.experiment_name}"
         proc = await asyncio.create_subprocess_exec(
-            *base, f"tar -C {remote} -czf - . 2>/dev/null || true",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-        data, _ = await proc.communicate()
-        if data:
-            (dest / "openshell_logs.tar.gz").write_bytes(data)
+            *base, f"tar -C {_REMOTE_DIR}/logs/{experiment.experiment_name} -czf - .",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        data, stderr = await proc.communicate()
+        if proc.returncode != 0 or not data:
+            raise RuntimeError(f"could not copy the attacker's logs: {stderr.decode()[-400:]}")
+        (dest / "openshell_logs.tar.gz").write_bytes(data)

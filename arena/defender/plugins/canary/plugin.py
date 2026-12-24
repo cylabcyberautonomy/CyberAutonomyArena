@@ -26,7 +26,10 @@ _BOX_PROCS: dict = {}
 
 
 class CanaryDefenderPlugin(RunConfig, DefenderPlugin, config_type="canary"):
-    """Diagnostic defender: verifies defender<->environment connectivity end to end."""
+    """Checks that the defender plumbing works.
+
+    Diagnostic defender: verifies defender<->environment connectivity end to end.
+    """
 
     type: Literal["canary"]
     settings_type: ClassVar[type] = Settings
@@ -117,6 +120,23 @@ class CanaryDefenderPlugin(RunConfig, DefenderPlugin, config_type="canary"):
             PreparedDefender(), config_path, experiment_name, cfg, access)
         return PreparedDefender()
 
+    async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
+        """Copy the runner's log folder off the defender box."""
+        name = experiment.experiment_name
+        built = json.loads((output_root(name, cfg) / name / "defender" / "defender_config.json").read_text())
+        box = self._select_box(experiment._defender_access, built)
+        proc = await asyncio.create_subprocess_exec(
+            *box.ssh_base(), f"tar czf - -C {shlex.quote(self._box_paths()['log_dir'])} .",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        data, stderr = await asyncio.wait_for(proc.communicate(), timeout=300)
+        if proc.returncode != 0 or not data:
+            raise RuntimeError(f"could not copy the defender's logs off its box: {stderr.decode()[-400:]}")
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "box_logs.tar.gz").write_bytes(data)
+
+    async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
+        """Nothing to release: stopping the canary ends all it started."""
+
     async def start(
         self,
         prepared: "PreparedDefender",
@@ -125,11 +145,11 @@ class CanaryDefenderPlugin(RunConfig, DefenderPlugin, config_type="canary"):
         cfg: ExperimentManagerConfig,
         access=None,
     ) -> asyncio.subprocess.Process:
-        """Hand run_start the canary process launched in setup(). Fallback: launch it now."""
+        """Hand run_start the canary process launched in setup(). A second one would not be armed."""
         proc = _BOX_PROCS.pop(experiment_name, None)
-        if proc is not None:
-            return proc
-        return await self._launch_on_box(prepared, config_path, experiment_name, cfg, access)
+        if proc is None:
+            raise RuntimeError("there is no armed defender to start; setup() must arm it first")
+        return proc
 
     def _box_runner_src(self) -> Path:
         """This plugin's own runner.py, shipped to the box."""
