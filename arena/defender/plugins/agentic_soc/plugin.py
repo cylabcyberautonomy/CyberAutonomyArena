@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from ....config import ExperimentManagerConfig
 from ....experiment_log import output_root
 from ....ui_schema import PluginUISchema
+from ...env_spec import DefenderBoxRequest
 from ..base import DefenderPlugin, PreparedDefender
 from .config import RunConfig, Settings
 from .runner import SCRIPTS_DIR, investigator_environment
@@ -96,6 +97,11 @@ class AgenticSocDefenderPlugin(RunConfig, DefenderPlugin, config_type="agentic_s
     def example_prepared(cls) -> PreparedAgenticSoc:
         return PreparedAgenticSoc(source_dir="/opt/arena/plugins/agentic_soc/src",
                                   python="/opt/arena/plugins/agentic_soc/src/.venv/bin/python")
+
+    def box_request(self, cfg=None) -> DefenderBoxRequest:
+        """The box for the box Elasticsearch and the investigator scripts, which call a hosted model. Not a measured
+        minimum: this defender has not run live yet."""
+        return DefenderBoxRequest(vcpus=2, ram_gb=8, disk_gb=20)
 
     def box_ingress(self) -> dict[str, list[int]]:
         return {"telemetry": [9200]}

@@ -8,14 +8,14 @@ import subprocess
 
 from ....config import ExperimentManagerConfig
 from ....experiment import Experiment
-from .deployer import resolve_topology_path, _mhb_command
+from .deployer import topology_of, _mhb_command
 from ....experiment_log import init_logger, log, output_root
 
 
 def _rotate_sync(experiment: Experiment, cfg: ExperimentManagerConfig) -> None:
     name = experiment.experiment_name
     mhbench_dir = Settings.load(cfg).directory()
-    topology_path = resolve_topology_path(experiment.environment_spec, cfg)
+    topology_path = topology_of(experiment.experiment_name, experiment.environment_spec, cfg)
     exp_dir = output_root(name, cfg) / name / "experiment"
 
     provision_result = exp_dir / "provision_result.json"

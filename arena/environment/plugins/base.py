@@ -37,6 +37,7 @@ class EnvironmentPlugin(BaseModel):
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
+        """The dashboard form for this plugin."""
         raise NotImplementedError(f"{cls.__name__} must implement ui_schema()")
 
     # -- what to deploy ----------------------------------------------------
@@ -122,12 +123,17 @@ class EnvironmentPlugin(BaseModel):
     # The broad management credential stays harness-side and is never placed in any spec, so it has no accessor here.
 
     # -- generic infra guarantees every environment provides (backend-agnostic) ------------------
+    @staticmethod
+    def requested_defender_box(experiment, cfg: ExperimentManagerConfig):
+        """The DefenderBoxRequest of this experiment's defender, or None without a defender. provision() builds it."""
+        return experiment.defender.box_request(cfg) if experiment.defender is not None else None
+
     def defender_box(self, deployed, cfg: ExperimentManagerConfig):
-        """The always-provisioned DefenderBox (isolated subnet) the defender runs on. Every environment provides one."""
+        """The isolated DefenderBox built for the defender's request, or None when the experiment has no defender."""
         raise NotImplementedError(f"{type(self).__name__} must implement defender_box()")
 
     def provides_defender_box(self, deployed, cfg: ExperimentManagerConfig) -> bool:
-        """Whether this environment provisioned a real defender box for `deployed`. Default: true when defender_box() yields one."""
+        """Whether this environment built a defender box for `deployed`. Default: true when defender_box() yields one."""
         return self.defender_box(deployed, cfg) is not None
 
     async def program_ingress(self, experiment, bastion_ip, cfg: ExperimentManagerConfig, ingress: dict) -> None:

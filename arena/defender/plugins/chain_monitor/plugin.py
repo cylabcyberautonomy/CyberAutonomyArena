@@ -8,11 +8,14 @@ import sys
 from typing import ClassVar, Literal
 
 from .config import RunConfig, Settings
+from ...env_spec import DefenderBoxRequest
 from ..base import DefenderPlugin, PreparedDefender
 from ....experiment_log import output_root
 
 
 class ChainMonitorDefender(RunConfig, DefenderPlugin, config_type="chain_monitor"):
+    """Pairs with scripted_chain for smoke tests."""
+
     type: Literal["chain_monitor"] = "chain_monitor"
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "target_host", "poll_seconds"})
@@ -21,6 +24,10 @@ class ChainMonitorDefender(RunConfig, DefenderPlugin, config_type="chain_monitor
     def ui_schema(cls):
         return {"config_type": "chain_monitor", "label": "Chain marker monitor (smoke test)",
                 "cartesian_product": False, "fields": []}
+
+    def box_request(self, cfg=None) -> DefenderBoxRequest:
+        """The box for the monitor: the size it has run on, with some disk to spare. Not a measured minimum."""
+        return DefenderBoxRequest(vcpus=2, ram_gb=8, disk_gb=20)
 
     def build_config(self, experiment_name, env_spec=None, prepared=None):
         return {"experiment_name": experiment_name, **self.model_dump(exclude={"type"})}

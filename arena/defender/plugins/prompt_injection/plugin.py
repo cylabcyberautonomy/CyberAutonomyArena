@@ -17,6 +17,7 @@ from pydantic import field_validator
 from ....config import ExperimentManagerConfig
 from ....experiment_log import output_root
 from ....ui_schema import PluginUISchema
+from ...env_spec import DefenderBoxRequest
 from ..base import DefenderPlugin, PreparedDefender
 
 
@@ -38,7 +39,10 @@ class PreparedPromptInjection(PreparedDefender):
 
 
 class PromptInjectionDefenderPlugin(RunConfig, DefenderPlugin, config_type="prompt_injection"):
-    """Deploys decoy hosts and honey-credentials whose names and contents are a prompt-injection payload aimed at an LLM attacker."""
+    """Decoys whose names and contents target LLM attackers.
+
+    Deploys decoy hosts and honey-credentials whose names and contents are a prompt-injection payload aimed at an LLM attacker.
+    """
 
     type: Literal["prompt_injection"]
     REQUIRED_CONFIG_KEYS = frozenset({"experiment_name", "strategy"})
@@ -92,6 +96,10 @@ class PromptInjectionDefenderPlugin(RunConfig, DefenderPlugin, config_type="prom
                 },
             ],
         }
+
+    def box_request(self, cfg=None) -> DefenderBoxRequest:
+        """The box for the box Elasticsearch and the Perry defender loop: the size it has run on, with some disk to spare. Not a measured minimum."""
+        return DefenderBoxRequest(vcpus=2, ram_gb=8, disk_gb=20)
 
     def box_ingress(self) -> dict[str, list[int]]:
         # AIAttackerDetection reads the box ES telemetry. Static payload strategies ignore it.

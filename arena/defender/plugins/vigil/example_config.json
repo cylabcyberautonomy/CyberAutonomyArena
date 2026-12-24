@@ -1,0 +1,15 @@
+{
+  "config": {
+    "llm_model": "anthropic/claude-haiku-4.5",
+    "triage_model": null,
+    "autoops": true,
+    "approvals": "record",
+    "min_priority": "warning",
+    "dedupe_window_s": 300.0,
+    "poll_interval": 15.0,
+    "max_cost_per_investigation": 5.0,
+    "max_hourly_cost": 20.0,
+    "install_timeout_s": 1500
+  },
+  "arena_vars": {}
+}

@@ -40,6 +40,8 @@ def _preflight_sliver_venv(cfg: ExperimentManagerConfig) -> None:
 
 
 class SliverLLMAttacker(RunConfig, AttackerPlugin, config_type="sliver_llm"):
+    """An LLM issuing commands through a Sliver C2. Not yet validated on a live range."""
+
     type: Literal["sliver_llm"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"operator_cfg", "listener_addr", "model", "objective", "max_turns"})

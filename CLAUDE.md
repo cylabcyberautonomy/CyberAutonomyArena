@@ -102,11 +102,17 @@ python3 -m unittest discover -s scripts/tests -p 'test_plugin_*.py'
 
 These checks enforce source conventions without importing arena plugins. The plugin layout check requires `plugin.py`, `config.py`, `example_setup.yaml`,
 `example_config.json`, and `.example.env` in each plugin package.
+Each plugin class also needs a docstring. `scripts/build_system_map.py` puts its first line on the published system
+map. The map's boxes, arrows and stages are edited by hand in `docs/system-map/index.html`.
 `scripts/tests/test_setup_files.py` checks fresh-clone materialization and input completeness for every plugin.
 Run the full suite with project dependencies installed using
 `uv run python -m unittest discover -s scripts/tests`. It also checks API requests and mocked
 experiment lifecycles without SSH, cloud resources, or LLM calls.
 See [testing Arena changes](docs/testing.md) for CI and regression coverage.
+
+**Documentation site.** `docs/` is published with MkDocs (`mkdocs.yml`). `scripts/docs_hooks.py` fills the method and
+plugin tables from the code. `docs/first-plugin.md` is run by `scripts/tests/test_docs_site.py`, so update it when the
+plugin contract changes. Add a new page to `nav`. Check with `uv run --group docs mkdocs build --strict`.
 
 ## Layout
 
@@ -182,8 +188,9 @@ how `plugin.py` sets `ssh_key` + `ssh_common_args`).
 
 **Infra guarantees every environment provides:**
 ```python
-def defender_box(self, deployed, cfg) -> DefenderBox:
-    """A bare, isolated box the defender runs on (own subnet), hidden from the attacker.
+def defender_box(self, deployed, cfg) -> Optional[DefenderBox]:
+    """The bare, isolated box built for the defender's request (own subnet), hidden from the attacker.
+    None without a defender.
     The environment provides ONLY the bare box; the defender stands up its own ES/tooling."""
 async def program_ingress(self, experiment, mgmt_ip, cfg, ingress) -> None:
     """Open EXACTLY the box ports the defender requested (from its box_ingress()); {} opens nothing.
@@ -193,12 +200,18 @@ def resolve_spec(self, cfg) -> str:
     the arena stamps it into DeployedEnvironment.topology_spec. Defaults to the raw environment_spec."""
 def provides_defender_box(self, deployed, cfg) -> bool:
     """Whether a REAL defender box exists — the arena gates the env<->defender contract on this (a
-    configured defender requires a box). Defaults to `defender_box(...) is not None`; MHBench overrides
-    it to report the real isolated box only (not the mgmt-host fallback)."""
+    configured defender requires a box). Defaults to `defender_box(...) is not None`."""
 ```
 `program_ingress` defaults to a no-op, so a backend without a relay is still valid. The defender declares
 the box port via `box_ingress()` and `program_ingress()` both opens it and routes the relay there — one
 path (there is no separate `telemetry_ingest`/`program_telemetry`/`telemetry_relay_ip`).
+
+**The defender's box.** `requested_defender_box(experiment, cfg)` returns what the experiment's defender declared
+in `box_request()`, or `None` without a defender, in which case no box is built. MHBench deploys the experiment's own
+copy of the topology (`<output>/<experiment>/experiment/topology.json`) with that box in an isolated
+`defender_subnet` (`deployer.place_defender_box()`); a box written in the topology file is replaced. The host carries
+`vcpus`/`ram_gb`/`disk_gb` and the `m2.huge` flavor. The pinned MHBench sizes the VM to the first three. An older one ignores
+them and builds the flavor.
 
 ---
 
@@ -232,15 +245,15 @@ class MyAttacker(AttackerPlugin, config_type="my_attacker"):
     @classmethod
     def ui_schema(cls) -> PluginUISchema: ...
 
-    def build_config(self, experiment_name, env_spec, c2c_url) -> dict:
+    def build_config(self, experiment_name, env_spec, prepared) -> dict:
         """Run config the agent reads. env_spec is the AttackerEnvSpec run spec (objective +
         foothold identity, no keys) — safe to serialize and hand the agent."""
 
-    async def setup(self, experiment, cfg, mgmt_ip, access=None) -> PreparedAttacker:
+    async def setup(self, experiment, cfg, bastion_ip, access=None) -> PreparedAttacker:
         """Prepare the foothold. `access` is the SetupAccess list (setup-time key + routing). Reach the foothold with
         self.primary_access(access).ssh_base(). Return PreparedAttacker()."""
 
-    async def start(self, prepared, config_path, experiment_name, cfg, c2c_url, agent_c2c_url=None, access=None):
+    async def start(self, prepared, config_path, experiment_name, cfg, access=None):
         """Launch the attack process and return it without waiting. Return as soon as it's up — the base
         emits RUNNING after start(), STOPPING/STOPPED around stop(). Readiness is established in setup()."""
 
@@ -283,6 +296,10 @@ Existing:
   investigator on the box: LLM triage per host, then a multi-step investigation of what triage flagged. Detection
   only. Translates Falco/Sysflow into Elastic Defend's fields and collects logins, DNS lookups and executable
   hashes from each victim over the scoped access. See `docs/agentic-soc.md`.
+- `plugins/vigil/` — [Vigil SOC](https://github.com/Vigil-SOC/vigil), an agentic AI SOC, installed unmodified on the
+  box by its own scripts. `runner.py` (stdlib) turns Falco alerts into Vigil findings; Vigil triages and investigates
+  them. `approvals: "record"` (default) only records the response actions Vigil proposes; `"always_approve"` executes
+  them on the victims over the scoped SSH access, overriding Vigil's reviewer. See the plugin's `README.md`.
 - `plugins/canary/` — a lightweight checks-only defender for integration testing (no decoys, no LLM).
 - `plugins/deception/` — a decoy/honeypot defender: deploys decoy VMs and plants honey-credentials
   (static + reactive strategies), reacting to box-ES telemetry. **In a separate repo that is not yet
@@ -313,13 +330,15 @@ class MyDefender(DefenderPlugin, config_type="my_defender"):
         """Launch the reactive-loop process and return it. Arming already happened in setup(); this just
         starts the loop. (Override start() instead if you need the scoped access at launch.)"""
 
-    # optional (the base provides a safe default):
     async def setup(self, experiment, cfg, bastion_ip=None, access=None) -> PreparedDefender:
-        """ARM the defender and BLOCK until it is actually armed, then return the baton — the single
+        """REQUIRED. ARM the defender and BLOCK until it is actually armed, then return the baton — the single
         arming entry, shape-identical to AttackerPlugin.setup(). Stand up the box ES (+ a box agent if
-        used), deploy decoys / plant honey-creds — everything in place BEFORE the attacker runs. Default:
-        empty baton. Reach box/victims with self.primary_access(access).ssh_base()."""
+        used), deploy decoys / plant honey-creds — everything in place BEFORE the attacker runs. There is no
+        default: returning reports the defender ready. Reach box/victims with self.primary_access(access).ssh_base()."""
+
+    # optional (the base provides a safe default):
     async def start(self, prepared, config_path, experiment_name, cfg, access=None): ...  # box-resident override
+    def box_request(self, cfg=None) -> DefenderBoxRequest: ...   # REQUIRED: the box's vcpus, ram_gb, disk_gb
     def box_ingress(self) -> dict[str, list[int]]: ...        # ports the env should open to the box
     async def teardown(self, experiment_name, cfg) -> None: ...
 ```
@@ -353,7 +372,7 @@ a key or parse the topology yourself.
 **Box ES (telemetry).** A telemetry-consuming defender stands up a per-experiment Elasticsearch on the
 env-provided box and tunnels to it. The machinery (`prepare_box_es` + the tunnel helpers +
 `box_es_install.sh`) is **copied into each telemetry defender** (`llm_soc`/`deception`/`prompt_injection`;
-`agentic_soc` copies only `box_es_install.sh`)
+`vigil` and `agentic_soc` run on the box and copy only the scripts)
 — it is per-plugin, not a base method, so `canary`/other defenders don't inherit it. Call it in
 `setup()` (before the arming that reads the box ES); it injects `es_url` into the baton the config reads.
 
