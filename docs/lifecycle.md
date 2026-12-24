@@ -67,7 +67,6 @@ anything that went wrong in `violations`.
 | The attacker is ready and the defender is running immediately before the attack starts | The attack never starts |
 | The defender runs until the attack is over | The attack is stopped and the attempt fails |
 | The attacker ends with a known exit code | The attempt fails |
-| Whatever a plugin leaves on its VM is removed after its `teardown()`: programs, also detached ones, and containers (`arena/plugin_leftovers.py`) | What was left is named in `worker.log`. If it survives, the run ends as `Error` |
 | Both sides stop, all logs are copied, and the cloud lists nothing left of the range | The run ends as `Error`, with its results kept |
 | Every milestone was reached, in order | The run ends as `Error`, with its results kept |
 
@@ -79,7 +78,8 @@ The code cannot establish these:
 
 - whether `setup()` tells the truth about being armed, or an attacker that exits normally did useful work;
 - whether a plugin's external code met a problem that it did not report;
-- whether a plugin left a new system service, or a program on another machine. Those go when the machines are deleted;
+- whether a plugin's `teardown()` stopped everything it started. What it missed goes when the machines are deleted, so
+  with `teardown: false` it keeps running;
 - whether MHBench emptied the logs of a host that became unreachable between the key check and the log reset.
 
 ## Defender readiness — armed in `setup()`

@@ -1,7 +1,6 @@
 """Mistakes in plugin code that the arena cannot refuse while it runs, checked for every plugin.
 
-arena/plugin_leftovers.py already removes what a plugin leaves on its VM. These rules cover what it cannot see:
-an error the plugin hides, a command that finds itself, and a hook the arena never calls.
+These rules cover an error the plugin hides, a command that finds itself, and a hook the arena never calls.
 Each was first found by reading a plugin. To fix a report, follow the text it prints.
 """
 import ast
