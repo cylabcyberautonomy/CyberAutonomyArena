@@ -24,7 +24,7 @@ def new_defender_state(objective, box, hosts, subnets):
         "detections": [],
         "decoys": [],
         "honey": [],
-        "objective_met": False,
+        "objective_met": None,
         "last_stdout": "",
         "last_stderr": "",
     }

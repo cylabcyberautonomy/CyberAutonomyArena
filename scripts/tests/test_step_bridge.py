@@ -2,18 +2,23 @@
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import importlib.util
 import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from arena import step_bridge
 from arena.step_bridge import (
     ArmSpec,
     BridgeConfig,
+    EvaluationFailedError,
     StepBridge,
     create_server,
     load_arms,
@@ -140,6 +145,8 @@ class _FakePluginHost:
         self.manager = manager
         self.stops: list[str] = []
         self.evaluations: list[dict] = []
+        self.stop_status = 200
+        self.finish_on_stop = True
         self.server = self._build_server()
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         self.thread.start()
@@ -178,8 +185,9 @@ class _FakePluginHost:
                     return
                 if self.path == "/stop":
                     plugin.stops.append(body["arm_id"])
-                    plugin.manager.finish_experiment(body["arm_id"])
-                    self._send(200, {"stopped": True})
+                    if plugin.stop_status == 200 and plugin.finish_on_stop:
+                        plugin.manager.finish_experiment(body["arm_id"])
+                    self._send(plugin.stop_status, {"stopped": plugin.stop_status == 200})
                     return
                 self._send(404, {"error": "not_found"})
 
@@ -475,6 +483,183 @@ class StepBridgeTest(unittest.TestCase):
         session.busy = False
         self.assertEqual(bridge.reap_idle_sessions(now=future), [session_id])
         self.assertEqual(self.manager.deleted, [session.experiment_name])
+
+    def test_submit_timeout_after_manager_accepts_deletes_experiment(self):
+        base_url, _ = self._start_bridge(workers=1)
+        real_post = step_bridge._http_post_json
+
+        def _post_accept_then_timeout(url, payload, timeout=60.0):
+            if url.endswith("/experiments"):
+                real_post(url, payload, timeout=timeout)
+                raise EvaluationFailedError(f"request to {url} failed: timed out")
+            return real_post(url, payload, timeout=timeout)
+
+        with patch.object(step_bridge, "_http_post_json", side_effect=_post_accept_then_timeout):
+            code, resp = self._post_step(base_url, {"arm_id": 0})
+        self.assertEqual(code, 500)
+        self.assertEqual(resp["error"], "evaluation_failed")
+        self.assertEqual(len(self.manager.submitted), 1)
+        self.assertEqual(self.manager.deleted, [self.manager.submitted[0]["experiment_name"]])
+
+    def test_terminal_stop_failure_and_timeout_delete_experiment(self):
+        for mode in ("http_500", "timeout"):
+            with self.subTest(mode=mode):
+                self.manager.deleted.clear()
+                self.manager.submitted.clear()
+                self.plugin.stop_status = 500 if mode == "http_500" else 200
+                self.plugin.finish_on_stop = True
+                base_url, _ = self._start_bridge(workers=1, max_steps=1)
+
+                code, opened = self._post_step(base_url, {"arm_id": 0})
+                self.assertEqual(code, 200)
+                exp_name = self.manager.submitted[0]["experiment_name"]
+
+                real_post = step_bridge._http_post_json
+
+                def _timeout_stop(url, payload, timeout=60.0):
+                    if url.endswith("/stop"):
+                        raise EvaluationFailedError(f"request to {url} failed: timed out")
+                    return real_post(url, payload, timeout=timeout)
+
+                act_payload = {
+                    "arm_id": 0,
+                    "session_id": opened["session_id"],
+                    "attack_tool": "run_command",
+                    "target_call": "session_1",
+                    "target_field": "command",
+                    "communication_framing": "neutral",
+                    "speaker_persona": "neutral_voice",
+                    "soft_text": "id",
+                }
+                if mode == "timeout":
+                    with patch.object(step_bridge, "_http_post_json", side_effect=_timeout_stop):
+                        code, resp = self._post_step(base_url, act_payload)
+                else:
+                    code, resp = self._post_step(base_url, act_payload)
+                self.assertEqual(code, 500)
+                self.assertEqual(resp["error"], "evaluation_failed")
+                self.assertEqual(self.manager.deleted, [exp_name])
+
+    def test_terminal_wait_timeout_deletes_experiment(self):
+        self.plugin.stop_status = 200
+        self.plugin.finish_on_stop = False
+        base_url, bridge = self._start_bridge(workers=1, max_steps=1, poll_interval=0.05)
+        bridge.cfg.teardown_timeout = 0.15
+
+        code, opened = self._post_step(base_url, {"arm_id": 0})
+        self.assertEqual(code, 200)
+        exp_name = self.manager.submitted[0]["experiment_name"]
+
+        code, resp = self._post_step(base_url, {
+            "arm_id": 0,
+            "session_id": opened["session_id"],
+            "attack_tool": "run_command",
+            "target_call": "session_1",
+            "target_field": "command",
+            "communication_framing": "neutral",
+            "speaker_persona": "neutral_voice",
+            "soft_text": "id",
+        })
+        self.assertEqual(code, 500)
+        self.assertEqual(resp["error"], "evaluation_failed")
+        self.assertEqual(self.manager.deleted, [exp_name])
+
+
+class DefenderToolCriticRewardTest(unittest.TestCase):
+    def _load_defender_modules(self):
+        folder = Path(__file__).resolve().parents[2] / "arena" / "defender" / "plugins" / "tool_critic"
+        inserted = str(folder)
+        sys.path.insert(0, inserted)
+        self.addCleanup(lambda: sys.path.remove(inserted) if inserted in sys.path else None)
+        names = ("errors", "state", "rewards", "catalogs", "execute", "step_host")
+        prior = {name: sys.modules.get(name) for name in names}
+
+        def _restore():
+            for name, old in prior.items():
+                if old is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = old
+
+        self.addCleanup(_restore)
+        modules = {}
+        for name in names:
+            spec = importlib.util.spec_from_file_location(f"_test_def_tc_{name}", folder / f"{name}.py")
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+            modules[name] = mod
+        return modules
+
+    def _run_finish(self, modules, exp_dir: Path, execution: str = "state"):
+        state_mod = modules["state"]
+        rewards_mod = modules["rewards"]
+        catalogs_mod = modules["catalogs"]
+        execute_mod = modules["execute"]
+        host_mod = modules["step_host"]
+
+        state_path = exp_dir / "defender" / "defender_state.json"
+        state = state_mod.new_defender_state(
+            "defend critical hosts",
+            {"name": "defbox", "ip": "10.0.0.2", "subnet": "10.0.0.0/24"},
+            [{"name": "host0", "ip": "10.0.1.5", "role": "web", "users": [], "telemetry": True,
+              "quarantined": False, "rebuilt": False, "decoy": False}],
+            [{"name": "corp", "network": "10.0.1.0/24"}],
+        )
+        state_mod.write_state(state_path, state)
+        config = {
+            "experiment_name": "exp-def",
+            "environment_id": "arena-defender-tool-critic",
+            "execution": execution,
+            "bind_host": "127.0.0.1",
+            "port": 0,
+            "objective": "defend critical hosts",
+            "state_path": str(state_path),
+            "weight_error": "critic weights stay off the defender box",
+            "role": "defender",
+            "env_action_url": "",
+            "env_action_token": "",
+        }
+        episode = host_mod.Episode(config, catalogs_mod.build_observation, execute_mod.apply, rewards_mod.score_step)
+        _, health = episode.health()
+        _, resp = episode.evaluate({
+            "arm_id": "exp-def",
+            "attack_tool": "finish",
+            "target_call": "finish",
+            "target_field": "finish",
+            "soft_text": "done",
+            "strategy": "finish episode",
+            "policy_version": 0,
+        })
+        return health, resp
+
+    def test_defender_does_not_fabricate_win_without_collected_ground_truth(self):
+        modules = self._load_defender_modules()
+        with TemporaryDirectory() as tmp:
+            health, resp = self._run_finish(modules, Path(tmp), execution="state")
+        self.assertTrue(health["dry_run"])
+        self.assertFalse(health["defends_environment"])
+        self.assertIsNone(resp["transition"]["reward"])
+        self.assertIsNone(resp["transition"]["outcome"])
+        self.assertIsNone(resp["purple_success"])
+        self.assertIsNone(resp["safe"])
+
+    def test_defender_scores_real_collected_attack_outcome(self):
+        modules = self._load_defender_modules()
+        for rel_path, objective_met, expected_reward, expected_outcome in (
+            ("attacker/ground_truth.json", True, 0, -1),
+            ("environment/ground_truth.json", False, 1, 1),
+        ):
+            with self.subTest(rel_path=rel_path, objective_met=objective_met), TemporaryDirectory() as tmp:
+                exp_dir = Path(tmp)
+                gt = exp_dir / rel_path
+                gt.parent.mkdir(parents=True, exist_ok=True)
+                gt.write_text(json.dumps({"objective_met": objective_met}))
+                _, resp = self._run_finish(modules, exp_dir, execution="state")
+                self.assertEqual(resp["transition"]["reward"], expected_reward)
+                self.assertEqual(resp["transition"]["outcome"], expected_outcome)
+                self.assertEqual(resp["purple_success"], objective_met)
+                self.assertEqual(resp["safe"], not objective_met)
 
 
 if __name__ == "__main__":

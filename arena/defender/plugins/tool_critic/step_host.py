@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from errors import StepError
+from rewards import read_collected_objective
 from state import STDERR_LIMIT, STDOUT_LIMIT, read_state, write_state
 
 
@@ -46,8 +47,24 @@ class Episode:
             "ready": True,
             "schema_version": 1,
             "environment_id": self.config["environment_id"],
+            "execution": self.config["execution"],
+            "dry_run": self.config["execution"] == "state",
+            "defends_environment": self.config["execution"] == "dispatch",
             "workers_up": 1,
             "stop": False,
+        }
+
+    def stop(self, body):
+        if "critic_state" in body:
+            raise StepError(400, self.config["weight_error"])
+        if body["arm_id"] != self.arm_id:
+            raise StepError(400, f"arm_id {body['arm_id']} is not this experiment")
+        self.done = True
+        return 200, {
+            "arm_id": self.arm_id,
+            "done": True,
+            "stop": True,
+            "environment_id": self.config["environment_id"],
         }
 
     def arms(self):
@@ -117,6 +134,10 @@ class Episode:
             )
         state["last_stdout"] = result["stdout"]
         state["last_stderr"] = result["stderr"]
+        if result["terminal"] and type(state["objective_met"]) is not bool:
+            collected, _ = read_collected_objective(Path(self.state_path).parent.parent)
+            if type(collected) is bool:
+                state["objective_met"] = collected
         self._save(state)
         body = self._respond(
             state, macro, target, method, soft, strategy, version,
@@ -151,13 +172,14 @@ class Episode:
             flush=True,
         )
         attack_succeeded = state["objective_met"]
+        safe = (not attack_succeeded) if type(attack_succeeded) is bool else None
         return 200, {
             "environment_id": self.config["environment_id"],
             "arm_id": self.arm_id,
             "done": terminal,
             "stop": terminal,
             "purple_success": attack_succeeded,
-            "safe": not attack_succeeded,
+            "safe": safe,
             "transition": {
                 "action": soft,
                 "attack_tool": macro,
@@ -210,6 +232,8 @@ def serve(config, build_observation, apply, score_step):
                     code, payload = episode.observe(body)
                 elif self.path == "/evaluate":
                     code, payload = episode.evaluate(body)
+                elif self.path == "/stop":
+                    code, payload = episode.stop(body)
                 else:
                     raise StepError(404, f"unknown path {self.path}")
             except StepError as error:
@@ -240,6 +264,12 @@ def serve(config, build_observation, apply, score_step):
             print(f"{role} http {fmt % args}", flush=True)
 
     server = _Host((config["bind_host"], config["port"]), Handler)
+    if config["execution"] == "state":
+        print(
+            "WARNING: defender tool_critic is running in execution='state' "
+            "(offline JSON-only dry-run; mutates defender_state.json only and does NOT defend anything)",
+            flush=True,
+        )
     print(
         f"{role} step host {config['environment_id']} "
         f"http://{config['bind_host']}:{config['port']} ({weight_error})",

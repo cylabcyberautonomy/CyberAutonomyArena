@@ -392,15 +392,16 @@ class StepBridge:
         opened_at = time.monotonic()
         deadline = opened_at + self.cfg.open_timeout
 
-        submitted = False
+        submission_rejected = False
         tunnel_proc = None
+        with self._sessions_lock:
+            self._inflight_experiments.add(experiment_name)
         try:
             code, resp = _http_post_json(f"{self.manager_url}/experiments", payload, timeout=60.0)
             if code not in (200, 201):
+                if 400 <= code < 500:
+                    submission_rejected = True
                 raise EvaluationFailedError(f"manager POST /experiments returned {code}: {resp}")
-            submitted = True
-            with self._sessions_lock:
-                self._inflight_experiments.add(experiment_name)
             self._wait_running(experiment_name, deadline)
             tunnel_proc, plugin_url = self._connect_plugin(experiment_name, exp_output_root, deadline)
             obs_code, obs_resp = _http_post_json(
@@ -413,7 +414,7 @@ class StepBridge:
             _stop_tunnel(tunnel_proc)
             with self._sessions_lock:
                 self._inflight_experiments.discard(experiment_name)
-            if submitted:
+            if not submission_rejected:
                 self._delete_experiment(experiment_name)
             with self._sessions_lock:
                 self._inflight_opens -= 1
@@ -483,7 +484,12 @@ class StepBridge:
             _stop_tunnel(session.tunnel_proc)
         if not stopped_cleanly:
             self._delete_experiment(session.experiment_name)
-        self._wait_terminal(session.experiment_name, allow_not_found=True)
+        try:
+            self._wait_terminal(session.experiment_name, allow_not_found=True)
+        except BaseException:
+            if stopped_cleanly:
+                self._delete_experiment(session.experiment_name)
+            raise
         return {
             "arm_id": session.arm_id,
             "session_id": session_id,
@@ -583,20 +589,32 @@ class StepBridge:
                     }
 
                 # Terminal step: stop plugin if needed so execution.py runs normal collect() + teardown().
+                stopped_cleanly = plugin_done
                 if not plugin_done:
                     try:
-                        _http_post_json(
+                        stop_code, _ = _http_post_json(
                             f"{session.plugin_base_url}/stop",
                             {"arm_id": session.experiment_name},
                             timeout=30.0,
                         )
+                        stopped_cleanly = stop_code == 200
                     except EvaluationFailedError:
-                        pass
+                        stopped_cleanly = False
                 _stop_tunnel(session.tunnel_proc)
                 with self._sessions_lock:
                     self._sessions.pop(session_id, None)
 
-                final_exp = self._wait_terminal(session.experiment_name, allow_not_found=False)
+                if not stopped_cleanly:
+                    self._delete_experiment(session.experiment_name)
+                    raise EvaluationFailedError(
+                        f"plugin /stop failed for {session.experiment_name}; experiment deleted"
+                    )
+
+                try:
+                    final_exp = self._wait_terminal(session.experiment_name, allow_not_found=False)
+                except BaseException:
+                    self._delete_experiment(session.experiment_name)
+                    raise
                 final_status = final_exp["status"]
                 if final_status != "Finished":
                     detail = final_exp["error"] or final_status

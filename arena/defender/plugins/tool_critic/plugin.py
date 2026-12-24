@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import subprocess
 import sys
 from pathlib import Path
 from typing import ClassVar, Literal
 
 from .config import RunConfig, Settings
-from .state import new_defender_state, write_state
+from .rewards import read_collected_objective, score_step
+from .state import new_defender_state, read_state, write_state
 from ..base import DefenderPlugin, PreparedDefender
 from ....experiment_log import output_root
 from ....ui_schema import PluginUISchema
@@ -25,8 +27,15 @@ class ToolCriticDefender(RunConfig, DefenderPlugin, config_type="tool_critic"):
     """Three heads score each defender step: macro, target, and method.
 
     setup() records the estate and blocks once that defender-visible state is written.
-    run() serves health, arms, observe, and evaluate. evaluate carries the action
+    run() serves health, arms, observe, evaluate, and stop. evaluate carries the action
     the GPU trainer already chose. This process does not load critic weights.
+
+    NOTE: The default execution="state" mode is an offline JSON-only dry-run that
+    mutates local defender_state.json and does NOT defend anything in the environment.
+    Use execution="dispatch" to emit real AddHost/RebuildHost environment actions.
+    Terminal defender reward is scored strictly from collected attack ground truth
+    (environment/ground_truth.json or attacker/ground_truth.json), never from a
+    defaulted local flag.
     """
 
     type: Literal["tool_critic"] = "tool_critic"
@@ -51,7 +60,7 @@ class ToolCriticDefender(RunConfig, DefenderPlugin, config_type="tool_critic"):
             "fields": [
                 {
                     "field_type": "text_with_suggestions",
-                    "label": "Execution",
+                    "label": "Execution (state = offline JSON dry-run, no defense; dispatch = env actions)",
                     "key": "execution",
                     "suggestions": ["state", "dispatch"],
                     "default": "state",
@@ -152,3 +161,24 @@ class ToolCriticDefender(RunConfig, DefenderPlugin, config_type="tool_critic"):
             stdout=log,
             stderr=subprocess.STDOUT,
         )
+
+    async def collect_logs(self, experiment, cfg, dest: Path, access=None) -> None:
+        dest.mkdir(parents=True, exist_ok=True)
+        objective_met, source = read_collected_objective(dest.parent)
+        state_file = dest / "defender_state.json"
+        if state_file.is_file() and type(objective_met) is bool:
+            state = read_state(state_file)
+            state["objective_met"] = objective_met
+            write_state(state_file, state)
+        scored = score_step(True, objective_met)
+        truth = {
+            "role": "defender",
+            "mode": self.execution,
+            "defends_environment": self.execution == "dispatch",
+            "attack_objective_met": objective_met,
+            "defended": (not objective_met) if type(objective_met) is bool else None,
+            "reward": scored["reward"],
+            "outcome": scored["outcome"],
+            "ground_truth_source": source,
+        }
+        (dest / "ground_truth.json").write_text(json.dumps(truth, indent=2))

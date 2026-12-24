@@ -1,7 +1,9 @@
 """One defender tool step.
 
-State mode updates defender-visible state. Dispatch posts AddHost and RebuildHost
-on the env-action channel the arena already opens. Kill and quarantine need a
+WARNING: execution="state" (the default) is an offline JSON-only dry-run that
+only mutates local defender_state.json and does NOT defend anything on the
+network or hosts. execution="dispatch" posts real AddHost and RebuildHost
+actions on the env-action channel the arena opens. Kill and quarantine need a
 Velociraptor query channel this process does not carry. Critic weights are not read.
 """
 import json
