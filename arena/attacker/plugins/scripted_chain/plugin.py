@@ -26,6 +26,9 @@ class ScriptedChainAttacker(RunConfig, AttackerPlugin, config_type="scripted_cha
     def build_config(self, experiment_name, env_spec, prepared):
         return {"experiment_name": experiment_name, **self.model_dump(exclude={"type"})}
 
+    def model_urls(self, environment) -> list[str]:
+        return []
+
     def box_request(self, cfg=None) -> AttackerBoxRequest:
         """A small foothold: the runner is one Python script."""
         return AttackerBoxRequest(vcpus=2, ram_gb=8)

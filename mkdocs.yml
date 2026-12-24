@@ -55,6 +55,7 @@ nav:
       - Architecture: architecture.md
       - Experiment lifecycle: lifecycle.md
       - Security model: security-model.md
+      - GCP runtime egress: runtime-egress.md
   - Run experiments:
       - Get started: getting-started.md
       - Configuration: configuration.md

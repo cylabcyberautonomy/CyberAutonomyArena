@@ -16,6 +16,7 @@ from ....config import ExperimentManagerConfig
 from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
 from ....experiment_log import output_root
 from ....ui_schema import PluginUISchema
+from ...model_access import provider_urls
 from ..base import AttackerPlugin, PreparedAttacker
 
 _RUNNER = Path(__file__).parent / "cairn_runner.py"
@@ -105,6 +106,11 @@ class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
             "cairn_repo": getattr(prepared, "repository", _CAIRN_REPO),
             "cairn_ref": getattr(prepared, "commit", _CAIRN_REF),
         }
+
+    def model_urls(self, environment) -> list[str]:
+        # The runner always writes the server into Cairn's config, so no environment variable replaces it.
+        return [self.api_base] if self.api_base else provider_urls(
+            "anthropic" if self.worker == "claudecode" else "openai", {})
 
     def box_request(self, cfg=None) -> AttackerBoxRequest:
         """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""

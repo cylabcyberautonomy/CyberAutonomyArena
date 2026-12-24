@@ -59,7 +59,8 @@ class EnvironmentPlugin(BaseModel):
                 required=("ui_schema", "resolve_spec", "list_specs", "capacity", "provision", "configure", "collect",
                           "teardown", "leftovers", "attacker_spec", "attacker_setup_access", "attacker_credential",
                           "defender_spec", "defender_setup_access", "defender_credential", "defender_box",
-                          "program_ingress"),
+                          "program_ingress",
+                          *(["attacker_destinations"] if cls.seal is not EnvironmentPlugin.seal else [])),
                 framework={"handle_env_request"})
             if problem:
                 cls._refused[config_type] = problem
@@ -108,6 +109,16 @@ class EnvironmentPlugin(BaseModel):
     async def collect(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> None:
         """Pull every host's logs into the experiment's output tree before teardown. Raise if a host's logs are missing."""
         raise NotImplementedError(f"{type(self).__name__} must implement collect()")
+
+    async def seal(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> None:
+        """Apply runtime isolation after setup and before attacker execution; failure aborts the run."""
+        return None
+
+    def attacker_destinations(self, cfg: ExperimentManagerConfig) -> Optional[list[dict]]:
+        """What seal() lets the attacker reach outside the range, as {"cidr", "ports"} entries. None: no restriction.
+
+        Required with seal(). The arena checks an AI attacker's model servers against it before anything is built."""
+        return None
 
     @classmethod
     async def clean_slate(cls, cfg: ExperimentManagerConfig) -> None:

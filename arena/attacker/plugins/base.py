@@ -154,6 +154,16 @@ class AttackerPlugin(BaseModel):
         """REQUIRED. The vCPUs and RAM of the foothold this attacker needs, and its disk if the image's own is too small."""
         raise NotImplementedError(f"{type(self).__name__} must implement box_request()")
 
+    def model_urls(self, environment: dict[str, str]) -> list[str]:
+        """The URLs of the AI model servers this attacker calls during the attack. [] when it uses no model.
+
+        environment: the variables from this plugin's .env. Asked only when the environment cuts off Internet access,
+        where an attacker that does not answer is refused, because it could lose its model during the attack."""
+        raise NotImplementedError(
+            f"runtime_egress cuts off Internet access during the attack, and {type(self).__name__} does not say which AI "
+            f"model servers it needs. Add model_urls(self, environment) to it in {type(self).__module__}, returning "
+            "their URLs, or [] if it uses no model")
+
     # FRAMEWORK — the arena calls these. Do NOT override.
 
     @classmethod
