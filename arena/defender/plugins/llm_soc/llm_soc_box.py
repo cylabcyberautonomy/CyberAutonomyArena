@@ -26,7 +26,7 @@ _BOX_PROCS: dict = {}
 
 
 class LLMSOCBoxDefenderPlugin(LLMSOCDefenderPlugin, config_type="llm_soc_box"):
-    """LLM-SOC defender whose detection engine runs ON the defender box."""
+    """LLM SOC with its detection engine on the defender box."""
 
     type: Literal["llm_soc_box"]
 

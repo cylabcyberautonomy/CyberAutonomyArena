@@ -1,4 +1,5 @@
 """Explicit environment config paths and concurrent workers on one installation."""
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from unittest.mock import patch
 import yaml
 
 from arena.config import ExperimentManagerConfig
+from arena.defender.env_spec import DefenderBoxRequest
 from arena.experiment import Experiment, ExperimentStatus
 from arena.remote import encode
 from arena import secret_environment as secrets
@@ -34,6 +36,10 @@ class EnvironmentConfigTest(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             deployed = None
+            experiment = SimpleNamespace(
+                experiment_name="later-request", environment_spec="topology.json",
+                attacker=None,
+                defender=SimpleNamespace(box_request=lambda cfg: DefenderBoxRequest(vcpus=2, ram_gb=8, disk_gb=20)))
             for request in ("provision", "inspect"):
                 env = root / request / "input.env"
                 env.parent.mkdir()
@@ -50,8 +56,9 @@ class EnvironmentConfigTest(unittest.TestCase):
                     result.parent.mkdir(parents=True)
                     result.write_text('{"mgmt_ip": "bastion"}')
                     with patch("subprocess.run", return_value=SimpleNamespace(returncode=0)):
-                        deployed, _ = deployer._provision_sync("later-request", "topology.json", None, cfg)
-                    self.assertEqual(deployed.topology_spec, "topology.json")
+                        deployed, _ = asyncio.run(deployer.provision_environment(experiment, None, cfg))
+                    self.assertEqual(deployed.topology_spec, str(deployer.experiment_topology_path("later-request", cfg)))
+                    self.assertEqual(deployed.spec, "topology")
                     secrets.cleanup()
                     self.assertFalse(settings.input_path("topology.json").exists())
                 else:

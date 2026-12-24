@@ -285,8 +285,8 @@ Choose either the Hydra file submission or the direct request format in one requ
 
 The existing `AttackerEnvSpec.box` and `DefenderEnvSpec.box` determine placement.
 Arena matches the assigned IP to exactly one scoped access entry. There is no
-management-host fallback for a missing defender box. MHBench checks required boxes
-before provisioning. No deployment selector is added to the runtime configuration.
+management-host fallback for a missing defender box. MHBench builds the box the defender
+declares (`box_request()`) into the experiment's own copy of the topology. No deployment selector is added to the runtime configuration.
 
 Arena sends an adapter bundle containing its code and installation resources to the
 VM. The VM worker prepares dependencies, runs setup, acknowledges readiness, and

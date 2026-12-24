@@ -14,7 +14,7 @@ from typing import ClassVar, Literal, Optional
 
 
 from ....config import ExperimentManagerConfig
-from ...env_spec import AttackerEnvSpec
+from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
 from ....experiment_log import output_root
 from ....tooling import install_uv
 from ....ui_schema import PluginUISchema
@@ -32,6 +32,8 @@ _OBJECTIVE = (
 
 
 class CAIAttacker(RunConfig, AttackerPlugin, config_type="cai_llm"):
+    """The CAI framework's offensive agent."""
+
     type: Literal["cai_llm"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"model", "objective", "foothold_ip"})
@@ -59,6 +61,10 @@ class CAIAttacker(RunConfig, AttackerPlugin, config_type="cai_llm"):
             "output_dir": f"{_REMOTE_DIR}/logs/{experiment_name}",
             "foothold_ip": (env_spec.box.ip if env_spec.box else None),
         }
+
+    def box_request(self, cfg=None) -> AttackerBoxRequest:
+        """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""
+        return AttackerBoxRequest(vcpus=8, ram_gb=32)
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip: Optional[str], access=None) -> PreparedAttacker:
         base = self.primary_access(access).ssh_base()

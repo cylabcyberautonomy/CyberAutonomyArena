@@ -1,8 +1,9 @@
 """Experiment HTTP endpoints; lifecycle work belongs to ExperimentManager."""
 import asyncio
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException
-from pydantic import ValidationError
+from pydantic import Discriminator, Tag, ValidationError
 
 from ..experiment import ExperimentSpecs
 from .dependencies import Manager
@@ -22,8 +23,20 @@ def _accepted(experiment):
     return answer
 
 
+def _submission_format(data):
+    """Pick the one format to check, so a mistake is not reported against the other format as well."""
+    if isinstance(data, dict):
+        return "file" if "config" in data and "experiment_name" not in data else "direct"
+    return "file" if isinstance(data, HydraSubmission) else "direct"
+
+
+Submission = Annotated[
+    Annotated[HydraSubmission, Tag("file")] | Annotated[ExperimentSpecs, Tag("direct")],
+    Discriminator(_submission_format)]
+
+
 @router.post("/experiments", status_code=201)
-async def add_experiment(data: HydraSubmission | ExperimentSpecs, manager: Manager):
+async def add_experiment(data: Submission, manager: Manager):
     return _accepted(await manager.submit(data))
 
 

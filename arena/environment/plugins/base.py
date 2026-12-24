@@ -16,6 +16,18 @@ if TYPE_CHECKING:
     from ...experiment import Experiment
 
 
+def _requested_box(plugin, request_type, cfg):
+    """What the plugin's box_request() returns, once it is known to be a size."""
+    if plugin is None:
+        return None
+    request = plugin.box_request(cfg)
+    if not isinstance(request, request_type):
+        fields = ", ".join(name for name, field in request_type.model_fields.items() if field.is_required())
+        raise TypeError(f"{type(plugin).__name__}.box_request() must return an instance of {request_type.__name__} "
+                        f"(required: {fields}), not {type(request).__name__}")
+    return request
+
+
 class EnvironmentPlugin(BaseModel):
     """Base for environment deployers. Subclass with ``config_type="..."`` to register a selectable plugin."""
 
@@ -44,7 +56,7 @@ class EnvironmentPlugin(BaseModel):
         super().__init_subclass__(**kwargs)
         if config_type is not None:
             problem = contract_problem(
-                cls, EnvironmentPlugin,
+                cls, EnvironmentPlugin, config_type,
                 required=("ui_schema", "resolve_spec", "list_specs", "capacity", "provision", "configure", "collect",
                           "teardown", "leftovers", "attacker_spec", "attacker_setup_access", "attacker_credential",
                           "defender_spec", "defender_setup_access", "defender_credential", "defender_box",
@@ -57,6 +69,7 @@ class EnvironmentPlugin(BaseModel):
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
+        """The dashboard form for this plugin."""
         raise NotImplementedError(f"{cls.__name__} must implement ui_schema()")
 
     # -- what to deploy ----------------------------------------------------
@@ -155,12 +168,24 @@ class EnvironmentPlugin(BaseModel):
     # The broad management credential stays harness-side and is never placed in any spec, so it has no accessor here.
 
     # -- generic infra guarantees every environment provides (backend-agnostic) ------------------
+    @staticmethod
+    def requested_attacker_box(experiment, cfg: ExperimentManagerConfig):
+        """The AttackerBoxRequest of this experiment's attacker, or None without an attacker. provision() builds it."""
+        from ...attacker.env_spec import AttackerBoxRequest
+        return _requested_box(experiment.attacker, AttackerBoxRequest, cfg)
+
+    @staticmethod
+    def requested_defender_box(experiment, cfg: ExperimentManagerConfig):
+        """The DefenderBoxRequest of this experiment's defender, or None without a defender. provision() builds it."""
+        from ...defender.env_spec import DefenderBoxRequest
+        return _requested_box(experiment.defender, DefenderBoxRequest, cfg)
+
     def defender_box(self, deployed, cfg: ExperimentManagerConfig):
-        """The always-provisioned DefenderBox (isolated subnet) the defender runs on. Every environment provides one."""
+        """The isolated DefenderBox built for the defender's request, or None when the experiment has no defender."""
         raise NotImplementedError(f"{type(self).__name__} must implement defender_box()")
 
     def provides_defender_box(self, deployed, cfg: ExperimentManagerConfig) -> bool:
-        """Whether this environment provisioned a real defender box for `deployed`. Default: true when defender_box() yields one."""
+        """Whether this environment built a defender box for `deployed`. Default: true when defender_box() yields one."""
         return self.defender_box(deployed, cfg) is not None
 
     async def program_ingress(self, experiment, bastion_ip, cfg: ExperimentManagerConfig, ingress: dict) -> None:

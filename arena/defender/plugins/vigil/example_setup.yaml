@@ -1,0 +1,4 @@
+# Copy to setup.yaml. Audited upstream commit; see docs/upstream-config-audit.md.
+# Vigil is installed during setup by its own scripts, so there are no install commands here.
+repository: https://github.com/Vigil-SOC/vigil.git
+commit: 70bc149488a1b6c9189ad177f2693bc3b4a848b7

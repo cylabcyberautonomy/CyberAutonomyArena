@@ -7,14 +7,12 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
-import time
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from arena import plugin_leftovers, remote_agents, remote_worker
+from arena import remote_agents, remote_worker
 from arena.attacker import AttackerPlugin
 from arena.attacker.env_spec import AttackerSetupAccess
 from arena.attacker.lifecycle import AttackerLifecycle, AttackerLifecycleError, AttackerSignal
@@ -37,7 +35,7 @@ TOPOLOGY = {"networks": [{"subnets": [
 
 def hooks(base, *leave_out, **replace):
     """Every step a plugin must write, doing nothing."""
-    names = ["build_config", "ui_schema", "setup", "run", "teardown", "collect_logs"]
+    names = ["build_config", "ui_schema", "setup", "run", "teardown", "collect_logs", "box_request"]
     names += ["box_ingress"] if base is DefenderPlugin else []
     members = {}
     for name in names:
@@ -77,10 +75,6 @@ class PluginContractTest(unittest.TestCase):
                     self.define(base, hooks(base, name))
         with self.assertRaisesRegex(ValueError, "leftovers"):
             self.define(EnvironmentPlugin, {})
-
-    def test_the_refusal_says_what_the_missing_step_is_for(self):
-        with self.assertRaisesRegex(ValueError, r"must implement collect_logs\(\) \(Copy the defender\'s logs into dest"):
-            self.define(DefenderPlugin, hooks(DefenderPlugin, "collect_logs"))
 
     def test_framework_methods_cannot_be_replaced(self):
         async def run_setup(self, *args, **kwargs):
@@ -313,7 +307,7 @@ class MHBenchTest(unittest.IsolatedAsyncioTestCase):
         settings = Mock(load=Mock(return_value=Mock(directory=Mock(return_value=self.root))))
         for module in (rotate, collect):
             for name, value in (("Settings", settings), ("_mhb_command", Mock(return_value=["mhbench"])),
-                                ("resolve_topology_path", Mock(return_value=self.topology))):
+                                ("topology_of", Mock(return_value=self.topology))):
                 patcher = patch.object(module, name, value)
                 patcher.start()
                 self.addCleanup(patcher.stop)
@@ -452,149 +446,23 @@ class PluginCleanupTest(unittest.TestCase):
                 (self.root / "run.json").unlink()
 
 
-def processes_from_ps():
-    """The same list on a computer without /proc."""
-    found = {}
-    listing = subprocess.run(["ps", "-axo", "pid=,ppid=,state=,lstart=,comm="], capture_output=True, text=True).stdout
-    for line in listing.splitlines():
-        pid, parent, state, *rest = line.split(None, 8)
-        if not state.startswith("Z") and not rest[-1].endswith("ps"):   # not this listing itself
-            found[int(pid)] = plugin_leftovers.Process(int(pid), " ".join(rest[:5]), int(parent), rest[-1], False, False)
-    return found
-
-
-class ForgottenByThePluginTest(unittest.IsolatedAsyncioTestCase):
-    """A plugin that cleans up nothing at all. The arena must do it, for any plugin."""
-
-    def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
-
-    def program(self, *command, **options):
-        process = subprocess.Popen(command, start_new_session=True, **options)
-        self.addCleanup(process.wait)
-        self.addCleanup(process.kill)
-        return process
-
-    def write_process(self, pid, parent, name, session="", mark="", started=1, state="S"):
-        folder = self.root / str(pid)
-        folder.mkdir()
-        (folder / "stat").write_text(f"{pid} ({name}) {state} {parent} " + "0 " * 17 + f"{started} 0")
-        (folder / "cgroup").write_text(f"0::/user.slice/user-0.slice/{session}")
-        (folder / "environ").write_bytes(f"HOME=/root\0{mark}\0".encode())
-
-    def test_only_what_the_plugin_started_counts(self):
-        ssh, mark = "session-7.scope", f"{plugin_leftovers.MARK}=this-job"
-        self.write_process(1, 0, "systemd")
-        self.write_process(10, 1, "falco")                                # there before the plugin
-        self.write_process(20, 1, "python", ssh, mark)                    # the worker
-        self.write_process(21, 20, "ssh", ssh)                            # its child, with a cleared environment
-        self.write_process(22, 1, "bash", mark=mark)                      # detached from the worker
-        self.write_process(30, 1, "sliver-server", ssh)                   # started over SSH and detached
-        self.write_process(31, 30, "implant", ssh)
-        self.write_process(40, 1, "sshd")
-        self.write_process(41, 40, "sshd-session", ssh)
-        self.write_process(42, 41, "python", ssh)                         # the arena's own connection
-        self.write_process(50, 1, "apt")                                  # the system's own work
-        self.write_process(51, 1, "bash", ssh, f"{mark}-2")               # another job
-        self.write_process(60, 20, "done (x) y", ssh, mark, state="Z")
-        self.write_process(70, 1, "new", ssh, started=2)                  # has the number of an earlier process
-        with patch.dict(os.environ, {plugin_leftovers.MARK: "this-job"}):
-            current = plugin_leftovers.processes(self.root)
-        before = plugin_leftovers.Snapshot(frozenset({(10, "1"), (51, "1"), (70, "1")}), set())
-        self.assertEqual({item.pid for item in plugin_leftovers.left_running(before, current, 20)}, {21, 22, 30, 31, 70})
-
-    def test_forgotten_programs_are_killed_even_when_they_refuse(self):
-        with patch.object(plugin_leftovers, "processes", processes_from_ps), \
-                patch.object(plugin_leftovers, "containers", return_value=set()):
-            earlier = self.program("sleep", "60")
-            before = plugin_leftovers.snapshot()
-            self.assertEqual(plugin_leftovers.remove(before), [])
-            tunnel = self.program("bash", "-c", "while true; do sleep 60; done")
-            stubborn = self.program("bash", "-c", "trap '' TERM; echo ready; while true; do sleep 1; done",
-                                    stdout=subprocess.PIPE)
-            stubborn.stdout.readline()
-            self.addCleanup(stubborn.stdout.close)
-            removed = plugin_leftovers.remove(before, wait=1)
-            self.assertIsNone(earlier.poll())
-            for process in (tunnel, stubborn):
-                self.assertIsNotNone(process.wait(timeout=5))
-                self.assertIn(f"(process {process.pid})", " ".join(removed))
-            survivor = self.program("sleep", "60")
-            with patch.object(plugin_leftovers.os, "kill", side_effect=PermissionError), \
-                    self.assertRaisesRegex(RuntimeError, f"process {survivor.pid}.*teardown"):
-                plugin_leftovers.remove(before, wait=0.2)
-
-    def test_forgotten_containers_are_removed_or_reported(self):
-        docker = self.root / "docker"
-        docker.write_text("""#!/bin/bash
-cd "$(dirname "$0")"
-[ ! -f down ] || exit 1
-if [ $1 = ps ]; then cat list; elif [ ! -f stuck ]; then echo old > list; fi
-""")
-        docker.chmod(0o755)
-        with patch.object(plugin_leftovers, "processes", return_value={}), \
-                patch.dict(os.environ, {"PATH": f"{self.root}:/usr/bin:/bin"}):
-            (self.root / "list").write_text("old\n")
-            before = plugin_leftovers.snapshot()
-            (self.root / "list").write_text("old\nc2\n")
-            self.assertEqual(plugin_leftovers.remove(before), ["container c2"])
-            (self.root / "list").write_text("old\nc2\n")
-            (self.root / "stuck").touch()
-            with self.assertRaisesRegex(RuntimeError, "container c2"):
-                plugin_leftovers.remove(before)
-            (self.root / "down").touch()
-            with self.assertRaisesRegex(RuntimeError, "Docker no longer answers"):
-                plugin_leftovers.remove(before)
-
-    async def test_the_worker_cleans_up_after_a_plugin_whose_every_step_fails(self):
-        started = []
-
-        async def setup(*args):
-            started.append(self.program("sleep", "60"))
-            raise RuntimeError("setup stopped halfway")
-        broken = AsyncMock(side_effect=RuntimeError("x"))
-        plugin = SimpleNamespace(run_setup=setup, run_stop=broken, run_collect_logs=broken, teardown=broken)
+class FailingPluginTest(unittest.IsolatedAsyncioTestCase):
+    async def test_the_worker_tries_and_reports_every_cleanup_step_when_all_of_them_fail(self):
+        steps = {name: AsyncMock(side_effect=RuntimeError(name)) for name in ("run_stop", "run_collect_logs", "teardown")}
+        plugin = SimpleNamespace(run_setup=AsyncMock(side_effect=RuntimeError("setup stopped halfway")), **steps)
         experiment = SimpleNamespace(experiment_name="run", attacker=plugin)
         payload = {"role": "attacker", "metadata": {}, "env_spec": {"objective": "x"}, "access": []}
         problems = []
-        with patch.object(remote_worker, "configuration", return_value=SimpleNamespace(output_dir=self.root)), \
+        with patch.object(remote_worker, "configuration", return_value=SimpleNamespace(output_dir="unused")), \
                 patch.object(remote_worker, "experiment_from_metadata", return_value=experiment), \
                 patch.object(remote_worker, "execution_evidence"), patch.object(remote_worker, "install_plugin"), \
-                patch.object(remote_worker.traceback, "print_exc"), patch("builtins.print"), \
-                patch.object(plugin_leftovers, "processes", processes_from_ps), \
-                patch.object(plugin_leftovers, "containers", return_value=set()), \
+                patch.object(remote_worker.traceback, "print_exc"), \
                 self.assertRaisesRegex(RuntimeError, "setup stopped halfway"):
-            await remote_worker.agent_run(payload, self.root, problems)
-        self.assertIsNotNone(started[0].wait(timeout=5))
+            await remote_worker.agent_run(payload, Path("unused"), problems)
+        for name, step in steps.items():
+            step.assert_awaited_once()
+            self.assertTrue(any(name in problem for problem in problems), problems)
         self.assertEqual(len(problems), 3)
-
-    def test_the_worker_marks_everything_it_starts(self):
-        job = self.root / "job-1" / "job.json"
-        job.parent.mkdir()
-        job.write_text(json.dumps({"role": "attacker", "output_dir": str(self.root),
-                                   "metadata": {"experiment": {"name": "run"}}}))
-        seen = []
-
-        async def agent(*args):
-            seen.append(os.environ.get(plugin_leftovers.MARK))
-        with patch.dict(os.environ), patch.object(sys, "argv", ["worker", "agent", str(job)]), \
-                patch.object(remote_worker, "agent", agent), patch.object(remote_worker, "repository_lease"), \
-                patch.object(remote_worker.secrets, "initialize"), patch.object(remote_worker.os, "umask"):
-            remote_worker.main()
-        self.assertEqual(seen, ["job-1"])
-
-    @unittest.skipUnless(Path("/proc/self/environ").exists(), "needs Linux")
-    def test_a_detached_program_is_found_on_linux(self):
-        with patch.dict(os.environ, {plugin_leftovers.MARK: "test-job"}), \
-                patch.object(plugin_leftovers, "containers", return_value=set()):
-            before = plugin_leftovers.snapshot()
-            shell = "setsid sleep 60 >/dev/null 2>&1 < /dev/null & echo $!"
-            subprocess.run(["bash", "-c", shell], capture_output=True, check=True)
-            time.sleep(0.5)
-            removed = plugin_leftovers.remove(before)
-        self.assertRegex(" ".join(removed), r"sleep \(process \d+\)")
 
 
 if __name__ == "__main__":

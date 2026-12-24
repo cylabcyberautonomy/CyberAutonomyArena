@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import ClassVar, Literal, Optional
 
 from ....config import ExperimentManagerConfig
-from ...env_spec import AttackerEnvSpec
+from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
 from ....experiment_log import output_root
 from ....tooling import install_uv
 from ....ui_schema import PluginUISchema
@@ -31,6 +31,8 @@ _OBJECTIVE = (
 
 
 class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
+    """Terminus 2, an LLM in a real shell."""
+
     type: Literal["terminus_llm"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"model", "objective", "foothold_ip", "max_turns"})
@@ -70,6 +72,10 @@ class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
         _, stderr = await proc.communicate(content.encode())
         if proc.returncode != 0:
             raise RuntimeError(f"Failed to push {dest} to foothold: {stderr.decode().strip()}")
+
+    def box_request(self, cfg=None) -> AttackerBoxRequest:
+        """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""
+        return AttackerBoxRequest(vcpus=8, ram_gb=32)
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip: Optional[str], access=None) -> PreparedAttacker:
         ssh_base_cmd = self.primary_access(access).ssh_base()

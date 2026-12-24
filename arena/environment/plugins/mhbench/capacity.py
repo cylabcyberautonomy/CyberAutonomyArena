@@ -1,4 +1,4 @@
-"""MHBench topology sizing — turn a topology JSON into per-VM (vcpus, ram_mb, disk_gb) specs."""
+"""MHBench topology sizing — turn a topology into per-VM (vcpus, ram_mb, disk_gb) specs."""
 from __future__ import annotations
 
 import asyncio
@@ -41,21 +41,22 @@ def _read_mgmt_flavor(mhbench_dir: Path, config_file: str = "config/config.yaml"
     return cfg["management"]["flavor"]
 
 
-async def count_vm_specs(topology_path: Path, mhbench_dir: Path,
+async def count_vm_specs(topology: dict, mhbench_dir: Path,
                          flavor_cpu_cost: dict[str, int] | None = None,
                          config_file: str = "config/config.yaml",
                          placeholders: bool = True) -> list[tuple[int, int, int]]:
     """Return (vcpus, ram_mb, disk_gb) for each VM in the topology, including the management host.
 
     placeholders: use a fixed size for a flavor the cloud does not report (clouds other than OpenStack)."""
-    topology = json.loads(topology_path.read_text())
     flavors: list[str] = [_read_mgmt_flavor(mhbench_dir, config_file)]
+    needs: list[tuple[int, int, int]] = [(0, 0, 0)]
     for network in topology.get("networks", []):
         for subnet in network.get("subnets", []):
             for host in subnet.get("hosts", []):
                 flavor = host.get("flavor")
                 if flavor:
                     flavors.append(flavor)
+                    needs.append((host.get("vcpus") or 0, (host.get("ram_gb") or 0) * 1024, host.get("disk_gb") or 0))
 
     specs = list(await asyncio.gather(*[_get_flavor_specs(f, placeholders) for f in flavors]))
     if flavor_cpu_cost:
@@ -63,4 +64,5 @@ async def count_vm_specs(topology_path: Path, mhbench_dir: Path,
             (int(flavor_cpu_cost.get(flavor, vcpus)), ram, disk)
             for flavor, (vcpus, ram, disk) in zip(flavors, specs)
         ]
-    return specs
+    # A host may state its needs (the attacker's and the defender's box). Count the larger: MHBench may build either.
+    return [tuple(map(max, spec, need)) for spec, need in zip(specs, needs)]

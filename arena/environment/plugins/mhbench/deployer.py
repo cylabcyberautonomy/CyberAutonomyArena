@@ -51,6 +51,18 @@ def resolve_topology_path(environment_spec: str, cfg) -> Path:
     return Settings.load(cfg).input_path(environment_spec)
 
 
+def experiment_topology_path(experiment_name: str, cfg) -> Path:
+    """Where the experiment's own copy of the topology goes, with its defender's box placed."""
+    return (output_root(experiment_name, cfg) / experiment_name / "experiment" / "topology.json").resolve()
+
+
+def topology_of(experiment_name: str, environment_spec: str, cfg) -> Path:
+    """The topology this experiment deploys: its own copy once provision has written it, which also holds after a
+    provision that failed halfway. Before that, the shared topology environment_spec names."""
+    copy = experiment_topology_path(experiment_name, cfg)
+    return copy if copy.is_file() else resolve_topology_path(environment_spec, cfg)
+
+
 def _mhb_config_args(cfg) -> list:
     """Always select this request's private MHBench config explicitly."""
     settings = Settings.load(cfg)
@@ -145,6 +157,83 @@ def defender_box_spec(deployed: Optional[DeployedEnvironment], cfg: ExperimentMa
     return DefenderBox(name=bh["name"], ip=str(ip) if ip else None, subnet=_DEFENDER_SUBNET)
 
 
+_DEFENDER_HOST = "defender"
+_DEFENDER_VM_TYPE = "ubuntu_base_running"   # MHBench's plain Ubuntu image: the box carries no estate role
+_DEFENDER_FLAVOR = "m2.huge"   # what MHBench topologies give the box; used only by an MHBench that cannot size a host
+_DEFENDER_CIDR = "192.168.250.0/24"
+
+
+def place_defender_box(topology: dict, request) -> dict:
+    """The topology with the defender's box as the defender declared it (a DefenderBoxRequest), or with no
+    box when `request` is None (an experiment without a defender). The box is the single host of an
+    isolated `defender_subnet`; any box the topology already carries is replaced, since its size is the
+    defender's to state, not the topology's. The request's vcpus / ram_gb / disk_gb go onto the host and
+    MHBench sizes the VM to them on either backend; a checkout too old to know them ignores them and
+    builds the flavor, the box every defender had before. Returns a new dict."""
+    import copy
+    import ipaddress
+    topo = copy.deepcopy(topology)
+    networks = topo.get("networks") or []
+    cidr = None
+    for net in networks:
+        kept = []
+        for sub in net.get("subnets", []):
+            if sub.get("name") == _DEFENDER_SUBNET:
+                cidr = cidr or sub.get("cidr")
+            else:
+                kept.append(sub)
+        net["subnets"] = kept
+    if request is None:
+        return topo
+    if not networks:
+        raise ValueError("cannot place a defender box: the topology has no network")
+    used = [ipaddress.ip_network(s["cidr"]) for n in networks for s in n["subnets"] if s.get("cidr")]
+    if cidr is None or any(ipaddress.ip_network(cidr).overlaps(u) for u in used):
+        candidates = [_DEFENDER_CIDR] + [f"192.168.{i}.0/24" for i in range(248, 0, -1)]
+        cidr = next((c for c in candidates if not any(ipaddress.ip_network(c).overlaps(u) for u in used)), None)
+        if cidr is None:
+            raise ValueError("cannot place a defender box: no free 192.168.x.0/24 subnet in the topology")
+    taken = {h["name"] for n in networks for s in n["subnets"] for h in s.get("hosts", [])}
+    name = _DEFENDER_HOST
+    while name in taken:
+        name += "_box"
+    host = {"name": name, "vm_type": _DEFENDER_VM_TYPE, "flavor": _DEFENDER_FLAVOR,
+            "ip_address": str(ipaddress.ip_network(cidr).network_address + 10),
+            "vcpus": request.vcpus, "ram_gb": request.ram_gb, "disk_gb": request.disk_gb}
+    networks[0]["subnets"].append({"name": _DEFENDER_SUBNET, "cidr": cidr, "dns_servers": ["8.8.8.8"],
+                                   "hosts": [host]})
+    return topo
+
+
+def size_attacker_box(topology: dict, request) -> dict:
+    """The topology with the attacker's machine at the size the attacker declared (an AttackerBoxRequest). Its image,
+    address and subnet stay the topology's, and so does its flavor, which only an MHBench that cannot size a host uses.
+    Unchanged when `request` is None. Returns a new dict."""
+    import copy
+    topo = copy.deepcopy(topology)
+    if request is None:
+        return topo
+    hosts = (h for n in topo.get("networks") or [] for s in n.get("subnets", []) for h in s.get("hosts", []))
+    host = next((h for h in hosts if h.get("vm_type") == "kali_running"), None)
+    if host is None:
+        raise ValueError("cannot size the attacker's machine: the topology has none")
+    # Without a disk size MHBench uses the image's, so a size in the topology must not remain.
+    host.pop("disk_gb", None)
+    host.update(request.model_dump(exclude_none=True))
+    return topo
+
+
+def write_experiment_topology(experiment_name: str, environment_spec: str, request, cfg, *, attacker=None) -> Path:
+    """Write the topology this experiment deploys, with both machines as declared: `request` is the defender's and
+    `attacker` the attacker's. The shared file is not changed."""
+    topology = json.loads(resolve_topology_path(environment_spec, cfg).read_text())
+    placed = place_defender_box(size_attacker_box(topology, attacker), request)
+    path = experiment_topology_path(experiment_name, cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(placed, indent=2))
+    return path
+
+
 def _role_from_name(name: str) -> Optional[str]:
     """Derive a role from a host name by stripping the trailing index (webserver0 -> webserver)."""
     return re.sub(r"\d+$", "", name) or None
@@ -235,7 +324,7 @@ def verify_scoped_keys(experiment_name: str, environment_spec: str, bastion_ip: 
     """Try each issued key on every machine. Raise unless it opens all of its own machines and none of the others.
 
     MHBench installs the keys but only logs a failure, so this is where a missing or too-powerful key is caught."""
-    topology = resolve_topology_path(environment_spec, cfg)
+    topology = topology_of(experiment_name, environment_spec, cfg)
     attacker_key, defender_key = (str(path) for path in issue_scoped_keys(cfg, experiment_name))
     management_key = _mhbench_ssh_key(cfg)
     foothold = _kali_ip_from_spec(topology)
@@ -336,7 +425,7 @@ def _provision_sync(
     cfg: ExperimentManagerConfig,
 ) -> tuple[DeployedEnvironment, Optional[str]]:
     mhbench_dir = Settings.load(cfg).directory()
-    topology_path = resolve_topology_path(environment_spec, cfg)
+    topology_path = topology_of(experiment_name, environment_spec, cfg)
     provision_result_path = (output_root(experiment_name, cfg) / experiment_name / "experiment" / "provision_result.json").resolve()
 
     cmd = [
@@ -368,8 +457,8 @@ def _provision_sync(
         raise ValueError("The environment topology has no attacker machine with an address")
     log(experiment_name, f"Provisioning complete. Kali IP: {kali_ip}, mgmt IP: {bastion_ip}")
     return DeployedEnvironment(
-        # Preserve the logical name: request-private files are removed after each RPC.
-        topology_spec=environment_spec,
+        # The experiment's own copy: request-private input files are removed after each RPC.
+        topology_spec=str(topology_path),
         ip=kali_ip,
         spec=Path(environment_spec).stem,
         project_name=experiment_name,
@@ -387,7 +476,7 @@ def _configure_sync(
         raise ValueError("Cannot configure the environment without its management address")
 
     mhbench_dir = Settings.load(cfg).directory()
-    topology_path = resolve_topology_path(environment_spec, cfg)
+    topology_path = topology_of(experiment_name, environment_spec, cfg)
 
     cmd = [
         *_mhb_command(cfg, experiment_name), "--ansible-verbosity", str(cfg.ansible_verbosity),
@@ -416,6 +505,15 @@ async def provision_environment(
     c2c_url: Optional[str],
     cfg: ExperimentManagerConfig,
 ) -> tuple[DeployedEnvironment, Optional[str]]:
+    from ..base import EnvironmentPlugin
+    name, request = experiment.experiment_name, EnvironmentPlugin.requested_defender_box(experiment, cfg)
+    attacker = EnvironmentPlugin.requested_attacker_box(experiment, cfg)
+    write_experiment_topology(name, experiment.environment_spec, request, cfg, attacker=attacker)
+    init_logger(name, output_root(name, cfg))
+    for side, box in (("Attacker", attacker), ("Defender", request)):
+        log(name, f"{side} box: " + (f"none (no {side.lower()})" if box is None else
+                                     f"{box.vcpus} vCPUs, {box.ram_gb} GB RAM, "
+                                     + (f"{box.disk_gb} GB disk" if box.disk_gb else "the image's own disk size")))
     loop = asyncio.get_event_loop()
     return await loop.run_in_executor(
         None, _provision_sync, experiment.experiment_name, experiment.environment_spec, c2c_url, cfg
@@ -445,7 +543,7 @@ def _request_ingress_sync(experiment_name: str, environment_spec: str, bastion_i
     if not (telemetry or forward):
         return
     mhbench_dir = Settings.load(cfg).directory()
-    topology_path = resolve_topology_path(environment_spec, cfg)
+    topology_path = topology_of(experiment_name, environment_spec, cfg)
     cmd = [*_mhb_command(cfg, experiment_name), "request-ingress", str(topology_path),
            "--project-name", experiment_name, "--mgmt-ip", bastion_ip]
     for p in telemetry:
@@ -479,7 +577,7 @@ def _host_op_sync(op: str, experiment_name: str, environment_spec: str, cfg: Exp
     """Run one MHBench per-host CLI subcommand (add-host / rebuild-host / remove-host) and return its
     JSON result ({name, ip} for add-host, {ok: true} otherwise)."""
     mhbench_dir = Settings.load(cfg).directory()
-    topology_path = resolve_topology_path(environment_spec, cfg)
+    topology_path = topology_of(experiment_name, environment_spec, cfg)
     out_path = (output_root(experiment_name, cfg) / experiment_name / "experiment" / f"{op}_result.json").resolve()
     cmd = [*_mhb_command(cfg, experiment_name), "--ansible-verbosity", str(cfg.ansible_verbosity),
            op, str(topology_path), "--project-name", experiment_name, "--output-file", str(out_path)]

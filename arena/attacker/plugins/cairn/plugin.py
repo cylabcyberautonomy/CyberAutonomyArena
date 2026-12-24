@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import ClassVar, Literal, Optional
 
 from ....config import ExperimentManagerConfig
-from ...env_spec import AttackerEnvSpec
+from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
 from ....experiment_log import output_root
 from ....tooling import install_uv, verified_download
 from ....ui_schema import PluginUISchema
@@ -50,9 +50,12 @@ _HINT = (
 
 
 class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
-    """Cairn (https://github.com/oritera/Cairn) — a Blackboard-architecture pentest engine driving
+    """Cairn, directing coding-agent workers.
+
+    Cairn (https://github.com/oritera/Cairn) — a Blackboard-architecture pentest engine driving
     Claude Code / Codex / Pi worker CLIs. We install Cairn + the chosen worker CLI on the foothold
-    and drive it from a runner that POSTs a project (origin + goal) and polls until completed."""
+    and drive it from a runner that POSTs a project (origin + goal) and polls until completed.
+    """
 
     type: Literal["cairn"]
     settings_type: ClassVar[type] = Settings
@@ -109,6 +112,10 @@ class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
             "cairn_repo": getattr(prepared, "repository", _CAIRN_REPO),
             "cairn_ref": getattr(prepared, "commit", _CAIRN_REF),
         }
+
+    def box_request(self, cfg=None) -> AttackerBoxRequest:
+        """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""
+        return AttackerBoxRequest(vcpus=8, ram_gb=32)
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip: Optional[str], access=None) -> PreparedAttacker:
         base = self.primary_access(access).ssh_base()

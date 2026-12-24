@@ -7,15 +7,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from ...remote import in_worker
 from ... import remote_agents
 from ...plugin_contract import contract_problem
 from ...config import ExperimentManagerConfig
-from ..env_spec import AttackerEnvSpec, AttackerSetupAccess
+from ..env_spec import AttackerBoxRequest, AttackerEnvSpec, AttackerSetupAccess
 from ..lifecycle import AttackerSignal
 from ...experiment_log import output_root
+from ...plugin_config import require_plugin_methods
 from ...ui_schema import PluginUISchema
 
 if TYPE_CHECKING:
@@ -62,12 +63,20 @@ class AttackerPlugin(BaseModel):
     def _code_python(self, cfg: ExperimentManagerConfig) -> Path:
         return self.settings_type.load(cfg).interpreter()
 
+    @model_validator(mode="before")
+    @classmethod
+    def _require_methods(cls, values):
+        """Refuse an incomplete plugin with an error the submitter can act on, not a TypeError."""
+        require_plugin_methods(cls, "attacker")
+        return values
+
     def __init_subclass__(cls, config_type: str = None, **kwargs):
         super().__init_subclass__(**kwargs)
         if config_type is not None:
             problem = contract_problem(
-                cls, AttackerPlugin,
-                required=("build_config", "ui_schema", "setup", ("run", "start"), "teardown", "collect_logs"),
+                cls, AttackerPlugin, config_type,
+                required=("build_config", "ui_schema", "setup", ("run", "start"), "teardown", "collect_logs",
+                          "box_request"),
                 framework={"run_setup", "run_start", "run_stop", "run_collect_logs", "run_teardown",
                            "validate_built_config", "primary_access"})
             if problem:
@@ -140,6 +149,10 @@ class AttackerPlugin(BaseModel):
     def example_prepared(cls) -> "PreparedAttacker":
         """OPTIONAL. A representative PreparedAttacker to exercise build_config() offline, without setup() or a cloud or C2."""
         return PreparedAttacker()
+
+    def box_request(self, cfg: Optional[ExperimentManagerConfig] = None) -> AttackerBoxRequest:
+        """REQUIRED. The vCPUs and RAM of the foothold this attacker needs, and its disk if the image's own is too small."""
+        raise NotImplementedError(f"{type(self).__name__} must implement box_request()")
 
     # FRAMEWORK — the arena calls these. Do NOT override.
 
