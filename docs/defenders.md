@@ -8,6 +8,16 @@ attacker does not know about. The files and the class look the same as for an at
 
 - **`setup()` is required.** It must arm the defender completely, wait until it works, and raise an error if it does not.
   The arena starts the attack once `setup()` has returned and your program is running.
+- **You declare your machine.** `box_request()` is required. It states the vCPUs, memory and disk that your tool needs,
+  and the environment builds a defender box of that size:
+
+    ```python
+    def box_request(self, cfg=None):
+        return DefenderBoxRequest(vcpus=2, ram_gb=8, disk_gb=20)
+    ```
+
+    Import it with `from ...env_spec import DefenderBoxRequest`.
+
 - **You can see the network.** `env_spec` lists its hosts and subnets.
 - **Your key opens more.** It works on the defender box and on the hosts that you protect.
 - **`run()` takes three arguments**, `config_path`, `experiment_name` and `cfg`. There is no `prepared`.

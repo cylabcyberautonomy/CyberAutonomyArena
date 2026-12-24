@@ -121,7 +121,7 @@ The body pairs the three pluggable systems (see [`CLAUDE.md`](CLAUDE.md) for the
 | `experiment_name` | yes | Unique name; also the output-dir name. Re-submitting an existing name needs `overwrite: true`. |
 | `environment` | yes | `{environment_plugin, environment_spec}` — `environment_plugin` names a registered env plugin (`mhbench`); `environment_spec` is a topology path **relative to the selected MHBench checkout** (e.g. `environments/instrumented/equifax_small_instrumented.json`). |
 | `attacker_plugin` + `attacker_config` | yes | Plugin name and an optional runtime configuration path. Without a path, Arena reads `config.json` beside the plugin when it exists. Arena validates and snapshots the contents at submission. |
-| `defender_plugin` + `defender_config` | no | Defender plugin and optional runtime configuration path. Its environment must provide a defender box. |
+| `defender_plugin` + `defender_config` | no | Defender plugin and optional runtime configuration path. The environment builds the box the defender declares. |
 | `trial`, `priority`, `teardown`, `overwrite`, `output_dir` | no | Scheduling / run options (`priority` higher = admitted sooner; `teardown: false` leaves the env standing; `overwrite: true` cancels+replaces a same-named run). |
 
 Each integration acquires its sources on its assigned VM using `repository` and `commit` in `setup.yaml`, or copies an existing VM `checkout`. Native settings belong in the selected complete config. Hydra experiments override native `config` fields and integration-only `arena_vars` options. Legacy `attacker_spec` and embedded `defender` submissions remain accepted.

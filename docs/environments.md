@@ -11,7 +11,7 @@ networks. For a new network layout, add a topology to
   box and the hosts it protects. The management key never leaves the environment plugin.
   [Security model](security-model.md) explains why.
 - **Two kinds of information.** Each side gets a run specification without keys, and separate access for setup.
-- **An isolated defender box**, which the attacker can neither reach nor find in its specification.
+- **An isolated defender box** of the size that the defender declares, and none without a defender. It is a machine that the attacker can neither reach nor find in its specification.
 - **Complete cleanup.** `teardown()` removes everything created for the experiment, including hosts that a defender
   added during the attack, and also after a deployment that failed halfway.
 - **Progress reports.** `provision()`, `configure()` and `teardown()` each report their start and end on `lc`.

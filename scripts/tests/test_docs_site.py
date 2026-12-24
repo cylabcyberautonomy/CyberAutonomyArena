@@ -62,7 +62,7 @@ class DocsSiteTest(unittest.TestCase):
         required = {role: {name for name, _, needed, _ in plugin_methods(role) if needed}
                     for role in ("attacker", "defender", "environment")}
         self.assertEqual(required["attacker"], {"build_config", "ui_schema", "run"})
-        self.assertEqual(required["defender"], {"build_config", "ui_schema", "run", "setup"})
+        self.assertEqual(required["defender"], {"build_config", "ui_schema", "run", "setup", "box_request"})
         self.assertLessEqual({"provision", "configure", "teardown", "attacker_credential"}, required["environment"])
         self.assertNotIn("add_host", required["environment"])
 

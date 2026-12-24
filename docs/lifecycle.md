@@ -12,7 +12,7 @@ one piece of cross-system timing that matters: the attack waits until the defend
    — rather than deadlocking.
 
 2. **Provision.** `environment.provision()` spins up the network (victims, the attacker's foothold, the
-   bastion/management host, and — when a defender is present — an isolated defender box). Emits
+   bastion/management host, and — when a defender is present — an isolated defender box sized to its `box_request()`). Emits
    `DEPLOYING → DEPLOYED` (or `FAILED`).
 
 3. **Configure.** `environment.configure()` configures the hosts and, crucially, **issues the per-system

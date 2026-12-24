@@ -18,6 +18,7 @@ from typing import ClassVar, Literal, Optional
 from ....config import ExperimentManagerConfig
 from ....experiment_log import output_root
 from ....ui_schema import PluginUISchema
+from ...env_spec import DefenderBoxRequest
 from ..base import DefenderPlugin, PreparedDefender
 
 _ALL_CHECKS = ["ssh", "resolve", "telemetry", "canary_event"]
@@ -57,6 +58,10 @@ class CanaryDefenderPlugin(RunConfig, DefenderPlugin, config_type="canary"):
                 },
             ],
         }
+
+    def box_request(self, cfg=None) -> DefenderBoxRequest:
+        """The box for the box Elasticsearch and the canary runner: the size it has run on, with some disk to spare. Not a measured minimum."""
+        return DefenderBoxRequest(vcpus=2, ram_gb=8, disk_gb=20)
 
     def box_ingress(self) -> dict[str, list[int]]:
         if any(c in self.checks for c in ("telemetry", "canary_event")):
