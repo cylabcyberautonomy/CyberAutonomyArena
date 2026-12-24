@@ -315,12 +315,13 @@ class MyDefender(DefenderPlugin, config_type="my_defender"):
         """Launch the reactive-loop process and return it. Arming already happened in setup(); this just
         starts the loop. (Override start() instead if you need the scoped access at launch.)"""
 
-    # optional (the base provides a safe default):
     async def setup(self, experiment, cfg, bastion_ip=None, access=None) -> PreparedDefender:
-        """ARM the defender and BLOCK until it is actually armed, then return the baton — the single
+        """REQUIRED. ARM the defender and BLOCK until it is actually armed, then return the baton — the single
         arming entry, shape-identical to AttackerPlugin.setup(). Stand up the box ES (+ a box agent if
-        used), deploy decoys / plant honey-creds — everything in place BEFORE the attacker runs. Default:
-        empty baton. Reach box/victims with self.primary_access(access).ssh_base()."""
+        used), deploy decoys / plant honey-creds — everything in place BEFORE the attacker runs. There is no
+        default: returning reports the defender ready. Reach box/victims with self.primary_access(access).ssh_base()."""
+
+    # optional (the base provides a safe default):
     async def start(self, prepared, config_path, experiment_name, cfg, access=None): ...  # box-resident override
     def box_request(self, cfg=None) -> DefenderBoxRequest: ...   # REQUIRED: the box's vcpus, ram_gb, disk_gb
     def box_ingress(self) -> dict[str, list[int]]: ...        # ports the env should open to the box

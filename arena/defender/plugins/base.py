@@ -6,12 +6,13 @@ from abc import abstractmethod
 from pathlib import Path
 from typing import ClassVar, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from ...remote import in_worker
 from ... import remote_agents
 from ...config import ExperimentManagerConfig
 from ...experiment_log import output_root
+from ...plugin_config import require_plugin_methods
 from ...ui_schema import PluginUISchema
 from ..env_spec import DefenderBoxRequest, DefenderSetupAccess
 from ..lifecycle import DefenderSignal
@@ -51,6 +52,13 @@ class DefenderPlugin(BaseModel):
     def _code_python(self, cfg: ExperimentManagerConfig) -> Path:
         return self.settings_type.load(cfg).interpreter()
 
+    @model_validator(mode="before")
+    @classmethod
+    def _require_methods(cls, values):
+        """Refuse an incomplete plugin with an error the submitter can act on, not a TypeError."""
+        require_plugin_methods(cls, "defender")
+        return values
+
     def __init_subclass__(cls, config_type: str = None, **kwargs):
         super().__init_subclass__(**kwargs)
         if config_type is not None:
@@ -82,10 +90,11 @@ class DefenderPlugin(BaseModel):
         """REQUIRED (unless you override start()). Launch the reactive-loop process and return it."""
         raise NotImplementedError(f"{type(self).__name__} must implement run() or override start()")
 
+    @abstractmethod
     async def setup(self, experiment, cfg: ExperimentManagerConfig,
                     bastion_ip: Optional[str] = None, access=None) -> "PreparedDefender":
-        """OPTIONAL. Arm the defender and block until it is actually armed, then return the baton. Default: nothing to arm."""
-        return PreparedDefender()
+        """REQUIRED. Arm the defender and block until it is actually armed, then return the baton. There is no default: returning reports the defender ready."""
+        ...
 
     async def start(
         self,

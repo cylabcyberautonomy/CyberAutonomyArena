@@ -6,9 +6,11 @@ from ....tooling import ansible_playbook
 from .config import Settings, RunConfig
 
 import asyncio
+import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import ClassVar, Literal, Optional
 
@@ -21,6 +23,7 @@ from ...env_spec import DefenderBoxRequest
 from ..base import DefenderPlugin, PreparedDefender
 from . import deploy
 
+_PROCS: dict = {}
 
 
 def _ansible_playbook_bin(cfg: ExperimentManagerConfig) -> Path:
@@ -43,18 +46,64 @@ class VelociraptorDefenderPlugin(RunConfig, DefenderPlugin, config_type="velocir
     settings_type: ClassVar[type] = Settings
 
 
-    async def provision_box(
-        self,
-        experiment_name: str,
-        cfg: ExperimentManagerConfig,
-        bastion_ip: Optional[str] = None,
-        defender_env_spec=None,
-        defender_access=None,
-        needs_agent: bool = False,
-    ) -> "PreparedDefender":
-        """Deploy the server (box) + clients (victims). Returns an empty baton (no box ES/agent)."""
-        if bastion_ip is None:
-            raise RuntimeError("Velociraptor defender needs the experiment bastion IP (bastion_ip).")
+    async def setup(self, experiment, cfg: ExperimentManagerConfig,
+                    bastion_ip: Optional[str] = None, access=None) -> PreparedDefender:
+        """Deploy the server and clients, then launch the arm-then-loop runner and block until it is armed."""
+        experiment_name = experiment.experiment_name
+        env_spec = experiment._defender_env_spec
+        await self._deploy(experiment_name, cfg, env_spec, access)
+
+        prepared = PreparedDefender()
+        out = _defender_out(experiment_name, cfg)
+        config_path = out / "defender_config.json"
+        built = self.build_config(experiment_name, env_spec, prepared)
+        built["defender_env_spec"] = env_spec.model_dump()
+        built["defender_setup_access"] = [a.model_dump() for a in (access or [])]
+        built["management_ip"] = cfg.arena_host_ip
+        built["bastion_ip"] = bastion_ip
+        built["log_dir"] = str(out)
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(json.dumps(built, indent=2))
+
+        marker = out / "defender_ready"
+        marker.unlink(missing_ok=True)
+        process = await self.run(config_path, experiment_name, cfg)
+        experiment.defender_pid = process.pid
+        try:
+            await self._wait_ready(process, marker)
+        except BaseException:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+            raise
+        _PROCS[experiment_name] = process
+        return prepared
+
+    @staticmethod
+    async def _wait_ready(process, marker: Path, timeout_s: float = 900.0, poll_s: float = 1.0) -> None:
+        """Block until the runner writes its readiness marker. Raise on process death or timeout."""
+        deadline = time.monotonic() + timeout_s
+        while True:
+            if process.returncode is not None:
+                raise RuntimeError(
+                    f"Velociraptor runner exited (rc={process.returncode}) before arming; see defender.log")
+            if marker.exists():
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"Velociraptor did not arm within {timeout_s:.0f}s; see defender.log")
+            await asyncio.sleep(poll_s)
+
+    async def start(self, prepared, config_path: Path, experiment_name: str,
+                    cfg: ExperimentManagerConfig, access=None) -> asyncio.subprocess.Process:
+        """Return the armed process launched in setup(). A second runner would lose its state."""
+        process = _PROCS.pop(experiment_name, None)
+        if process is None:
+            raise RuntimeError("Velociraptor has no armed runner; setup() must complete before start()")
+        return process
+
+    async def _deploy(self, experiment_name: str, cfg: ExperimentManagerConfig,
+                      defender_env_spec, defender_access) -> None:
+        """Install the server on the defender box and a client on every victim."""
         velo_dir = self._code_dir(cfg)
         box = getattr(defender_env_spec, "box", None)
         if not (box and box.ip):
@@ -100,7 +149,6 @@ class VelociraptorDefenderPlugin(RunConfig, DefenderPlugin, config_type="velocir
                 log_path=log_path,
             ),
         )
-        return PreparedDefender()
 
     def box_request(self, cfg=None) -> DefenderBoxRequest:
         """The box for the Velociraptor server and its datastore: the size it has run on, with some disk to spare. Not a measured minimum."""

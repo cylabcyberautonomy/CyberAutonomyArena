@@ -162,10 +162,6 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         return str(scoped_key_directory(cfg, deployed.project_name) / "defender_key")
 
     # -- generic infra guarantees (defender box) --------------------------------------------------
-    def _mgmt_internal_ip(self, cfg: ExperimentManagerConfig) -> str:
-        # The management host's internal IP is constant across runs. Reuse the gcp_relay_ip default.
-        return env_backend(cfg).gcp_relay_ip
-
     def defender_box(self, deployed, cfg: ExperimentManagerConfig):
         from .deployer import defender_box_spec
         from ....defender.env_spec import DefenderBox
