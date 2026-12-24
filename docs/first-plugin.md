@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import ClassVar, Literal
 
 from .config import RunConfig, Settings
+from ...env_spec import AttackerBoxRequest
 from ..base import AttackerPlugin, PreparedAttacker
 from ....experiment_log import output_root
 
@@ -65,6 +66,9 @@ class HelloAttacker(RunConfig, AttackerPlugin, config_type="hello_attacker"):
             "fields": [{"field_type": "text_with_suggestions", "key": "command", "label": "Command",
                         "suggestions": ["id", "hostname"], "default": "id"}],
         }
+
+    def box_request(self, cfg=None):
+        return AttackerBoxRequest(vcpus=2, ram_gb=8)
 
     async def setup(self, experiment, cfg, bastion_ip, access=None):
         """Nothing to install: the foothold already has a shell."""
@@ -90,6 +94,7 @@ class HelloAttacker(RunConfig, AttackerPlugin, config_type="hello_attacker"):
 - `config_type="hello_attacker"` registers the plugin under that name.
 - The docstring is required. Its first line becomes the description on the system map and in these pages.
 - `ui_schema()` describes the form on the dashboard.
+- `box_request()` is required. It states how many vCPUs and how much memory the foothold needs.
 - `setup()`, `collect_logs()` and `teardown()` are required even when they have nothing to do. Say why in the docstring.
 - `build_config()` returns the settings for your program. The arena saves them as JSON.
 - `REQUIRED_CONFIG_KEYS` lists what your program cannot do without. The arena stops early if one is missing.

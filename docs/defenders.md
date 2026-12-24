@@ -8,7 +8,7 @@ attacker does not know about. The files and the class look the same as for an at
 
 - **`setup()` arms the defender.** It must arm the defender completely, wait until it works, and raise an error if it does not.
   The arena starts the attack once `setup()` has returned and your program is running.
-- **You declare your machine.** `box_request()` is required. It states the vCPUs, memory and disk that your tool needs,
+- **You declare the disk too.** `box_request()` states the vCPUs, memory and disk that your tool needs, all required,
   and the environment builds a defender box of that size:
 
     ```python

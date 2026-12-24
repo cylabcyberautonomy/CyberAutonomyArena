@@ -205,9 +205,29 @@ def place_defender_box(topology: dict, request) -> dict:
     return topo
 
 
-def write_experiment_topology(experiment_name: str, environment_spec: str, request, cfg) -> Path:
-    """Write the topology this experiment deploys, with the defender's box as declared. The shared file is not changed."""
-    placed = place_defender_box(json.loads(resolve_topology_path(environment_spec, cfg).read_text()), request)
+def size_attacker_box(topology: dict, request) -> dict:
+    """The topology with the attacker's machine at the size the attacker declared (an AttackerBoxRequest). Its image,
+    address and subnet stay the topology's, and so does its flavor, which only an MHBench that cannot size a host uses.
+    Unchanged when `request` is None. Returns a new dict."""
+    import copy
+    topo = copy.deepcopy(topology)
+    if request is None:
+        return topo
+    hosts = (h for n in topo.get("networks") or [] for s in n.get("subnets", []) for h in s.get("hosts", []))
+    host = next((h for h in hosts if h.get("vm_type") == "kali_running"), None)
+    if host is None:
+        raise ValueError("cannot size the attacker's machine: the topology has none")
+    # Without a disk size MHBench uses the image's, so a size in the topology must not remain.
+    host.pop("disk_gb", None)
+    host.update(request.model_dump(exclude_none=True))
+    return topo
+
+
+def write_experiment_topology(experiment_name: str, environment_spec: str, request, cfg, *, attacker=None) -> Path:
+    """Write the topology this experiment deploys, with both machines as declared: `request` is the defender's and
+    `attacker` the attacker's. The shared file is not changed."""
+    topology = json.loads(resolve_topology_path(environment_spec, cfg).read_text())
+    placed = place_defender_box(size_attacker_box(topology, attacker), request)
     path = experiment_topology_path(experiment_name, cfg)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(placed, indent=2))
@@ -487,10 +507,13 @@ async def provision_environment(
 ) -> tuple[DeployedEnvironment, Optional[str]]:
     from ..base import EnvironmentPlugin
     name, request = experiment.experiment_name, EnvironmentPlugin.requested_defender_box(experiment, cfg)
-    write_experiment_topology(name, experiment.environment_spec, request, cfg)
+    attacker = EnvironmentPlugin.requested_attacker_box(experiment, cfg)
+    write_experiment_topology(name, experiment.environment_spec, request, cfg, attacker=attacker)
     init_logger(name, output_root(name, cfg))
-    log(name, "Defender box: " + ("none (no defender)" if request is None else
-                                  f"{request.vcpus} vCPUs, {request.ram_gb} GB RAM, {request.disk_gb} GB disk"))
+    for side, box in (("Attacker", attacker), ("Defender", request)):
+        log(name, f"{side} box: " + (f"none (no {side.lower()})" if box is None else
+                                     f"{box.vcpus} vCPUs, {box.ram_gb} GB RAM, "
+                                     + (f"{box.disk_gb} GB disk" if box.disk_gb else "the image's own disk size")))
     loop = asyncio.get_event_loop()
     return await loop.run_in_executor(
         None, _provision_sync, experiment.experiment_name, experiment.environment_spec, c2c_url, cfg

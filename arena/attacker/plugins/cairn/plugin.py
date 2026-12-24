@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import ClassVar, Literal, Optional
 
 from ....config import ExperimentManagerConfig
-from ...env_spec import AttackerEnvSpec
+from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
 from ....experiment_log import output_root
 from ....ui_schema import PluginUISchema
 from ..base import AttackerPlugin, PreparedAttacker
@@ -105,6 +105,10 @@ class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
             "cairn_repo": getattr(prepared, "repository", _CAIRN_REPO),
             "cairn_ref": getattr(prepared, "commit", _CAIRN_REF),
         }
+
+    def box_request(self, cfg=None) -> AttackerBoxRequest:
+        """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""
+        return AttackerBoxRequest(vcpus=8, ram_gb=32)
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip: Optional[str], access=None) -> PreparedAttacker:
         base = self.primary_access(access).ssh_base()

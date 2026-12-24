@@ -61,7 +61,8 @@ class DocsSiteTest(unittest.TestCase):
     def test_method_tables_mark_what_is_required(self):
         required = {role: {name for name, _, needed, _ in plugin_methods(role) if needed}
                     for role in ("attacker", "defender", "environment")}
-        self.assertEqual(required["attacker"], {"build_config", "ui_schema", "run", "setup", "teardown", "collect_logs"})
+        self.assertEqual(required["attacker"], {"build_config", "ui_schema", "run", "setup", "teardown", "collect_logs",
+                                                "box_request"})
         self.assertEqual(required["defender"], {"build_config", "ui_schema", "run", "setup", "teardown",
                                                 "collect_logs", "box_ingress", "box_request"})
         self.assertLessEqual({"provision", "configure", "teardown", "attacker_credential"}, required["environment"])

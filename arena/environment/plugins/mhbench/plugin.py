@@ -62,12 +62,12 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
         self, experiment: "Experiment", cfg: ExperimentManagerConfig
     ) -> list[tuple[int, int, int]]:
         from .capacity import count_vm_specs
-        from .deployer import resolve_topology_path, place_defender_box, _kali_ip_from_spec
+        from .deployer import resolve_topology_path, place_defender_box, size_attacker_box, _kali_ip_from_spec
         topology_path = resolve_topology_path(self.environment_spec, cfg)
         if experiment.attacker is not None and not _kali_ip_from_spec(topology_path):
             raise ValueError("The environment topology must provide an attacker box")
-        topology = place_defender_box(json.loads(topology_path.read_text()),
-                                      self.requested_defender_box(experiment, cfg))
+        topology = size_attacker_box(json.loads(topology_path.read_text()), self.requested_attacker_box(experiment, cfg))
+        topology = place_defender_box(topology, self.requested_defender_box(experiment, cfg))
         return await count_vm_specs(topology, Settings.load(cfg).directory(),
                                     flavor_cpu_cost=(env_backend(cfg).gcp_flavor_cpu_cost or None),
                                     config_file=str(Settings.load(cfg).runtime_config_path()),

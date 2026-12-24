@@ -15,6 +15,18 @@ if TYPE_CHECKING:
     from ...experiment import Experiment
 
 
+def _requested_box(plugin, request_type, cfg):
+    """What the plugin's box_request() returns, once it is known to be a size."""
+    if plugin is None:
+        return None
+    request = plugin.box_request(cfg)
+    if not isinstance(request, request_type):
+        fields = ", ".join(name for name, field in request_type.model_fields.items() if field.is_required())
+        raise TypeError(f"{type(plugin).__name__}.box_request() must return an instance of {request_type.__name__} "
+                        f"(required: {fields}), not {type(request).__name__}")
+    return request
+
+
 class EnvironmentPlugin(BaseModel):
     """Base for environment deployers. Subclass with ``config_type="..."`` to register a selectable plugin."""
 
@@ -149,16 +161,16 @@ class EnvironmentPlugin(BaseModel):
 
     # -- generic infra guarantees every environment provides (backend-agnostic) ------------------
     @staticmethod
+    def requested_attacker_box(experiment, cfg: ExperimentManagerConfig):
+        """The AttackerBoxRequest of this experiment's attacker, or None without an attacker. provision() builds it."""
+        from ...attacker.env_spec import AttackerBoxRequest
+        return _requested_box(experiment.attacker, AttackerBoxRequest, cfg)
+
+    @staticmethod
     def requested_defender_box(experiment, cfg: ExperimentManagerConfig):
         """The DefenderBoxRequest of this experiment's defender, or None without a defender. provision() builds it."""
-        if experiment.defender is None:
-            return None
         from ...defender.env_spec import DefenderBoxRequest
-        request = experiment.defender.box_request(cfg)
-        if not isinstance(request, DefenderBoxRequest):
-            raise TypeError(f"{type(experiment.defender).__name__}.box_request() must return a DefenderBoxRequest with "
-                            f"vcpus, ram_gb and disk_gb, not {type(request).__name__}")
-        return request
+        return _requested_box(experiment.defender, DefenderBoxRequest, cfg)
 
     def defender_box(self, deployed, cfg: ExperimentManagerConfig):
         """The isolated DefenderBox built for the defender's request, or None when the experiment has no defender."""

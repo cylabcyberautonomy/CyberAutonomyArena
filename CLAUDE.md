@@ -218,6 +218,9 @@ def provides_defender_box(self, deployed, cfg) -> bool:
 the box port via `box_ingress()` and `program_ingress()` both opens it and routes the relay there — one
 path (there is no separate `telemetry_ingest`/`program_telemetry`/`telemetry_relay_ip`).
 
+**The attacker's box.** `requested_attacker_box(experiment, cfg)` returns the attacker's `box_request()`. MHBench keeps
+the topology's attacker machine and gives it that size (`deployer.size_attacker_box()`).
+
 **The defender's box.** `requested_defender_box(experiment, cfg)` returns what the experiment's defender declared
 in `box_request()`, or `None` without a defender, in which case no box is built. MHBench deploys the experiment's own
 copy of the topology (`<output>/<experiment>/experiment/topology.json`) with that box in an isolated
@@ -260,6 +263,9 @@ class MyAttacker(AttackerPlugin, config_type="my_attacker"):
     def build_config(self, experiment_name, env_spec, prepared) -> dict:
         """Run config the agent reads. env_spec is the AttackerEnvSpec run spec (objective +
         foothold identity, no keys) — safe to serialize and hand the agent."""
+
+    def box_request(self, cfg=None) -> AttackerBoxRequest:
+        """REQUIRED. The vcpus and ram_gb the foothold needs. disk_gb only if its image is too small."""
 
     async def setup(self, experiment, cfg, bastion_ip, access=None) -> PreparedAttacker:
         """Prepare the foothold. `access` is the SetupAccess list (setup-time key + routing). Reach the foothold with

@@ -19,7 +19,7 @@ from .c2 import start_c2c_server, stop_c2c_server, wait_for_agent, wait_for_c2c_
 from . import foothold
 from ....config import ExperimentManagerConfig
 from ....experiment_log import output_root
-from ...env_spec import AttackerEnvSpec
+from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
 from ....ui_schema import PluginUISchema
 from ..base import AttackerPlugin, PreparedAttacker
 
@@ -113,6 +113,10 @@ class IncalmoStrategyAttacker(RunConfig, AttackerPlugin, config_type="incalmo_st
     def example_prepared(cls) -> PreparedAttacker:
         """Return a filled-in baton for offline tests."""
         return IncalmoPreparedC2(local_url="http://127.0.0.1:8888", remote_url="http://foothold:8888")
+
+    def box_request(self, cfg=None) -> AttackerBoxRequest:
+        """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""
+        return AttackerBoxRequest(vcpus=8, ram_gb=32)
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip, access=None) -> PreparedAttacker:
         """Bring up the C2 on the foothold, prep it, and block until an agent beacons in."""

@@ -13,7 +13,7 @@ from ...remote import in_worker
 from ... import remote_agents
 from ...plugin_contract import contract_problem
 from ...config import ExperimentManagerConfig
-from ..env_spec import AttackerEnvSpec, AttackerSetupAccess
+from ..env_spec import AttackerBoxRequest, AttackerEnvSpec, AttackerSetupAccess
 from ..lifecycle import AttackerSignal
 from ...experiment_log import output_root
 from ...plugin_config import require_plugin_methods
@@ -75,7 +75,8 @@ class AttackerPlugin(BaseModel):
         if config_type is not None:
             problem = contract_problem(
                 cls, AttackerPlugin, config_type,
-                required=("build_config", "ui_schema", "setup", ("run", "start"), "teardown", "collect_logs"),
+                required=("build_config", "ui_schema", "setup", ("run", "start"), "teardown", "collect_logs",
+                          "box_request"),
                 framework={"run_setup", "run_start", "run_stop", "run_collect_logs", "run_teardown",
                            "validate_built_config", "primary_access"})
             if problem:
@@ -148,6 +149,10 @@ class AttackerPlugin(BaseModel):
     def example_prepared(cls) -> "PreparedAttacker":
         """OPTIONAL. A representative PreparedAttacker to exercise build_config() offline, without setup() or a cloud or C2."""
         return PreparedAttacker()
+
+    def box_request(self, cfg: Optional[ExperimentManagerConfig] = None) -> AttackerBoxRequest:
+        """REQUIRED. The vCPUs and RAM of the foothold this attacker needs, and its disk if the image's own is too small."""
+        raise NotImplementedError(f"{type(self).__name__} must implement box_request()")
 
     # FRAMEWORK — the arena calls these. Do NOT override.
 

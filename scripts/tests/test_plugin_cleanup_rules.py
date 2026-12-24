@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[2]
 CLEANUP = re.compile(r"_*(stop|teardown|tear_down|collect|close|cleanup|clean_up|remove)(_|$)")
 FIND_BY_COMMAND = re.compile(r"""\bp(?:kill|grep)\s+(?:-\S+\s+)*?-\w*f\w*\s+(?:"([^"]+)"|'([^']+)'|([^\s;|&'"]+))""")
 # Called by tests, by people or by the environment plugins instead of by the arena.
-NOT_CALLED_BY_ARENA = {"example_prepared", "refused_plugins", "requested_defender_box"}
+NOT_CALLED_BY_ARENA = {"example_prepared", "refused_plugins", "requested_attacker_box",
+                       "requested_defender_box"}
 
 
 def catches_everything(handler):

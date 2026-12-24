@@ -56,7 +56,7 @@ async def count_vm_specs(topology: dict, mhbench_dir: Path,
                 flavor = host.get("flavor")
                 if flavor:
                     flavors.append(flavor)
-                    needs.append((host.get("vcpus", 0), host.get("ram_gb", 0) * 1024, host.get("disk_gb", 0)))
+                    needs.append((host.get("vcpus") or 0, (host.get("ram_gb") or 0) * 1024, host.get("disk_gb") or 0))
 
     specs = list(await asyncio.gather(*[_get_flavor_specs(f, placeholders) for f in flavors]))
     if flavor_cpu_cost:
@@ -64,5 +64,5 @@ async def count_vm_specs(topology: dict, mhbench_dir: Path,
             (int(flavor_cpu_cost.get(flavor, vcpus)), ram, disk)
             for flavor, (vcpus, ram, disk) in zip(flavors, specs)
         ]
-    # A host may state its needs (the defender's box). Count the larger: MHBench may build either.
+    # A host may state its needs (the attacker's and the defender's box). Count the larger: MHBench may build either.
     return [tuple(map(max, spec, need)) for spec, need in zip(specs, needs)]

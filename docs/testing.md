@@ -36,7 +36,7 @@ cloud credentials, plugin checkouts, or LLM API keys.
 | `scripts/tests/test_chain_smoke.py` | Deterministic chain validation and environment receipts | A live-run verifier accepts missing lateral movement or defender response |
 | `scripts/tests/test_remind_to_merge.py` | Reminders on approved pull requests | An unapproved pull request gets a reminder, or one is reminded every day |
 | `scripts/tests/test_legacy_config.py` | Older arena config files | A deployed config stops loading, a legacy value is dropped or overrides a current one, or a typo is silently accepted |
-| `scripts/tests/test_defender_box_request.py` | The box a defender declares | A defender gets a box of the wrong size, a shared topology is edited, or teardown misses the box |
+| `scripts/tests/test_defender_box_request.py` | The boxes attackers and defenders declare | A plugin gets a box of the wrong size or gives none, a shared topology is edited, or teardown misses the box |
 | `scripts/tests/test_environment_config.py` | Explicit environment config options and parallel orchestration on one installed checkout | An environment omits its config-path contract, a lifecycle command falls back to a shared config, or one worker blocks or overwrites another worker's inputs |
 
 The orchestration tests use the real Arena manager and lifecycle driver with fake

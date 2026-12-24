@@ -84,8 +84,9 @@ topology format.
 - **Write every step.** A plugin that lacks a required step is refused, with the reason, when an experiment selects it. When a step has nothing to do, write it
   with a docstring that says why. A step that fails must raise: the arena finishes the cleanup and marks the run as not
   certified (see [lifecycle.md](lifecycle.md#what-a-finished-run-guarantees)).
-- **A defender declares its box.** `box_request()` is required and states the vCPUs, RAM and disk its stack
-  needs. The environment builds that box, and none for an experiment without a defender.
+- **A plugin declares its box.** `box_request()` is required of attackers and defenders. It states the vCPUs and RAM
+  the plugin needs, and the disk (optional for an attacker, whose machine otherwise keeps its image's size). The
+  environment builds both, and no defender box for an experiment without a defender.
 - **Declare only what you use.** A defender opens exactly the box ports it needs via `box_ingress()`
   (`{}` opens nothing); an environment opens exactly those.
 
