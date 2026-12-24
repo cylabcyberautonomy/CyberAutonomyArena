@@ -1,17 +1,42 @@
 # Operate the Arena
 
-The Arena Manager is a service with effects beyond its own process. In the November 2026 code snapshot, startup calls `ExperimentManager.start()`, which runs a clean-slate procedure. That procedure stops matching local processes, asks attacker plugins to sweep stale state, asks environment plugins to reset their backends, and removes recorded experiments from the registry. Shutdown calls the same cleanup path. Check current code before relying on these exact behaviors.
+The Arena Manager is a service with effects beyond its own process. Know what starting and stopping it does before you share a Manager or a cloud account.
 
-This matters when multiple experiments or services share the same machine or cloud account. The old README's short instruction to start the service hides the scope of startup cleanup. Review the active backend, credentials, and any work you need to retain before launching or restarting a manager.
+## Starting, stopping and removing
 
-## Operational questions to answer before deployment
+| Action | Experiments in the registry | Orchestration VM |
+| --- | --- | --- |
+| Start the Manager | Leftover experiments are cancelled and their machines deleted | Prepared for use |
+| Stop the Manager normally | Same as at start, including experiments that are still running | Kept |
+| `DELETE /experiments/{experiment_name}` | That one experiment is cancelled and its machines deleted, even with `teardown: false` | Kept |
+| `POST /manager/teardown` | All are cancelled and deleted, including those with `teardown: false` | **Deleted** |
 
-| Question | Where the older implementation answers it |
+Starting and stopping keep the machines of experiments submitted with `teardown: false`. Those machines continue to cost money until you delete the experiment.
+
+Cleanup covers only the experiments in this Manager's registry. It never resets the whole cloud project.
+
+## Remove everything
+
+`POST /manager/teardown` needs to know which VM it may delete. Set `orchestration.vm` in `config/config.yaml` to the VM's cloud identity; without it the request is refused with HTTP 422.
+
+```bash
+curl --fail-with-body -X POST http://localhost:8000/manager/teardown
+curl --fail-with-body http://localhost:8000/manager
+```
+
+The second command must report `torn_down`. If any experiment cannot be cleaned up, the Manager keeps the VM, because recovery needs it, and returns HTTP 503. Resolve the failure and send the request again. Afterwards the API still answers status requests but accepts no new experiments.
+
+Use a dedicated VM for smoke tests, tear the Manager down after every one, and check in the cloud that nothing remains. The [testing guide](https://cylabcyberautonomy.github.io/CyberAutonomyArena/testing/#required-cleanup-after-smoke-runs) has the full procedure.
+
+## Common questions
+
+| Question | Setting in `config/config.yaml` |
 | --- | --- |
-| What will a restart clean up? | `arena/experiment/cleanup.py`, `arena/experiment/manager.py` |
-| How many runs can execute concurrently? | `max_concurrent_experiments` in `config/example_config.yaml` |
-| Where are the registry and run outputs stored? | `arena/config.py`, `arena/experiment/registry.py`, `arena/experiment/results.py` |
-| What happens on a failed attempt? | retry and teardown paths in `arena/experiment/cleanup.py` |
-| Which services require access to cloud credentials? | the environment plugin and its backend configuration |
+| How many experiments run at once? | `max_active_experiments`, 25 unless changed. `max_active_vms` and `max_active_cpus` add optional limits |
+| How often is a failed attempt retried? | `max_retries`, 3 unless changed |
+| When is a stuck run stopped? | `experiment_timeout_seconds`, 6 hours for each attempt unless changed. Time in the queue does not count |
+| Where are the state and the results? | `registry_path` and `output_dir` |
 
-The final operator guide should include recovery procedures tested with the current manager, plus a documented way to distinguish a normal shutdown from a partial cleanup failure.
+Cloud credentials for experiments belong on the orchestration VM and in the environment plugin's own files. Only `POST /manager/teardown` uses the cloud login of the computer that runs the Manager.
+
+The Manager's HTTP API has no authentication. Keep it bound to `127.0.0.1`, or restrict who can reach it.

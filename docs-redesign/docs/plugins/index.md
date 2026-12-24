@@ -4,17 +4,33 @@ An experiment selects an environment and an attacker, and may select a defender.
 
 | You want to… | Start with | Your implementation owns |
 | --- | --- | --- |
-| Run a new attacking agent | [Attacker contract](attacker.md) | Foothold setup, launch, shutdown, and its own logs |
-| Run a new defense | [Defender contract](defender.md) | Arming, reactive loop, ingress needs, and its own logs |
+| Run a new attacking agent | [Attacker contract](attacker.md) | Machine size, foothold setup, launch, shutdown, and its own logs |
+| Run a new defense | [Defender contract](defender.md) | Machine size, arming, reactive loop, ingress needs, and its own logs |
 | Deploy a different range | [Environment contract](environment.md) | Machines, identities, scoped access, evidence collection, and teardown |
 
-Read the [System map](../understand/system-map.md) to see where each plugin runs. Then [trace the diagnostic defender](first-plugin.md) to see a real implementation before attempting a live range.
+Read the [System map](../understand/system-map.md) to see where each plugin runs. Then [trace the diagnostic defender](first-plugin.md) to see a real implementation. To write a plugin of your own from an empty folder, follow the [tutorial on the current site](https://cylabcyberautonomy.github.io/CyberAutonomyArena/first-plugin/), whose code the tests run.
 
-## One boundary, three implementations
+## What a plugin package contains
 
-The environment plugin creates the deployment and supplies an agent facing specification and setup access separately to the attacker and defender. The specifications contain objectives and inventory; setup access contains scoped credentials and routing information. Attackers and defenders should consume these neutral inputs instead of parsing a particular environment backend's topology. An environment can additionally implement requests to add, remove, or rebuild hosts; those operations are optional and must be reported as unsupported if unavailable.
+A plugin is a folder under `arena/<type>/plugins/`. The tests require these files:
 
-All three plugin base classes register subclasses by `config_type`. A package under its corresponding `arena/<type>/plugins/` directory is imported during discovery. The class must also expose `ui_schema()` so the dashboard can construct its form. See [Testing](testing.md) before using the plugin in an experiment.
+| File | Purpose |
+| --- | --- |
+| `plugin.py` | The plugin class |
+| `__init__.py` | Imports the class, which registers it |
+| `config.py` | `RunConfig` for the options of a run and `Settings` for installation |
+| `example_setup.yaml` | The repository and commit to install |
+| `example_config.json` | A complete configuration, with `config` and `arena_vars` |
+| `.example.env` | The credentials that the plugin needs, without values |
 
-!!! note "Version boundary"
-    The method details in this section were checked against the saved repository snapshot dated November 2026. Confirm signatures and the test suite against the branch you will publish; the published site lists plugins that are absent from that snapshot.
+There is no global list of plugins to edit. The class registers itself through its `config_type`, and the first line of its docstring, up to 100 characters, becomes its description on the System map and in the [catalog](catalog.md).
+
+## Rules for all three types
+
+- **Write every required method.** A plugin that lacks one is refused, with the reason, when an experiment selects it. When a step has nothing to do, write the method anyway, with a docstring that says why.
+- **Fail loudly.** A step that fails must raise an error. The Arena then finishes the cleanup and does not certify the run.
+- **Leave the Arena's own methods alone.** It refuses a plugin that overrides a `run_…` wrapper.
+- **Use only the access you are given.** Keys and routes arrive in `SetupAccess`. Never read the environment's management key from disk.
+- **Stay independent of the backend.** Attackers and defenders use the neutral specifications, and ask the environment for changes instead of calling the cloud.
+
+See [Test a plugin](testing.md) before using yours in an experiment.

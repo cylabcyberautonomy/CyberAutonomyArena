@@ -1,17 +1,20 @@
 # Troubleshoot a run
 
-Find the run through `GET /experiments/{experiment_name}`, then read its `error` field and `experiment/experiment.log` in the configured output directory. A status tells you *where* to look; the logs and underlying cloud state tell you *why*.
+Find the run through `GET /experiments/{experiment_name}`, then read its `error` and `violations` fields and `experiment/experiment.log`. If the attempt failed, look in `output/failed/<experiment_name>_<attempt>/`. A status tells you *where* to look; the logs and the cloud's own state tell you *why*.
 
 | Symptom | Check | Next action |
 | --- | --- | --- |
-| Submission returns HTTP 409 | Name already in registry or output directory | Submit with a new name. Reuse a name with `overwrite: true` only when you intend to replace the registered run. |
-| Submission returns validation error | Environment plugin name, attacker plugin name/spec, required plugin fields | Compare with registered plugins and the schema of the selected plugin. |
-| Stays `Queued` | Admission limit, resource capacity, competing work | Check Manager logs and capacity settings; a higher priority affects admission order, not available capacity. |
-| Fails in deployment/configuration | Backend credentials, quota, topology file, MHBench logs | Resolve the backend or topology issue before retrying. |
-| Defender cannot start | Defender box in topology, plugin checkout, defender readiness logs | Use an instrumented topology with a defender box and verify the defender's prerequisites. |
-| `TimedOut` or `ExperimentTimedOut` | Attacker timeout versus whole-run timeout | Distinguish an attacker cap from a lifecycle hang using timestamps and `error`. |
-| `Finished` but expected evidence missing | Plugin output directory and post-run collection logs | Treat the result as incomplete until the missing evidence is explained. |
+| The Manager does not start | `orchestration` in `config/config.yaml`, and whether `ssh` to that host works | Connect once with `ssh` so that your computer knows the host |
+| Submission returns HTTP 409 | The name is already in the registry or the output folder, or the Manager is being torn down | Submit with a new name. Use `overwrite: true` only when you intend to replace the old run |
+| Submission returns HTTP 422 | The message names the field, file or plugin method that is wrong | Fix it, then repeat the check with `POST /experiments/validate` |
+| A plugin is refused | The message lists the methods it lacks | See the [plugin contracts](../plugins/index.md) |
+| Stays `Queued` | `max_active_experiments`, `max_active_vms`, `max_active_cpus` and competing runs | Wait, or change the limits. A higher priority changes the order, not the capacity |
+| Fails in deployment or configuration | Cloud credentials, quota, the topology and `environment/experiment/mhbench.log`. If that file was not copied, it is still on the orchestration VM, in `output/<experiment_name>/experiment/` under `orchestration.directory` | Resolve the cloud or topology problem before you retry |
+| Attacker or defender setup fails | `attacker/attacker.log` or `defender/defender.log`, and the plugin's `setup.yaml` and `.env` | Fix the input that the log names. The attack never starts without a ready defender |
+| `Blocked` | The attacker's logs | The model provider refused. This is not a defender success |
+| `TimedOut` or `ExperimentTimedOut` | Which limit was reached | `TimedOut` is the attacker's own limit. `ExperimentTimedOut` usually means that a stage got stuck |
+| `Error`, although the attack ended | `violations` | The results are kept, but treat the run as invalid until you can explain each violation |
 
-The Manager API supports `GET /experiments` for all registered runs, `GET /experiments/{name}` for one run, and `DELETE /experiments/{name}` to cancel and remove a run. After cancellation or failure, check that resources were actually torn down in the configured backend; a requested teardown is not proof that cloud cleanup succeeded.
+A failed attempt is retried up to `max_retries` times. The Arena does not retry when the failed attempt's machines still exist, which includes every run with `teardown: false`, or when the attack had already completed.
 
-<!-- Sources: Nov 2026 repository snapshot, arena/api/experiments.py, arena/experiment/manager.py, arena/experiment/models.py. Verify status transitions and backend behavior against current revision. -->
+After a cancellation or failure, check in the cloud that the machines are gone. If deleting an experiment returns HTTP 503, its cleanup is incomplete; resolve the error and delete it again.

@@ -1,23 +1,23 @@
 # Run local checks
 
-Use the repository's code checks before configuring a cloud backend or building a plugin. They exercise the implementation; they do not create a victim network, execute an attacker, or validate cloud credentials.
+Run the repository's checks before you configure a cloud backend or build a plugin. They need no cloud account, no virtual machine and no LLM key. They do not create a network, run an attack or test cloud credentials.
 
-From the Arena repository root, install the project and development dependencies, then run the tests:
-
-```bash
-uv sync --group dev
-uv run python -m pytest scripts/tests/
-```
-
-If you only need the project structure and experiment timeout checks, the repository also provides these standard library test commands:
+You need Git, Python 3.11 or later, and [uv](https://docs.astral.sh/uv/). From the Arena repository root, install the locked dependencies and run the same checks as CI:
 
 ```bash
-uv run python -m unittest discover -s scripts/tests -p test_project_structure.py -v
-uv run python -m unittest discover -s scripts/tests -p test_experiment_timeout.py -v
+uv sync --locked --extra mcp
+uv run --no-sync python -m arena.plugin_experiments
+uv run --no-sync python -m unittest discover -s scripts/tests
 ```
 
-A successful local check exits with status zero. Failures here are code or dependency failures; they are not evidence about whether a particular attacker or defender works on a deployed range.
+The second command checks the configuration files in the plugin folders. The third runs the test suite.
 
-Next, [configure the Arena](configuration.md) if you have a supported cloud backend and access to the required external plugin checkouts.
+To check only the source conventions for plugins, you do not need to install anything:
 
-<!-- Source: Nov 2026 repository snapshot, docs/configuration.md and scripts/tests/. Confirm against current checkout. -->
+```bash
+python3 -m unittest discover -s scripts/tests -p 'test_plugin_*.py'
+```
+
+A successful check exits with status zero. Failures here are code or dependency failures; they are not evidence about whether a particular attacker or defender works on a deployed range.
+
+Next, [configure the Arena](configuration.md) if you have a Google Cloud or OpenStack account that MHBench can deploy to.

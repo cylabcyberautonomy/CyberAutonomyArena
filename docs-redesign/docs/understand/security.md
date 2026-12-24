@@ -4,32 +4,33 @@ An Arena run grants an attacking agent a foothold in a real network. It also giv
 
 ## Who receives access
 
-In the archived MHBench integration, the environment configures separate credentials for three purposes:
+The environment issues three SSH keys for each run:
 
-| Credential | Intended reach | Holder |
+| Credential | Opens | Holder |
 | --- | --- | --- |
-| Environment management credential | Provisioning and configuration of environment hosts | Environment deployment code |
-| Attacker scoped credential | Attacker foothold | Attacker plugin setup |
-| Defender scoped credential | Defender box and hosts the defender may administer | Defender plugin setup |
+| Management key | Every machine in the experiment's network | Environment plugin only |
+| Attacker key | Attacker foothold | Attacker plugin |
+| Defender key | Defender box and the hosts that it protects | Defender plugin |
 
-The environment's management credential should not appear in an attacker or defender setup access object. The attacker should not receive a credential that directly opens victim machines: that would bypass the experiment's attack path. A defender legitimately needs broader access for monitoring and response, but that access should be limited to its assigned run. This is the reason to say **scoped credential** rather than implying one all powerful key.
+The management key is never placed in a specification or in `SetupAccess`. A leaked attacker or defender key opens only what that side could already reach.
+
+This is checked, not assumed. Before either side is set up, the Arena refuses the attempt if a side was given access beyond its own machines, if both have the same key, if a specification contains a key, or if the attacker's specification reveals the defender box. MHBench also tries each key on every machine while it configures them.
 
 ## Run information and setup access
 
-Each plugin receives an agent facing run specification and a separate `SetupAccess` object for plugin setup. A run specification may contain names, objectives or network addresses. `SetupAccess` can contain a scoped SSH key and the route to an assigned host. Their separation prevents backend routing details from becoming part of the common agent model; it is not, by itself, proof that the agent cannot obtain setup secrets. Credential scope and deployment isolation still matter.
+Each plugin receives an agent-facing run specification and a separate `SetupAccess` record for plugin setup. A run specification contains the objective and the machines that the side is entitled to know about. `SetupAccess` contains a scoped SSH key and the route to an assigned host. Their separation keeps backend routing out of the common agent model; it is not, by itself, proof that the agent cannot obtain setup secrets. Credential scope and deployment isolation still matter.
 
-## Trust boundaries to check
+## Trust boundaries
 
 1. **Attacker to victim:** the intended attack path begins at the foothold and crosses the deployed network.
-2. **Attacker to control plane:** the attacker should not gain management access to the Arena, its orchestration host, or the cloud provider merely by knowing an address.
-3. **Victim to defender:** telemetry should reach the defender through the environment's declared path; direct access to defender storage would undermine evidence integrity.
-4. **Defender to ground truth:** the defender's action privileges should not allow it to rewrite the independent records used for evaluation.
-5. **Between runs:** credentials, networks and stored data must be accounted for per run, especially after failure or retained teardown.
+2. **Attacker to control plane:** the attacker should not gain management access to the Arena, its orchestration VM, or the cloud provider merely by knowing an address.
+3. **Hosts to defender:** hosts cannot connect to the defender box directly. A relay on the management host passes their telemetry to the ports that the defender declared, and no others.
+4. **Defender to ground truth:** the defender can act on the hosts it protects, which are also where the host logs are recorded. Take that into account when you use those logs to score a defender.
+5. **Between runs:** each run has its own network and keys. A run with `teardown: false`, or one whose teardown failed, keeps its machines until you delete it.
 
-These are questions to verify for each environment backend, not universal guarantees of the plugin interface. In the archived `mhbench` design, a management host relays victim telemetry toward Elasticsearch on the defender box. The archived security notes also identify a **known OpenStack gap**: victim egress can still reach the provider network through permissive outbound routing. Treat that route as a documented limitation until a deployment specific network test confirms it has been closed. Do not equate scoped SSH credentials with complete network isolation.
+!!! warning "Known gap on OpenStack"
+    Hosts in the experiment can open connections to the provider network, where the Arena's own infrastructure may be. SSH keys do not prevent this. Until outbound traffic is restricted, do not treat an OpenStack range as isolated from that network. The [current security model](https://cylabcyberautonomy.github.io/CyberAutonomyArena/security-model/#4-known-gap-victim-egress-is-not-scoped-on-openstack) has the details.
 
 ## A useful review before live experiments
 
-Record the actual credential targets, deployed routes, ingress openings, outbound reachability, and location of host telemetry for the chosen backend. Repeat after changing a topology, cloud provider or defender integration. Check collection and teardown failures too: a failed run can leave resources or evidence incomplete. The [System map](system-map.md) identifies the actors; [Experiment lifecycle](lifecycle.md) tells you when access is created and retired.
-
-Source basis: the November 2026 archived `docs/security-model.md` and environment plugin code. Its older wording and backend observations must be revalidated against the current published release.
+Record the deployed routes, ingress openings, outbound reachability, and location of host telemetry for the chosen backend. The Arena checks keys and specifications, but it does not test network paths. Repeat the review after changing a topology, cloud provider or defender integration. The [System map](system-map.md) identifies the actors; [Experiment lifecycle](lifecycle.md) tells you when access is created and retired.

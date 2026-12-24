@@ -1,22 +1,50 @@
 # Attacker plugin contract
 
-An attacker plugin prepares an attacker foothold, generates the agent's run configuration, and starts the attacking process. Its `setup()` must finish before the Arena marks the attacker ready. The Arena starts the attacker after the defender has been armed, when one is selected.
+An attacker plugin prepares a foothold, generates the agent's run configuration, and starts the attacking process. The Arena copies the plugin to the foothold and calls its methods there.
 
-The base is `arena.attacker.plugins.base.AttackerPlugin`. Subclass it with `config_type="your_name"` and a matching Pydantic discriminator, `type: Literal["your_name"]`.
+The base class is `AttackerPlugin`, in [`arena/attacker/plugins/base.py`](../../arena/attacker/plugins/base.py). Subclass it with `config_type="your_name"` and a matching `type: Literal["your_name"]`.
 
-| Method | Requirement | Purpose |
-| --- | --- | --- |
-| `ui_schema()` | Implement | Describe editable fields to the dashboard; `config_type` must match the registry name. |
-| `build_config(experiment_name, env_spec, prepared)` | Implement | Produce a JSON serializable dictionary for your runner. Use the agent facing `AttackerEnvSpec`. |
-| `run(prepared, config_path, experiment_name, cfg)` | Implement unless overriding `start()` | Launch the process and return an `asyncio.subprocess.Process`. |
-| `setup(experiment, cfg, bastion_ip, access)` | Override when preparation is needed | Install or configure dependencies on the foothold; return a `PreparedAttacker` baton. |
-| `start(prepared, config_path, experiment_name, cfg, access)` | Optional | Launch with access established at setup. Default calls `run()`. |
-| `stop(experiment, cfg, access)` | Override for remote work | Stop local and remote processes. |
-| `collect_logs(experiment, cfg, dest, access)` | Override for remote logs | Bring attacker evidence into the requested destination. |
-| `teardown(experiment_name, cfg)` | Override if needed | Release host side resources; safe when nothing was created. |
+## Order of calls
 
-Implement the unprefixed methods. The Arena calls the base's `run_setup()`, `run_start()`, and `run_stop()` wrappers; do not override them. The setup wrapper persists access, invokes `setup()`, writes and validates `build_config()`, and emits `READY` only after success.
+1. `box_request()` tells the environment how large the foothold must be.
+2. `setup()` installs what you need and waits until it works. Returning means *ready*.
+3. `build_config()` returns the settings for your program.
+4. The defender, if there is one, is armed while the attacker waits.
+5. `start()` calls `run()`, which launches your program and returns at once.
+6. `stop()` is called if the time limit is reached.
+7. `teardown()` releases what outlives your program, and `collect_logs()` copies your logs.
 
-`setup()` receives a list of scoped `AttackerSetupAccess` records. `primary_access(access)` selects the first foothold. Never load a broad environment management credential. Keep SSH keys and bastion routing out of `build_config()`; the setup and start methods receive access for that purpose. Declare keys the runner needs in `REQUIRED_CONFIG_KEYS` to make missing configuration a validation failure.
+## Methods
 
-An attacker can use an external project or a runner in the same package. Keep installation and remote launch logic in the plugin; keep the attacker's decision process in its runner. The [testing guide](testing.md) distinguishes the cloud free contract test from a live foothold test.
+This table is generated from the base class.
+
+<!-- methods: attacker -->
+
+The Arena calls these through its own `run_setup()`, `run_start()` and similar wrappers. Do not override the wrappers.
+
+## Size of the foothold
+
+```python
+def box_request(self, cfg=None):
+    return AttackerBoxRequest(vcpus=8, ram_gb=32)
+```
+
+Import it with `from ...env_spec import AttackerBoxRequest`. Add `disk_gb` only if you need more disk than the attacker's image has.
+
+## Access
+
+`setup()` receives a list of `AttackerSetupAccess` records; `self.primary_access(access)` picks the foothold. The other methods receive that one record directly. Both have `ssh_base()`, which returns the start of an `ssh` command as a list.
+
+Keep keys and routing out of `build_config()`. Its `env_spec` holds the objective and the foothold's identity, and does not describe the rest of the network, because discovering that is the attacker's job.
+
+List the settings that your program cannot do without in `REQUIRED_CONFIG_KEYS`. The Arena then stops early, with a clear message, when one is missing.
+
+## Exit codes
+
+Exit code 0 means that your program ended normally. Any other code fails the attempt, which may be retried.
+
+## Plugins to learn from
+
+- [`scripted_chain`](../../arena/attacker/plugins/scripted_chain): the smallest attacker, with no LLM
+- [`terminus`](../../arena/attacker/plugins/terminus): an LLM that types into a shell on the foothold
+- [`incalmo_strategy`](../../arena/attacker/plugins/incalmo_strategy): starts a command-and-control server in `setup()` and waits there for the first agent

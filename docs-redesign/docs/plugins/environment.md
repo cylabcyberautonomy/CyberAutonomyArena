@@ -1,22 +1,35 @@
 # Environment plugin contract
 
-An environment plugin makes an experiment's network real. It owns provisioning, configuring, scoped access for the two agents, evidence collection, and resource cleanup. An environment is responsible for every host it creates, including hosts added while the defender is running.
+An environment plugin makes an experiment's network real. It owns provisioning, configuring, scoped access for the two agents, evidence collection, and resource cleanup. It is responsible for every host it creates, including hosts added while the defender is running.
 
-Subclass `arena.environment.plugins.base.EnvironmentPlugin`, register a matching `config_type`, and define `ui_schema()`. The principal methods in the inspected repository snapshot are:
+You need one only to support another cloud or another way of building networks. For a new network layout, add a topology to [MHBench](https://github.com/cylabcyberautonomy/MHBench), which the existing plugin uses.
 
-| Phase | Methods | Required behavior |
-| --- | --- | --- |
-| Admission | `resolve_spec()`, `capacity()` | Resolve the selected environment; estimate per VM CPU, RAM, and disk before admission. |
-| Deployment | `provision()`, `configure()` | Create and configure the range; report environment lifecycle signals. |
-| Handoff | `attacker_spec()`, `defender_spec()` | Supply agent facing objectives and identities without setup credentials. |
-| Access | `attacker_setup_access()`, `defender_setup_access()`, `attacker_credential()`, `defender_credential()`, `defender_box()` | Create separate, scoped access for each actor. |
-| Runtime | `program_ingress()` | Open the ports requested by the defender and no others. |
-| Evidence and cleanup | `collect()`, `teardown()` | Collect host logs before teardown; reclaim all resources created for this run. |
+The base class is `EnvironmentPlugin`, in [`arena/environment/plugins/base.py`](../../arena/environment/plugins/base.py). All of its methods run on the orchestration VM.
 
-`provision()`, `configure()`, `collect()`, `teardown()`, `capacity()`, and `program_ingress()` are asynchronous. The spec and access producers are synchronous in the inspected interface. Consult the base class before implementation for exact signatures and return types.
+## What it has to guarantee
 
-There are two related outputs for each participant. The agent facing specification tells the attacker its objective and foothold, or tells the defender its objective and host inventory. `SetupAccess` carries keys and routing needed to prepare and run the system. The broad management credential stays with orchestration and is never an agent input. The environment must ensure that the attacker credential reaches only the foothold and the defender credential reaches the hosts that defender may access.
+The Arena checks what it can: that sizes are reported, that the keys differ and reach only their own side's machines, that no specification leaks a key or the defender box, and that nothing is left after teardown. A broken check fails the attempt or leaves the run uncertified.
 
-Dynamic topology changes are optional. To support them, implement `add_host()`, `remove_host()`, or `rebuild_host()`, and report support through `supports_dynamic_topology()`. `add_host()` must record created hosts durably enough that `teardown()` reclaims them even after a partial failure. Keep unsupported operations explicitly unsupported; do not silently claim success.
+- **Real sizes.** `capacity()` reports the vCPUs, memory and disk of every machine before anything is created.
+- **Two separate keys.** The attacker's key opens the foothold and nothing else. The defender's key opens the defender box and the hosts it protects. The management key never leaves the environment plugin.
+- **No leaks in the specifications.** Neither side's specification contains a key, and the attacker's does not reveal the defender box.
+- **All the evidence.** `collect()` copies every host's logs before teardown, and raises an error if any are missing.
+- **Complete cleanup.** `teardown()` removes everything created for the run, including hosts added during the attack and the remains of a failed deployment. `leftovers()` then asks the cloud what still exists.
+- **The machines that were asked for.** The foothold and the defender box have the size that each plugin requests with `box_request()`. Without a defender, no defender box is built.
+- **Exact ingress.** `program_ingress()` opens the ports that the defender asked for and no others.
 
-The [testing guide](testing.md) covers signatures and registration. Test provisioning, access boundaries, evidence collection, and cleanup on the actual backend separately; conformance tests cannot establish those properties offline.
+## Methods
+
+This table is generated from the base class.
+
+<!-- methods: environment -->
+
+## Changing the network during a run
+
+`add_host()`, `remove_host()` and `rebuild_host()` are optional. To support them, implement them and return `True` from `supports_dynamic_topology()`. Record created hosts durably enough that `teardown()` finds them even after a partial failure. Never report success for an operation that you do not support.
+
+## Plugin to learn from
+
+[`mhbench`](../../arena/environment/plugins/mhbench) is the only environment so far. Its `plugin.py` connects the Arena's methods to the modules that do the work, such as `deployer.py`, `collect.py` and `teardown.py`.
+
+Test provisioning, access, evidence collection and cleanup on the real backend as well. The [offline tests](testing.md) cannot establish them.

@@ -19,6 +19,9 @@ markdown_extensions:
   - tables
   - pymdownx.details
   - pymdownx.superfences
+validation:
+  nav: {omitted_files: warn, not_found: warn}
+  links: {not_found: warn, anchors: warn, unrecognized_links: warn}
 nav:
   - Home: index.md
   - Understand:

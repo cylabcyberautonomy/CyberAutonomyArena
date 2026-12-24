@@ -1,33 +1,88 @@
 # Configure the Arena
 
-The Arena has two inputs that are easy to confuse:
+Configuration is split by who owns it. Each file has one job:
 
-| Input | Scope | Contains |
+| File | Scope | Contains |
 | --- | --- | --- |
-| `config/config.yaml` | Manager process | Backend connection, plugin checkout paths, output directory, concurrency limits, timeouts |
-| Experiment specification | One run | Environment, attacker, optional defender, run name, and run options |
+| `config/config.yaml` | Arena Manager | Connection to the orchestration VM, output folder, concurrency limits, timeouts |
+| A plugin's `setup.yaml` | One plugin | The repository and the exact commit to install |
+| A plugin's `.env` | One plugin | API keys and passwords. Private, and ignored by Git |
+| A plugin config, JSON or YAML | One plugin, reusable across runs | The options for that plugin |
+| Experiment YAML | One run | Which plugins to use, and which config file for each |
 
-The Manager loads its configuration at startup. To create it from the repository template:
+## 1. The Manager
 
 ```bash
 cp config/example_config.yaml config/config.yaml
 ```
 
-Edit the copied file. This minimal excerpt illustrates the *shape* of the required fields; replace both paths/addresses with values for your deployment:
+Edit the copy. These two settings have no usable default:
 
 ```yaml
-plugins:
-  mhbench:
-    checkout: /path/to/MHBench
+orchestration:
+  host: orchestration.example.com
+  user: root
+  ssh_key: ~/.ssh/arena_orchestration
+  directory: /opt/arena
 arena_host_ip: 10.0.0.1
 ```
 
-`arena_host_ip` is the address of the Arena Manager host as visible from deployed machines. It is not an ephemeral experiment bastion. Each selected external plugin also needs its own checkout configuration; for example, an `incalmo_strategy` run needs `plugins.incalmo_strategy.checkout`. A defender using Perry may need `plugins.llm_soc.checkout`. The template documents the supported plugin keys and `env_backend` settings for OpenStack or GCP.
+`orchestration` describes the Linux VM that runs the environment plugin. Connect to it once with `ssh` first, because the Arena only accepts hosts that your computer already knows. `arena_host_ip` is your computer's address as the machines in an experiment see it. The template explains the optional limits and timeouts.
 
-Before starting the Manager, check the selected backend's credentials and quota; verify that the environment specification exists in the configured MHBench checkout; and verify that each selected plugin's external checkout and interpreter are installed. For a defender run, the environment must provide a defender box. The saved repository snapshot specifically requires the MHBench provisioning support described in its template.
+To run a second Manager with another file, set the `EXPERIMENT_MANAGER_CONFIG` environment variable to its path. Give it its own `registry_path` and `output_dir`: by default both Managers would use the same ones, and each cleans up the experiments in its registry when it starts and stops.
 
-> Starting the Manager invokes startup cleanup of leftover deployment resources in its configured backend. Check `config/config.yaml` and the backend account before starting it, especially on a shared cloud project.
+## 2. The plugins you want to use
 
-For a second Manager with a different configuration file, the snapshot supports `EXPERIMENT_MANAGER_CONFIG` as an override. The [first run](first-run.md) uses this Manager configuration and a separate JSON experiment specification.
+Each plugin reads `setup.yaml` and `.env` from its own folder. For MHBench:
 
-<!-- Source: Nov 2026 repository snapshot, arena/config.py, config/example_config.yaml, arena/experiment/manager.py. Verify with current version. -->
+```bash
+cd arena/environment/plugins/mhbench
+cp example_setup.yaml setup.yaml
+cp .example.env .env
+```
+
+Fill in the values that `.env` asks for, then do the same for your attacker and defender. The Arena installs each plugin's software on the machine where it runs, so you need no checkout of it on your computer.
+
+Every plugin also ships a complete `example_config.json`. It has two parts: `config` holds the tool's own settings, and `arena_vars` holds the settings that only the Arena's integration reads. Keep as many variants as you like, under any name.
+
+## 3. The experiment
+
+An experiment file names a plugin for each role and the config file to use with it. This one ships as `config/experiments/gcp_equifax_small_reactive.yaml`:
+
+```yaml
+defaults:
+- environment: mhbench
+- attacker: incalmo_llm
+- defender: deception
+- _self_
+experiment:
+  experiment_name: gcp_equifax_small_incalmo_reactive
+  trial: 0
+  teardown: true
+  overwrite: false
+environment:
+  experiment_config: ../../arena/environment/plugins/mhbench/example_config_gcp.json
+attacker:
+  experiment_config: ../../arena/attacker/plugins/incalmo_llm/example_config_sonnet.json
+defender:
+  experiment_config: ../../arena/defender/plugins/deception/example_config_reactive.json
+```
+
+Paths are relative to the experiment file. Leave out both `defender` entries to run without a defender. The network to deploy is `arena_vars.environment_spec` in the environment's config.
+
+You do not provide a machine for the defender. Each attacker and defender declares the size that it needs, and the environment builds it.
+
+## 4. Check it
+
+```bash
+uv run python -m arena.composition --arena-config config/config.yaml --config config/experiments/gcp_equifax_small_reactive.yaml
+```
+
+This only reads local files. It connects to nothing and starts nothing. A valid experiment prints `"valid": true`; otherwise the error says what is missing. The Google Cloud example reads your project from the `GOOGLE_CLOUD_PROJECT` environment variable, so export that first.
+
+The check cannot see cloud quota, permissions, model credentials or the contents of the topology on the VM.
+
+!!! warning "Starting the Manager cleans up"
+    When it starts, the Manager deletes the machines of experiments that an earlier run left in its registry, except those submitted with `teardown: false`. See [Operate the Arena](../operate/index.md).
+
+Next: [submit a run](first-run.md). The current site has the [full configuration reference](https://cylabcyberautonomy.github.io/CyberAutonomyArena/configuration/) and a [Google Cloud walkthrough](https://cylabcyberautonomy.github.io/CyberAutonomyArena/gcp-equifax-small/).

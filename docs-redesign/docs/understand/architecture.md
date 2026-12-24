@@ -4,19 +4,37 @@ The Arena is the control plane for a run. The environment plugin owns provisioni
 
 | Component | Owns | Boundary |
 | --- | --- | --- |
-| Arena Manager | Submission, registry, scheduling, concurrency and run state | Calls plugin interfaces; does not implement a particular attacker, defender or cloud backend |
-| Experiment runner | Stage order, readiness gates, timeouts and result writing | Invokes the selected plugins through their public operations |
-| Environment plugin | Capacity estimate, provisioning, configuration, access, host log collection and teardown | Converts neutral requests into backend specific operations |
-| Attacker plugin | Preparation, attacker process and its own logs | Receives its environment view and setup access |
-| Defender plugin | Arming, monitoring or response, and its own logs | Receives its environment view and setup access |
+| Arena Manager | Submission, registry, scheduling, concurrency, stage order, time limits, validity checks and run state | Calls plugin interfaces; does not implement a particular attacker, defender or cloud backend |
+| Environment plugin | Capacity estimate, provisioning, configuration, access, host log collection and teardown | Converts neutral requests into backend-specific operations |
+| Attacker plugin | Foothold size, preparation, attacker process and its own logs | Receives its environment view and setup access |
+| Defender plugin | Box size, arming, monitoring or response, and its own logs | Receives its environment view and setup access |
 
-The archived implementation assembles an HTTP application in `arena/main.py`; `arena/api/` accepts requests; `arena/experiment/manager.py` maintains run state and gates; `runner.py` drives the sequence; `cleanup.py` collects logs and tears down machines; `results.py` writes the runtime record. These are implementation locations, not additional plugin interfaces.
+## Where each part runs
 
-## Control plane and deployed environment
+| Part | Runs on |
+| --- | --- |
+| Arena Manager, dashboard and MCP server | Your computer |
+| Environment plugin | The orchestration VM, a Linux VM that you provide |
+| Attacker plugin and its tool | The attacker foothold, inside the experiment's network |
+| Defender plugin and its tool | The defender box, isolated from the attacker |
 
-The manager lives outside the network that the attacker operates in. The environment plugin creates the experiment network, including the attacker foothold and, for a defended run in the bundled MHBench integration, a defender box. The orchestration VM or worker invokes the environment plugin; it is not itself an attacker or defender host. The manager's records and the on network agent activity should therefore be read as different sources of evidence.
+The Manager reaches all of them over SSH and copies the plugin code to where it runs. The orchestration VM is neither an attacker nor a defender host, and it outlives the experiments. The Manager's records and the activity on the network are therefore different sources of evidence.
 
-The environment plugin knows which backend it is provisioning. The agent facing specifications use the common attacker and defender models so each agent need not parse the backend's deployment data. A defender can ask for a supported environment action, such as a topology change, only when the chosen environment advertises that capability. The runner rejects an incompatible pairing before launching the attacker.
+The environment plugin knows which backend it is provisioning. The attacker and defender do not: they receive neutral specifications. A defender that wants to restore a host or add a decoy asks the environment, which carries it out in its own terms if it supports such requests.
+
+## Where the code is
+
+| Module | Responsibility |
+| --- | --- |
+| [`arena/main.py`](../../arena/main.py) | Assembles the HTTP application; starts and stops the Manager |
+| [`arena/api/`](../../arena/api) | HTTP endpoints |
+| [`arena/composition.py`](../../arena/composition.py) | Turns experiment files into a full configuration |
+| [`arena/experiment/manager.py`](../../arena/experiment/manager.py) | Submission, shared state and startup cleanup |
+| [`arena/experiment/execution.py`](../../arena/experiment/execution.py) | Drives one attempt through its stages |
+| [`arena/experiment/guarantees.py`](../../arena/experiment/guarantees.py) | The conditions that a certified run must meet |
+| [`arena/experiment/scheduling.py`](../../arena/experiment/scheduling.py), [`gates.py`](../../arena/experiment/gates.py) | Priorities, concurrency and the overall time limit |
+| [`arena/experiment/cleanup.py`](../../arena/experiment/cleanup.py) | Log collection, teardown, cancellation and retries |
+| [`arena/experiment/results.py`](../../arena/experiment/results.py) | Writes the runtime record |
 
 ## A run is a sequence, not a single process
 
@@ -26,11 +44,11 @@ Provisioning can be slow, defender arming may take additional time, and collecti
 
 | Question | Start with |
 | --- | --- |
-| Which plugins and topology were submitted? | `experiment/experiment_config.json` |
-| Did deployment or configuration fail? | Environment lifecycle signals and `experiment/mhbench.log` for the bundled integration |
-| Did the defender arm before the attacker started? | Defender readiness and attacker start timestamps |
-| What did the agents do? | Attacker and defender log directories |
-| What did the network observe? | Environment collected host logs, when collection succeeds |
-| What was the final runtime state? | `experiment/experiment_result.json` |
+| Which plugins and settings were submitted? | `experiment/experiment_config.json` |
+| Did deployment or configuration fail? | `experiment/experiment.log`, and `environment/experiment/mhbench.log` for MHBench |
+| Did the defender arm before the attacker started? | `ready_at` and `started_at` in `experiment/experiment_result.json` |
+| What did the agents do? | The `attacker/` and `defender/` folders |
+| What did the hosts record? | The `environment/environment/` folder |
+| How did the run end, and is it valid? | `status`, `certified` and `violations` in `experiment/experiment_result.json` |
 
-The paths above describe the archived implementation; use [Results and evidence](results.md) for the limits of each record. The [System map](system-map.md) is the visual entry point; [Isolation and access](security.md) explains the trust boundaries drawn on it.
+[Results and evidence](results.md) explains the limits of each record; [Isolation and access](security.md) explains the trust boundaries.

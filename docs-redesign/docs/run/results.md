@@ -1,22 +1,56 @@
 # Inspect evidence and results
 
-Start with the status returned by `GET /experiments/{experiment_name}`. It tells you which part of the lifecycle the Arena reached; it does **not** by itself tell you whether an attacker met a goal or a defender prevented it.
+Start with `GET /experiments/{experiment_name}`. Read three fields together:
 
-In the saved repository snapshot, per-run output defaults to `output/<experiment_name>/`. A Manager configuration can change `output_dir`, and an experiment submission can override it. Look for:
+| Field | What it tells you |
+| --- | --- |
+| `status` | Which stage the run reached, or how it ended |
+| `certified` | `true` only if the run kept every guarantee that the Arena checks. `null` until the run ends |
+| `violations` | What broke those guarantees, in words |
+
+`error` adds the reason for a failure. None of these fields says whether the attacker met a goal or the defender prevented it.
+
+An experiment that you deleted is no longer in the API. Its output folder stays on disk, and `experiment/experiment_result.json` holds the same three fields for a run that ended on its own.
+
+## What each status means
+
+| Status | Meaning |
+| --- | --- |
+| `Queued` | Waiting for capacity |
+| `Deploying`, `Deployed` | The machines are being created, then exist |
+| `Configuring`, `Configured` | The machines are being set up, then are ready. The attacker and defender are installed after this |
+| `Running` | The attack is running |
+| `Retrying` | An attempt failed and the next one is about to start |
+| `Finished` | The attacker's program ended normally, and the run is certified |
+| `TimedOut` | The attacker reached its time limit, `attacker_timeout_seconds`, and the run is certified |
+| `Blocked` | The attacker's LLM provider refused to continue |
+| `ExperimentTimedOut` | The whole run reached its time limit, `experiment_timeout_seconds` |
+| `Error` | Something failed and no retry followed, or the attack ended but the run could not be certified |
+
+The last case matters when you count results. A run whose attack completed can still end as `Error`, for example because a host's logs were not copied. Its results are kept, and `violations` says what is missing. [Experiment lifecycle](../understand/lifecycle.md#what-a-finished-run-guarantees) lists the guarantees.
+
+## Where the files are
+
+Each run writes to `output/<experiment_name>/`. The Manager's `output_dir` changes that location, and an experiment can override it.
 
 | Path within the run directory | What it records | What it cannot establish alone |
 | --- | --- | --- |
+| `experiment/experiment_config.json` | The plugins and settings that were submitted | That an external service, such as a model endpoint, was unchanged |
+| `experiment/experiment_result.json` | Status, `certified`, `violations` and the time of every stage | A validated attack outcome |
 | `experiment/experiment.log` | Manager lifecycle messages | Whether a security goal was achieved |
-| `experiment/experiment_result.json` | Status, timestamps, run state | A validated attack outcome |
-| `attacker/attacker.log` | Attacker process messages | Ground truth about network state |
-| `attacker/actions.json`, when emitted | Attacker action trace | That an attempted action succeeded |
-| `defender/`, when emitted | Defender startup, logs and plugin output | That a decision actually stopped an attacker |
-| `environment/`, when collected | Host evidence from the deployed network | Complete visibility across all hosts |
+| `environment/experiment/mhbench.log` | Output of the MHBench environment while it built the network | Whether the machines behaved as intended |
+| `attacker/attacker.log` | Output of the attacker's program | Ground truth about network state |
+| `defender/defender.log` | Output of the defender's program | That a decision actually stopped an attacker |
+| `environment/environment/<host>/` | Each host's own logs, such as `auth.log`, `syslog` and `audit.log` | Complete visibility across all hosts |
 
-The Arena stores a submission record separately from its runtime record. Compare the submitted plugin configurations and environment with the runtime status and host evidence before drawing conclusions. In particular, a process exit, a detected alert, an attempted exfiltration action, and a verified attacker goal are different observations.
+The environment plugin runs on the orchestration VM, and `environment/` is a copy of its output folder there. That is why `environment` appears twice in the path to the host logs.
 
-For a useful comparison across runs, record the topology and its version, attacker and defender plugin versions, plugin settings and external model versions, trial number, timeouts, and any scoring procedure. Aggregate repeated trials and report failures or incomplete evidence alongside scores. The snapshot exposes `trial` and timing/status data, but do not assume it automatically pins all external versions or supplies a universal goal scorer.
+Plugins can add files of their own, such as an action trace or a C2 server log.
 
-Continue with [troubleshooting](troubleshooting.md) if the run stopped early or expected artifacts are absent.
+When an attempt fails and its machines were deleted, its folder moves to `failed/<experiment_name>_<attempt>/` beside the other runs. If a retry follows, it starts with an empty folder. Never combine files from two attempts.
 
-<!-- Sources: Nov 2026 repository snapshot, arena/experiment/models.py, arena/experiment/results.py, arena/experiment_log.py, scripts/tests/run_experiment_smoke.py. File availability depends on plugins and progress through lifecycle. -->
+A process exit, a detected alert, an attempted exfiltration and a verified attacker goal are different observations. Compare the submitted settings with the runtime record and the host evidence before you draw conclusions.
+
+For a useful comparison across runs, record the topology and its version, the plugin and model versions, the settings, the trial number, the timeouts and the scoring procedure. Report uncertified runs alongside the scores instead of dropping them silently.
+
+Continue with [troubleshooting](troubleshooting.md) if the run stopped early or a file that you expected is absent.

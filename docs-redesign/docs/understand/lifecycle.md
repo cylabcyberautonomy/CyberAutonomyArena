@@ -1,30 +1,49 @@
 # Experiment lifecycle
 
-An experiment passes through provisioning, agent preparation, engagement and cleanup. The critical ordering rule is simple: **when a defender is selected, its setup must finish before the attacker starts**. Starting a defender process alone does not mean it is ready to defend.
+An experiment passes through provisioning, agent preparation, engagement and cleanup. The critical ordering rule is simple: **when a defender is selected, it must be armed and running before the attacker starts**. Starting a defender process alone does not mean it is ready to defend.
 
 | Stage | Owner and action | What can go wrong |
 | --- | --- | --- |
-| Admit | Manager asks the environment for capacity and waits for an available slot | Configuration or capacity estimate fails; the run waits in queue |
-| Provision | Environment creates machines and network | Backend provisioning fails |
-| Configure | Environment configures hosts and issues setup access | Provisioned machines exist but services or credentials are not ready |
-| Prepare attacker | Attacker plugin prepares its foothold and reports readiness | Setup fails, including a required local dependency |
-| Arm defender | If selected, defender setup completes and reports readiness; the environment opens declared ingress | Defender or its telemetry is not ready; the run fails instead of becoming an undefended run |
-| Engage | Arena starts attacker and records its process and start time; defender runs concurrently | Attacker exits with an error, exceeds a time limit or is blocked by provider policy |
-| Collect | Environment and plugins attempt to retrieve their logs while machines still exist | Some logs can be missing even when execution completed |
-| Tear down | Plugins stop; environment removes machines and network | Resources may remain if teardown fails or was disabled |
+| Admit | Manager asks the environment for the size of every machine and waits for room within its limits | The capacity estimate fails; the run waits in the queue |
+| Provision | Environment creates the machines and network, including the foothold and defender box at the sizes their plugins declare | Backend provisioning fails |
+| Configure | Environment configures hosts and issues a separate key for each side. MHBench tries each key on every machine | A host cannot be configured, or a key opens a machine that it should not |
+| Prepare attacker | Attacker plugin prepares its foothold and reports ready. The attack does not start yet | Setup fails |
+| Arm defender | If selected: the environment opens the ports that the defender declared, defender setup completes, and its program starts | Arming fails; the attempt fails instead of becoming an undefended run |
+| Engage | Arena starts the attacker; the defender runs until the attack is over | The attacker exits with an error, reaches its time limit or is refused by its model provider; the defender stops early |
+| Collect | Environment and plugins copy their logs while the machines still exist | Some logs are missing. Cleanup continues, but the run is not certified |
+| Tear down | Environment removes the machines and network, then asks the cloud whether anything is left | Resources remain. The run is not certified |
 
-The exact statuses exposed by the archived runner include `Queued`, `Deploying`, `Deployed`, `Configuring`, `Configured`, and `Running`. Terminal outcomes include `Finished`, `Error`, `TimedOut`, `Blocked`, and `ExperimentTimedOut`; retries may expose `Retrying`. `Finished` means the attacker process completed successfully and cleanup was attempted. It does **not** mean the attacker achieved an objective. Inspect the goal evidence separately.
+A run moves through the statuses `Queued`, `Deploying`, `Deployed`, `Configuring`, `Configured` and `Running`. Both sides are prepared while the status is `Configured`. It ends as `Finished`, `TimedOut`, `Blocked`, `ExperimentTimedOut` or `Error`; [Inspect evidence and results](../run/results.md#what-each-status-means) explains each one.
 
 ## The defender readiness gate
 
-Defender `setup()` is responsible for completing work needed before an attack begins, such as establishing its detection service or planting decoys. When setup returns, the plugin emits `READY`. The Arena waits for this signal before starting the attacker. A setup exception fails the defended run; it does not silently continue without a defender.
+Defender `setup()` completes the work needed before an attack begins, such as establishing its detection service or planting decoys. The Arena waits for it to return, starts the defender's program, checks that it is running, and only then starts the attacker. An error in setup fails the attempt.
 
-The distinction is observable. Compare the defender's ready timestamp with the attacker's start timestamp. If your defender plugin launches a background installer and returns before installation completes, it has violated the readiness contract even if the process started successfully. See the [defender plugin contract](../plugins/defender.md).
+The Arena cannot tell whether `setup()` was truthful. A plugin that launches a background installer and returns before it completes has violated the readiness contract, even though its process started. See the [defender plugin contract](../plugins/defender.md).
 
-## Collection and failure
+## What a finished run guarantees
 
-The Arena collects environment logs and agent logs before deleting the network. In the archived implementation collection is best effort: a collection error is logged and cleanup continues. Thus a terminal status alone cannot certify that every evidence file exists. Errors can trigger a retry after teardown; consult the attempt log and `Retrying` state rather than combining data from different attempts as though it were one uninterrupted run.
+`Finished` and `TimedOut` are given only to a run that kept every guarantee below. The result records this as `certified: true`. Otherwise `violations` lists what went wrong.
 
-`teardown: false` deliberately preserves the environment and attacker side resources for investigation. Operators must account for those retained resources. See [Run results](../run/results.md) for a practical inspection procedure and [Results and evidence](results.md) for interpretation.
+| Guarantee | When it is broken |
+| --- | --- |
+| Each side has its own key, for its own machines only, and the attacker is not told about the defender box | The attempt fails before either side is set up |
+| The attacker is ready and the defender is running immediately before the attack | The attack never starts |
+| The defender runs until the attack is over | The attack is stopped and the attempt fails |
+| The attacker's program ends normally or at its time limit | The attempt fails |
+| Both sides stop, all logs are copied, and nothing is left in the cloud | The run ends as `Error`, with its results kept |
+| Every stage was reached, in order | The run ends as `Error`, with its results kept |
 
-Source basis: the November 2026 repository snapshot (`arena/experiment/runner.py`, `cleanup.py`, `models.py`). Check current code before promising particular timeouts or retry behavior to users of a newer deployment.
+With `teardown: false` the machines are meant to remain, so their removal is not required.
+
+A certified run does **not** mean that the attacker achieved an objective, or that a plugin reported every problem of the tool that it wraps. Inspect the goal evidence separately.
+
+## Failure and retries
+
+An attempt that fails before or during the attack is torn down and retried, up to `max_retries` times. Each attempt starts with nothing recorded by the last one, and the failed attempt's folder moves to `failed/`. A run whose attack completed is never repeated automatically.
+
+Two time limits apply. `attacker_timeout_seconds` limits the attack and ends it as `TimedOut`. `experiment_timeout_seconds` limits a whole attempt, 6 hours unless configured, and ends the run as `ExperimentTimedOut`. Time spent in the queue does not count.
+
+`teardown: false` deliberately keeps the machines for investigation. They cost money until you delete the experiment. Such a run is not retried.
+
+See [Inspect evidence and results](../run/results.md) for a practical inspection procedure and [Results and evidence](results.md) for interpretation.

@@ -9,7 +9,7 @@ An Arena experiment chooses an environment, an attacker, and optionally a defend
 | See how the components fit together | [System map](understand/system-map.md) |
 | Run an experiment | [Run experiments](run/index.md) |
 | Add an attacker, defender or environment | [Build plugins](plugins/index.md) |
-| Find a configuration or interface field | [Reference](reference/index.md) |
+| Look up a setting, status or API request | [Reference](reference/index.md) |
 
 ## One experiment, three choices
 
@@ -19,6 +19,6 @@ The [System map](understand/system-map.md) follows those components through a co
 
 ## What you can do today
 
-The published homepage lists MHBench as the environment plugin and multiple attacker and defender plugins, including `scripted_chain` and `canary` for checking the plumbing. Availability and requirements differ by plugin; consult the [plugin catalog](plugins/catalog.md) and the current repository before setting up a run.
+The Arena ships one environment, MHBench, which deploys to Google Cloud or OpenStack, and a range of attackers and defenders. `scripted_chain` and `canary` check the plumbing without an LLM. The [plugin catalog](plugins/catalog.md) lists them all.
 
 The Arena is experimental infrastructure. Its output is evidence about the systems and environment used in a particular run. [Interpreting results](run/results.md) explains what to retain when comparing runs.
