@@ -47,6 +47,16 @@ class ChainMonitorDefender(RunConfig, DefenderPlugin, config_type="chain_monitor
         (directory / "monitor_ready.json").write_text(json.dumps({"host": self.target_host, "hostname": out.decode().strip()}))
         return PreparedDefender()
 
+    def box_ingress(self):
+        """No ports: it polls its target over SSH."""
+        return {}
+
+    async def teardown(self, experiment_name, cfg):
+        """Nothing to release: the runner's process is all it creates."""
+
+    async def collect_logs(self, experiment, cfg, dest, access=None):
+        """Nothing to copy: the runner writes into the defender's own output folder."""
+
     async def run(self, config_path, experiment_name, cfg):
         directory = output_root(experiment_name, cfg) / experiment_name / "defender"
         with (directory / "defender.log").open("a") as log:

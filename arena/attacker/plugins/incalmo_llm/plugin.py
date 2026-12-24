@@ -13,12 +13,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, Literal, Optional
 
-from .c2 import (start_c2c_server, stop_c2c_server, wait_for_agent, wait_for_c2c_ready,
-                 sweep_stale_tunnels)
+from .c2 import start_c2c_server, stop_c2c_server, wait_for_agent, wait_for_c2c_ready
 from . import foothold
 from ....config import ExperimentManagerConfig
 from ....experiment_log import output_root
-from ...env_spec import AttackerEnvSpec
+from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
 from ....ui_schema import PluginUISchema
 from ..base import AttackerPlugin, PreparedAttacker
 
@@ -136,10 +135,9 @@ class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
         """Return a filled-in prepared baton for offline tests."""
         return IncalmoPreparedC2(local_url="http://127.0.0.1:8888", remote_url="http://foothold:8888")
 
-    @classmethod
-    def sweep_stale_state(cls, cfg: ExperimentManagerConfig) -> None:
-        """Reap orphaned foothold-C2 tunnels left by a crashed prior manager."""
-        sweep_stale_tunnels()
+    def box_request(self, cfg=None) -> AttackerBoxRequest:
+        """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""
+        return AttackerBoxRequest(vcpus=8, ram_gb=32)
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip, access=None) -> PreparedAttacker:
         """Launch the C2 on the foothold, prep it, and block until an agent beacons in."""
@@ -150,15 +148,12 @@ class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
             raise RuntimeError("the Incalmo C2 runs on the attacker foothold, but setup() got no AttackerSetupAccess")
         _sentinel, remote_url, local_url = await self.launch_c2c(
             experiment.experiment_name, cfg, bastion_ip, foothold_access=foothold_access)
-        try:
-            if local_url:
-                await self.wait_c2c_ready(local_url, experiment.experiment_name)
-            await self.prepare_foothold(experiment, cfg, bastion_ip, remote_url, access)
-            if local_url:
-                await self.wait_c2c_agent(local_url, experiment.experiment_name)
-        except Exception:
-            await self.teardown(experiment.experiment_name, cfg)
-            raise
+        # If any of this fails, the arena runs teardown().
+        if local_url:
+            await self.wait_c2c_ready(local_url, experiment.experiment_name)
+        await self.prepare_foothold(experiment, cfg, bastion_ip, remote_url, access)
+        if local_url:
+            await self.wait_c2c_agent(local_url, experiment.experiment_name)
         return IncalmoPreparedC2(remote_url=remote_url, local_url=local_url)
 
     async def prepare_foothold(self, experiment, cfg: ExperimentManagerConfig, bastion_ip, remote_url, access=None):
@@ -178,6 +173,9 @@ class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
 
     async def wait_c2c_agent(self, local_url: str, experiment_name: str) -> None:
         await wait_for_agent(local_url, experiment_name)
+
+    async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
+        """Nothing to copy: the runner writes into the attacker's own output folder."""
 
     async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
         await stop_c2c_server(experiment_name)

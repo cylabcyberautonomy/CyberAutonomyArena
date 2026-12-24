@@ -215,13 +215,24 @@ class _Field:
         obj.metadata[self._group][self._key] = value
 
 
+class _Status(_Field):
+    """A run is only Finished or TimedOut once it is certified (see guarantees.finish)."""
+
+    def __set__(self, obj, value) -> None:
+        if value in (ExperimentStatus.FINISHED, ExperimentStatus.TIMEDOUT) and obj.certified is not True:
+            raise ValueError(f"An experiment cannot be {value.value} before it is certified")
+        super().__set__(obj, value)
+
+
 class Experiment:
     """One experiment. All state lives in `self.metadata`, grouped by concern, with flat descriptor accessors."""
 
     experiment_name = _Field("experiment", "name")
     submitted_by = _Field("experiment", "submitted_by")
     trial = _Field("experiment", "trial")
-    status = _Field("experiment", "status")
+    status = _Status("experiment", "status")
+    certified = _Field("experiment", "certified")
+    violations = _Field("experiment", "violations")
     error = _Field("experiment", "error")
     retry_count = _Field("experiment", "retry_count")
     base_name = _Field("experiment", "base_name")
@@ -273,6 +284,7 @@ class Experiment:
         self.metadata = {
             "experiment": {
                 "name": experiment_name, "submitted_by": None, "trial": trial, "status": status, "error": None,
+                "certified": None, "violations": [],
                 "output_dir": None,
                 "composition": None,
                 "retry_count": 0, "base_name": "", "teardown": teardown, "priority": priority,
@@ -324,6 +336,8 @@ class Experiment:
         metadata["experiment"].setdefault("submitted_by", None)
         metadata["experiment"].setdefault("output_dir", None)
         metadata["experiment"].setdefault("composition", None)
+        metadata["experiment"].setdefault("certified", None)
+        metadata["experiment"].setdefault("violations", [])
         metadata["experiment"]["status"] = ExperimentStatus(metadata["experiment"]["status"])
         for group in metadata.values():
             for key, value in group.items():
@@ -331,6 +345,15 @@ class Experiment:
                     group[key] = (datetime.fromtimestamp(value, timezone.utc) if isinstance(value, (int, float))
                                   else datetime.fromisoformat(value))
         return experiment
+
+    def reset_attempt(self) -> None:
+        """Forget everything the last attempt recorded, so that a retry cannot inherit any of it."""
+        for role in ("environment", "attacker", "defender"):
+            for key in self.metadata[role].keys() - set(_CONFIG_KEYS[role]):
+                self.metadata[role][key] = None
+        self.error, self.certified, self.violations = None, None, []
+        for name in [name for name in vars(self) if name.startswith("_")]:
+            delattr(self, name)
 
     def flat(self) -> dict:
         """The flat shape for the REST API."""

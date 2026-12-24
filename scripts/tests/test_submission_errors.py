@@ -36,9 +36,10 @@ def post(path, body):
 
 class SubmissionErrorsTest(unittest.TestCase):
     def setUp(self):
-        registry = patch.dict(DefenderPlugin._registry)
-        registry.start()
-        self.addCleanup(registry.stop)
+        for registry in (DefenderPlugin._registry, DefenderPlugin._refused):
+            patcher = patch.dict(registry)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
         class Unarmed(DefenderPlugin, config_type="unarmed"):
             type: str = "unarmed"

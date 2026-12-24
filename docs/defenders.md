@@ -6,9 +6,9 @@ attacker does not know about. The files and the class look the same as for an at
 
 ## What is different from an attacker
 
-- **`setup()` is required.** It must arm the defender completely, wait until it works, and raise an error if it does not.
+- **`setup()` arms the defender.** It must arm the defender completely, wait until it works, and raise an error if it does not.
   The arena starts the attack once `setup()` has returned and your program is running.
-- **You declare your machine.** `box_request()` is required. It states the vCPUs, memory and disk that your tool needs,
+- **You declare the disk too.** `box_request()` states the vCPUs, memory and disk that your tool needs, all required,
   and the environment builds a defender box of that size:
 
     ```python
@@ -16,7 +16,8 @@ attacker does not know about. The files and the class look the same as for an at
         return DefenderBoxRequest(vcpus=2, ram_gb=8, disk_gb=20)
     ```
 
-    Import it with `from ...env_spec import DefenderBoxRequest`.
+    Import it with `from ...env_spec import DefenderBoxRequest`. The arena refuses a defender without this method as soon
+    as an experiment selects it, and stops before it builds a machine if the method returns anything else.
 
 - **You can see the network.** `env_spec` lists its hosts and subnets.
 - **Your key opens more.** It works on the defender box and on the hosts that you protect.
@@ -37,7 +38,8 @@ The arena adds the access list, the network description and the log folder to yo
 
 ## Receiving logs from the network
 
-No port on the defender box is open unless you ask for it. Ask with `box_ingress()`:
+No port on the defender box is open unless you ask for it. Ask with `box_ingress()`, which is required. Return `{}` for
+no ports.
 
 ```python
 def box_ingress(self):

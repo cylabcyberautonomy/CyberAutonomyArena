@@ -355,7 +355,7 @@ class BatchSubmissionApiTest(unittest.IsolatedAsyncioTestCase):
     async def test_normal_scheduler_runs_the_batch_in_order_when_active_limit_is_one(self):
         starts, finishes = [], []
         active = 0
-        async def run(manager, experiment):
+        async def run(manager, experiment, on_deploy=None):
             nonlocal active
             active += 1
             self.assertEqual(active, 1)

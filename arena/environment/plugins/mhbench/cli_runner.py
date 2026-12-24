@@ -115,6 +115,14 @@ def hide_experiment(backend_type, provisioning, details):
     backend_type.__init__, backend_type.get_console_output, backend_type._inst = __init__, get_console_output, _inst
 
 
+def adapt_gcp(checkout, provisioning=False, details=None):
+    """Give MHBench's GCP backend this range's names. Anything that opens the backend must call this first,
+    or it looks for resources under names that do not exist."""
+    if (Path(checkout) / "src/deployment/backends/gcp_backend.py").exists():
+        from src.deployment.backends.gcp_backend import GCPBackend
+        hide_experiment(GCPBackend, provisioning, details or {})
+
+
 def main():
     checkout, key_directory, *arguments = sys.argv[1:]
     checkout = Path(checkout).resolve()
@@ -129,9 +137,7 @@ def main():
     if not callable(getattr(AnsibleRunner, "_issue_scoped_keys", None)):
         raise RuntimeError("MHBench's scoped-key interface changed; update the Arena adapter before running")
     AnsibleRunner._issue_scoped_keys = lambda self: scoped_keys(key_directory)
-    if (checkout / "src/deployment/backends/gcp_backend.py").exists():
-        from src.deployment.backends.gcp_backend import GCPBackend
-        hide_experiment(GCPBackend, "provision" in arguments, json.loads(os.environ.get(RANGE_DETAILS_ENV, "{}")))
+    adapt_gcp(checkout, "provision" in arguments, json.loads(os.environ.get(RANGE_DETAILS_ENV, "{}")))
     cli = checkout / "cli.py"
     sys.argv = [str(cli), *arguments]
     runpy.run_path(str(cli), run_name="__main__")

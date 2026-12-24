@@ -2,16 +2,52 @@
 import json
 import re
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from arena.config import ExperimentManagerConfig
-from arena.environment.plugins.mhbench import deployer
+from arena.environment.plugins.mhbench import deployer, leftovers
 from arena.environment.plugins.mhbench.cli_runner import (GCP_DESCRIPTION_LIMIT, RANGE_DETAILS_ENV, described,
                                                           hide_experiment, range_id)
 from arena.experiment import Experiment, ExperimentStatus
+
+# An MHBench checkout reduced to what leftovers.py imports. Its cloud holds the networks listed in config.json.
+CHECKOUT = {
+    "config/config.py": """
+import json
+class Config:
+    load = staticmethod(lambda path: json.loads(path.read_text()))
+""",
+    "src/deployment/online_registry_service.py": "OnlineRegistryService = lambda config: None",
+    "src/deployment/spec_parsers.py": "class JsonSpecParser:\n    parse = lambda self, path: None",
+    "src/deployment/backends/__init__.py": """
+def build_backend(config, registry, project_name):
+    from .gcp_backend import GCPBackend
+    return GCPBackend(config, registry, project_name=project_name)
+""",
+    "src/deployment/backends/gcp_backend.py": """
+from types import SimpleNamespace as Item
+class Cloud:
+    def __init__(self, items): self.items = items
+    def list(self, **_): return self.items
+    def delete(self, **_): pass
+class GCPBackend:
+    name = "gcp"
+    def __init__(self, config, online_registry, project_name=None):
+        self._project, self._zone, self._project_name = "p", "z", project_name
+        self._networks = Cloud([Item(name=name) for name in config["networks"]])
+        self._instances = Cloud([Item(name="vm-" + name, network_interfaces=[Item(network="p/global/networks/" + name)])
+                                 for name in config["networks"]])
+        self._firewalls = Cloud([])
+    def _net_name(self): return self._project_name + "-vpc"
+    def _inst(self, name): return name
+    def get_console_output(self, host_full_name): return host_full_name
+""",
+}
 
 NAME = "model-guardrail-3-attacker-none-nodefender-b-0"
 
@@ -61,6 +97,27 @@ def backend(provisioning, existing=(), details=None, name=NAME, vms=()):
 
 
 class RangeNameTests(unittest.TestCase):
+    def leftovers(self, networks):
+        """What the real leftovers.py reports for NAME when the cloud holds these networks."""
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, code in CHECKOUT.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(code)
+            (root / "config.json").write_text(json.dumps({"networks": networks}))
+            result = subprocess.run([sys.executable, leftovers.__file__, directory, str(root / "config.json"), "topology",
+                                     NAME, str(root / "out.json")], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads((root / "out.json").read_text())
+
+    def test_a_range_that_outlives_its_teardown_is_reported(self):
+        """Looking for it under the experiment's name would find nothing and pass a failed teardown."""
+        other = range_id(NAME + "1") + "-vpc"
+        for own in (range_id(NAME) + "-vpc", NAME + "-vpc"):   # and one deployed before ranges had IDs
+            with self.subTest(own=own):
+                self.assertEqual(self.leftovers([own, other]), [f"network {own}", f"machine vm-{own}"])
+        self.assertEqual(self.leftovers([other]), [])
+
     def test_id_says_nothing_and_leaves_room_for_every_suffix(self):
         self.assertRegex(range_id(NAME), r"^r[0-9a-f]{12}$")
         self.assertNotEqual(range_id(NAME), range_id(NAME + "1"))
@@ -129,7 +186,11 @@ class RangeNameTests(unittest.TestCase):
                       "repository_files": {"config/config.yaml": "backend: gcp\n"}}
             cfg = ExperimentManagerConfig(arena_host_ip="localhost", output_dir=root / "output", plugins={"mhbench": values})
             topology = root / "enterprise_b.json"
-            topology.write_text('{"networks": []}')
+            topology.write_text(json.dumps({"networks": [{"subnets": [{"hosts": [
+                {"name": "attacker", "vm_type": "kali_running", "ip_address": "10.0.0.2"}]}]}]}))
+            deployed = root / "output" / NAME / "experiment" / "provision_result.json"
+            deployed.parent.mkdir(parents=True)
+            deployed.write_text('{"mgmt_ip": "192.0.2.1"}')
             with patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
                 deployer._provision_sync(NAME, str(topology), None, cfg, deployer.range_details(experiment))
         details = json.loads(run.call_args.kwargs["env"][RANGE_DETAILS_ENV])
