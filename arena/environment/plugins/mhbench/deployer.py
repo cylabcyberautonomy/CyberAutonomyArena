@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from .config import Settings
 from .config import env_backend
+from .cli_runner import RANGE_DETAILS_ENV, range_id
 
 import asyncio
 import json
@@ -418,11 +419,30 @@ def defender_setup_access(deployed: Optional[DeployedEnvironment], bastion_ip: O
     return out
 
 
+# What to record about each system. A list, so that a new plugin field such as a key stays out until added here.
+_DETAIL_FIELDS = ("model", "planning_llm", "execution_llm", "llm_model", "agent", "abstraction", "strategy",
+                  "response_mode")
+
+
+def range_details(experiment: Experiment) -> dict:
+    """What an operator needs to identify the experiment. It goes in the VPC's description, which VMs cannot read."""
+    def system(plugin):
+        if plugin is None:
+            return None
+        chosen = {name: getattr(plugin, name, None) for name in _DETAIL_FIELDS}
+        return {"type": plugin.type, **{name: str(value)[:100] for name, value in chosen.items() if value}}
+
+    return {"experiment": experiment.experiment_name, "submitted_by": experiment.submitted_by, "trial": experiment.trial,
+            "environment": Path(experiment.environment_spec).stem,
+            "attacker": system(experiment.attacker), "defender": system(experiment.defender)}
+
+
 def _provision_sync(
     experiment_name: str,
     environment_spec: str,
     c2c_url: Optional[str],
     cfg: ExperimentManagerConfig,
+    details: Optional[dict] = None,
 ) -> tuple[DeployedEnvironment, Optional[str]]:
     mhbench_dir = Settings.load(cfg).directory()
     topology_path = topology_of(experiment_name, environment_spec, cfg)
@@ -441,8 +461,11 @@ def _provision_sync(
     mhbench_log = output_root(experiment_name, cfg) / experiment_name / "experiment" / "mhbench.log"
     mhbench_log.parent.mkdir(parents=True, exist_ok=True)
     log(experiment_name, f"Provisioning environment via MHBench CLI (log: {mhbench_log})...")
+    if env_backend(cfg).cloud_backend == "gcp":
+        log(experiment_name, f"Google Cloud resources for this experiment are named {range_id(experiment_name)}-*")
     with open(mhbench_log, "a") as lf:
-        result = subprocess.run(cmd, cwd=str(mhbench_dir), stdout=lf, stderr=subprocess.STDOUT)
+        result = subprocess.run(cmd, cwd=str(mhbench_dir), stdout=lf, stderr=subprocess.STDOUT,
+                                env={**os.environ, RANGE_DETAILS_ENV: json.dumps(details or {})})
     if result.returncode != 0:
         raise _mhbench_error("provision", result.returncode, mhbench_log)
 
@@ -516,7 +539,8 @@ async def provision_environment(
                                      + (f"{box.disk_gb} GB disk" if box.disk_gb else "the image's own disk size")))
     loop = asyncio.get_event_loop()
     return await loop.run_in_executor(
-        None, _provision_sync, experiment.experiment_name, experiment.environment_spec, c2c_url, cfg
+        None, _provision_sync, experiment.experiment_name, experiment.environment_spec, c2c_url, cfg,
+        range_details(experiment)
     )
 
 

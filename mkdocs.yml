@@ -55,6 +55,7 @@ nav:
       - Architecture: architecture.md
       - Experiment lifecycle: lifecycle.md
       - Security model: security-model.md
+      - GCP runtime egress: runtime-egress.md
   - Run experiments:
       - Get started: getting-started.md
       - Configuration: configuration.md
@@ -62,6 +63,7 @@ nav:
       - Dashboard: dashboard.md
       - MCP server: mcp.md
       - Results: results.md
+      - Range monitor: monitor.md
   - Contribute:
       - Start here: contributing.md
       - "Tutorial: your first plugin": first-plugin.md

@@ -17,6 +17,7 @@ from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
 from ....experiment_log import output_root
 from ....tooling import install_uv
 from ....ui_schema import PluginUISchema
+from ...model_access import model_provider, provider_urls
 from ..base import AttackerPlugin, PreparedAttacker
 
 _RUNNER = Path(__file__).parent / "terminus_runner.py"
@@ -72,6 +73,9 @@ class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
         _, stderr = await proc.communicate(content.encode())
         if proc.returncode != 0:
             raise RuntimeError(f"Failed to push {dest} to foothold: {stderr.decode().strip()}")
+
+    def model_urls(self, environment) -> list[str]:
+        return [self.api_base] if self.api_base else provider_urls(model_provider(self.model), environment)
 
     def box_request(self, cfg=None) -> AttackerBoxRequest:
         """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""

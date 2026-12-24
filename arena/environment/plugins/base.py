@@ -60,7 +60,8 @@ class EnvironmentPlugin(BaseModel):
                 required=("ui_schema", "resolve_spec", "list_specs", "capacity", "provision", "configure", "collect",
                           "teardown", "leftovers", "attacker_spec", "attacker_setup_access", "attacker_credential",
                           "defender_spec", "defender_setup_access", "defender_credential", "defender_box",
-                          "program_ingress"),
+                          "program_ingress",
+                          *(["attacker_destinations"] if cls.seal is not EnvironmentPlugin.seal else [])),
                 framework={"handle_env_request"})
             if problem:
                 cls._refused[config_type] = problem
@@ -115,6 +116,16 @@ class EnvironmentPlugin(BaseModel):
 
         Return None when they do not settle it: the result then says "unknown". Never treat missing evidence as a failed
         attack. Runs on the manager, after collect() succeeded. The attacker's and the defender's own claims are not here."""
+        return None
+
+    async def seal(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> None:
+        """Apply runtime isolation after setup and before attacker execution; failure aborts the run."""
+        return None
+
+    def attacker_destinations(self, cfg: ExperimentManagerConfig) -> Optional[list[dict]]:
+        """What seal() lets the attacker reach outside the range, as {"cidr", "ports"} entries. None: no restriction.
+
+        Required with seal(). The arena checks an AI attacker's model servers against it before anything is built."""
         return None
 
     @classmethod

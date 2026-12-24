@@ -114,6 +114,10 @@ class IncalmoStrategyAttacker(RunConfig, AttackerPlugin, config_type="incalmo_st
         """Return a filled-in baton for offline tests."""
         return IncalmoPreparedC2(local_url="http://127.0.0.1:8888", remote_url="http://foothold:8888")
 
+    def model_urls(self, environment) -> list[str]:
+        """None: a fixed strategy calls no model."""
+        return []
+
     def box_request(self, cfg=None) -> AttackerBoxRequest:
         """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""
         return AttackerBoxRequest(vcpus=8, ram_gb=32)

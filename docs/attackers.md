@@ -34,6 +34,14 @@ Import it with `from ...env_spec import AttackerBoxRequest`. Add `disk_gb` only 
 image has. A deployment fails when `disk_gb` is smaller than the image. The arena refuses an attacker without this method
 as soon as an experiment selects it, and stops before it builds a machine if the method returns anything else.
 
+## Your AI model
+
+`model_urls(environment)` returns the URLs of the model servers your attacker calls, or `[]` if it uses no model.
+`environment` holds the variables from your `.env`. The arena asks only when an experiment
+[cuts off Internet access](runtime-egress.md) during the attack. It then refuses the run before building anything if
+those servers are not allowed, or if the method is missing. `arena/attacker/model_access.py` has the addresses of the
+common providers.
+
 ## When each method is called
 
 1. `setup()` installs what you need and waits until it works.

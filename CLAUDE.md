@@ -217,6 +217,11 @@ def provides_defender_box(self, deployed, cfg) -> bool:
 the box port via `box_ingress()` and `program_ingress()` both opens it and routes the relay there — one
 path (there is no separate `telemetry_ingest`/`program_telemetry`/`telemetry_relay_ip`).
 
+**Runtime egress.** With `runtime_egress` set, `seal()` cuts off Internet access just before the attack. An environment
+that implements `seal()` must implement `attacker_destinations(cfg)`, and an AI attacker states its servers in
+`model_urls(environment)`. The arena refuses the run before building anything unless they are listed
+(`arena/attacker/model_access.py`).
+
 **The attacker's box.** `requested_attacker_box(experiment, cfg)` returns the attacker's `box_request()`. MHBench keeps
 the topology's attacker machine and gives it that size (`deployer.size_attacker_box()`).
 

@@ -78,7 +78,8 @@ uv run uvicorn arena.main:app --host 127.0.0.1 --port 8000
 !!! warning "Starting the arena cleans up"
     If an earlier run was interrupted, the arena deletes its machines when it starts.
 
-Leave it running, and submit from either of these:
+Leave it running. The arena only accepts experiments from someone who is logged in with `gcloud`; see
+[who is submitting](configuration.md#who-is-submitting). Submit from either of these:
 
 - the [dashboard](dashboard.md), a web page
 - the [MCP server](mcp.md), which lets an AI assistant submit and follow experiments

@@ -48,9 +48,10 @@ class DefenderBoxRequestTest(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def experiment(self, request, attacker=None):
-        attacker, defender = (SimpleNamespace(box_request=lambda cfg, box=box: box) if box else None
-                              for box in (attacker, request))
-        return SimpleNamespace(experiment_name="e", environment_spec=str(self.shared), attacker=attacker, defender=defender)
+        attacker, defender = (SimpleNamespace(type=kind, box_request=lambda cfg, box=box: box) if box else None
+                              for kind, box in (("scripted_chain", attacker), ("canary", request)))
+        return SimpleNamespace(experiment_name="e", environment_spec=str(self.shared), attacker=attacker,
+                               defender=defender, submitted_by=None, trial=0)
 
     def provision(self, request, result=None, attacker=None, **behaviour):
         with patch.object(deployer, "_provision_sync", return_value=result, **behaviour):
