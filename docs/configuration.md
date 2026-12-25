@@ -364,8 +364,30 @@ Cloud CLI authentication must be available on the machine running the Arena API:
 GCP uses `gcloud`, OpenStack uses `openstack`. Teardown deletes only the configured
 VM and honors the provider's existing disk retention settings. It does not reset
 the cloud project or remove unrelated infrastructure. Normal API shutdown and
-ordinary experiment cleanup preserve the orchestrator. After explicit manager
+ordinary experiment cleanup preserve the orchestrator until it is idle (below). After explicit manager
 teardown, the API stays available for status requests but rejects new runs.
+
+### Deletion when idle
+
+A VM with a `vm` identity also deletes itself after `delete_after_idle_minutes` without use (default 120, at least 10;
+`null` keeps it until manager teardown). The check runs on the VM (`arena/idle_vm.py`), so it also works when Arena is
+stopped or crashed. The VM stays while any of these holds:
+
+- a range of any manager still exists on it, including `teardown: false` ranges and ranges whose teardown failed;
+- an Arena sent it a request within the period;
+- someone is logged in.
+
+A range that you removed by hand still counts, because its teardown was never recorded. Run its teardown through Arena,
+or delete the VM yourself.
+
+The VM deletes itself with its own credentials: on GCP its service account needs `compute.instances.delete`, on
+OpenStack the VM needs the configured `cloud` entry in its clouds.yaml. Without them it powers off instead, which keeps
+its disk (and its OpenStack quota). Arena checks this when it starts, logs a warning if the VM cannot delete itself, and
+reports the outcome as `orchestration_vm_idle` in `GET /manager`. It refuses to start if `vm` names another machine than
+`host` connects to. The decisions are logged on the VM in `<directory>/idle/watch.log`.
+
+Several managers may share a VM; the one that started last sets the period. A reboot ends the check until a manager
+starts again. After a deletion, create a new VM and update `orchestration` before you restart Arena.
 
 Every smoke run must explicitly perform manager teardown and verify cloud cleanup;
 see [the required smoke-run procedure](testing.md#required-cleanup-after-smoke-runs).

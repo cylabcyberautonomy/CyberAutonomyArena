@@ -13,13 +13,14 @@ orchestration:
   user: root
   ssh_key: ~/.ssh/arena_orchestration
   directory: /opt/arena
-  # Configure the exact dedicated VM to enable POST /manager/teardown.
+  # Configure the exact dedicated VM to enable POST /manager/teardown and deletion when idle.
   # Example identity from Arena's GCP smoke deployment; set this to your VM.
   # vm:
   #   provider: gcp
   #   project: cylab-cyber-autonomy-arena
   #   zone: us-west1-a
   #   name: caa-remote-smoke-orch
+  #   delete_after_idle_minutes: 120   # null keeps the VM until manager teardown
 
 # Arena's address as seen by experiment hosts, used for harness self-protection.
 arena_host_ip: 10.0.0.1
