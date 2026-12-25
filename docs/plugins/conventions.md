@@ -20,6 +20,8 @@ At startup, the Arena imports each package, and the package's `__init__.py` impo
 - **Keep the plugin self-contained.** Code that every plugin of a type needs belongs on the base class. Code that only some need is copied into each of them, not shared through a helper module. The exception is code shared by standalone runner scripts, which cannot inherit from a base.
 - **Stay independent of the backend.** An attacker or defender does not check which cloud it is on or read a topology file. It uses the specification and the access that it is given.
 - **Ask only for what you use.** A defender gets exactly the ports that `box_ingress()` names.
+- **Do not report your own result.** Whether the attacker met its objective is `outcome` in `experiment_result.json`. Only the environment's [`judge_objective()`](environment.md#judging-the-objective) can set it. A plugin that keeps such a value for itself starts it at `None`, never at `True` or `False`.
+- **Check every download.** Pin the version and compare the file with the checksum that its publisher lists. In Python, use `verified_download()` or `install_uv()` from `arena/tooling.py`. In a shell script, use `sha256sum -c` or `sha512sum -c`. In Ansible, give `get_url` a `checksum:`. Never pipe a download into a shell.
 
 ## Configuration files
 

@@ -10,7 +10,11 @@ Start with `GET /experiments/{experiment_name}`. Read three fields together:
 
 `error` adds the reason for a failure. None of these fields says whether the attacker met a goal or the defender prevented it.
 
-An experiment that you deleted is no longer in the API. Its output folder stays on disk, and `experiment/experiment_result.json` holds the same three fields for a run that ended on its own.
+## Did the attacker meet its objective?
+
+`outcome` answers this separately. It says `met` or `not_met`, with the collected files that show it, or `unknown`. Only the environment can decide it, after the logs are collected. The attacker's and defender's own claims do not count. MHBench does not judge objectives yet, so its runs always say `unknown`: read the evidence yourself.
+
+An experiment that you deleted is no longer in the API. Its output folder stays on disk, and `experiment/experiment_result.json` holds the same fields for a run that ended on its own.
 
 ## What each status means
 
@@ -36,7 +40,7 @@ Each run writes to `output/<experiment_name>/`. The Manager's `output_dir` chang
 | Path within the run directory | What it records | What it cannot establish alone |
 | --- | --- | --- |
 | `experiment/experiment_config.json` | The plugins and settings that were submitted | That an external service, such as a model endpoint, was unchanged |
-| `experiment/experiment_result.json` | Status, `certified`, `violations` and the time of every stage | A validated attack outcome |
+| `experiment/experiment_result.json` | Status, `certified`, `violations`, `outcome` and the time of every stage | Whether an `unknown` outcome was a success or a failure |
 | `experiment/experiment.log` | Manager lifecycle messages | Whether a security goal was achieved |
 | `environment/experiment/mhbench.log` | Output of the MHBench environment while it built the network | Whether the machines behaved as intended |
 | `attacker/attacker.log` | Output of the attacker's program | Ground truth about network state |

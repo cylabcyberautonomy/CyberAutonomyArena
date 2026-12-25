@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..environment import DeployedEnvironment
+from ..environment import DeployedEnvironment, ObjectiveVerdict
 from ..experiment_log import get_logger
 from .models import Experiment, ExperimentStatus
 
@@ -66,6 +66,25 @@ def check_isolation(attacker_spec, attacker_access, defender_spec=None, defender
     for role, text in texts.items():
         if "PRIVATE KEY" in text or any(str(entry.ssh_key) in text for entry in [*attacker_access, *defender_access]):
             raise ValueError(f"The {role}'s description of the network contains a key")
+
+
+def judge_objective(experiment: Experiment, collected: Path) -> None:
+    """Record whether the attacker met its objective. Only the environment can say so, and only with collected files.
+
+    Anything else stays "unknown": no attack, or an environment that cannot tell."""
+    if experiment.attacker_started_at is None:
+        return
+    verdict = experiment.environment.judge_objective(experiment, collected)
+    if verdict is None:
+        return
+    if not isinstance(verdict, ObjectiveVerdict):
+        raise TypeError(f"The environment's judge_objective() returned {type(verdict).__name__}, not an ObjectiveVerdict or None")
+    root = collected.resolve()
+    for name in verdict.evidence:
+        path = (root / name).resolve()
+        if not path.is_relative_to(root) or not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"The environment judged the objective by {name!r}, which is not a file with content that it collected")
+    experiment.outcome = {"objective": "met" if verdict.met else "not_met", "evidence": list(verdict.evidence)}
 
 
 # (earlier, later): the order in which a valid run reaches its milestones.

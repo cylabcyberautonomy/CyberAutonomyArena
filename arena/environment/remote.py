@@ -186,6 +186,9 @@ class RemoteEnvironment:
                       self._worker_root,
                       redaction_values=experiment_redaction_values(experiment.experiment_name, cfg))
 
+    def judge_objective(self, experiment, collected):
+        return self.plugin.judge_objective(experiment, collected)   # the files are already here
+
     def attacker_spec(self, deployed, cfg):
         return self._call("attacker_spec", cfg, deployed=deployed)
 

@@ -27,6 +27,9 @@ cloud credentials, plugin checkouts, or LLM API keys.
 | `scripts/tests/test_system_map.py` | Adding or renaming a plugin, or changing the system map | A plugin is missing from the published map, or has no description |
 | `scripts/tests/test_docs_site.py` | Changing the plugin contract or the documentation | The plugin in the tutorial no longer runs, a method that plugins write has no description, a link from the docs to the code is broken, or the old address of a moved page stops working |
 | `scripts/tests/test_plugin_cleanup_rules.py` | Adding or changing any plugin, or a base-class hook | A plugin hides an error, a `pkill -f` or `pgrep -f` command matches its own shell, or the arena offers a hook it never calls |
+| `scripts/tests/test_plugin_review_rules.py` | Adding a plugin, a client, a download, or a framework module | A download runs without a checksum, a plugin starts its outcome at `False`, a client submits experiments without a lease, or no test reaches a new module |
+| `scripts/tests/test_leases.py` | Changing submission, deletion, or restart | An experiment outlives the client that abandoned it, or an ended lease tears a range down twice |
+| `scripts/tests/test_tooling.py` | Changing the checked-download commands | A changed file is installed anyway |
 | `scripts/tests/test_lifecycle_enforcement.py` | Changing the plugin contract, the VM worker, or MHBench's checks | A plugin without a required step loads, a killed defender is reported as running, a key that opens another side's machine is accepted, or a range is called torn down while the cloud still lists it |
 | `scripts/tests/test_plugin_boundaries.py` | Plugin imports, registration access, and lifecycle calls | Framework code imports a concrete plugin or bypasses the remote lifecycle wrappers |
 | `scripts/tests/test_experiment_orchestration.py` | Changes to submission, API routes, manager state, scheduling, execution, retries, and cleanup | An attacker starts before the defender is ready, deletion leaves a task running or hides incomplete remote cleanup, submission loses credential snapshots, or provisioning failure loses a concurrency slot |
@@ -67,6 +70,20 @@ reuse one installation without changing its native config or `.env`.
 
 MCP matrix planning and protocol tests live in `scripts/tests/test_mcp_interface.py`.
 CI installs the MCP extra so these checks run alongside the orchestration suite.
+
+## What the review rules cannot see
+
+`test_plugin_review_rules.py` reads source text. Exceptions are listed at its top, each with a reason, and an exception
+that nothing needs any more fails the test. A reviewer still has to check:
+
+- downloads made by an upstream installer that a plugin runs from a pinned commit (Sliver, OpenShell), by `pip`, `npm`
+  or `apt`, or by Python code that writes an HTTP response to a file;
+- that a pinned checksum came from the publisher;
+- an outcome stored under another name, or a reward computed from something other than collected evidence;
+- that a client renews its lease only while it still needs the experiment. A renewal loop that outlives its purpose
+  defeats the lease;
+- whether the tests that import a module also check its behavior. The module rule follows imports from the tests, and
+  leaves out plugin packages, which have their own checks.
 
 ## When to change or add a test
 

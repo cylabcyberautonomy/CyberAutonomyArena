@@ -40,9 +40,10 @@ The Arena cannot tell whether `setup()` was truthful. A plugin that launches a b
 
 With `teardown: false` the machines are meant to remain, so their removal is not required.
 
-A certified run does **not** mean that the attacker achieved an objective. Inspect the goal evidence separately. The Arena also cannot establish:
+A certified run does **not** mean that the attacker achieved an objective. The separate [`outcome`](../run/results.md#did-the-attacker-meet-its-objective) records that when the environment can judge it. The Arena also cannot establish:
 
 - whether `setup()` was truthful about being ready, or whether an attacker that ended normally did useful work;
+- whether a file named as evidence really shows what the environment concluded from it;
 - whether a plugin's tool met a problem that the plugin did not report;
 - whether `teardown()` stopped everything that the plugin started. What it missed disappears with the machines, so with `teardown: false` it keeps running;
 - whether MHBench emptied the logs of a host that became unreachable between the key check and the log reset.
@@ -56,5 +57,7 @@ An attempt that fails before or during the attack is torn down and retried, up t
 Two time limits apply. `attacker_timeout_seconds` limits the attack and ends it as `TimedOut`. `experiment_timeout_seconds` limits a whole attempt, 6 hours unless configured, and ends the run as `ExperimentTimedOut`. Time spent in the queue does not count.
 
 `teardown: false` deliberately keeps the machines for investigation. They cost money until you delete the experiment. Such a run is not retried.
+
+An experiment submitted with `lease_seconds` is also deleted, machines included, when its client [stops renewing the lease](../configuration.md#clients-that-submit-experiments). This applies with `teardown: false` too.
 
 See [Inspect evidence and results](../run/results.md) for a practical inspection procedure and [Results and evidence](results.md) for interpretation.

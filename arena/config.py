@@ -1,11 +1,16 @@
 import logging
 import os
 from pathlib import Path
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 from .remote import SSHHost
+
+# How long an experiment outlives the last sign of life of the client that submitted it. See experiment/leases.py.
+LeaseSeconds = Annotated[Optional[float], Field(gt=0, le=86400, allow_inf_nan=False, description=(
+    "Delete the experiment and its range when the client does not send POST /experiments/{name}/lease for this many "
+    "seconds. The first period starts at submission. Leave it out to keep the experiment until it ends or is deleted."))]
 
 _HERE = Path(__file__).parent.parent
 _DEFAULT_CONFIG_PATH = _HERE / "config" / "config.yaml"
