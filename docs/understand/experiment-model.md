@@ -32,7 +32,7 @@ The Arena checks that a pairing can work before either side is set up. A defende
 
 ## A concrete matchup
 
-The usual form is an experiment YAML file, which names a config file for each plugin; [Configure the Arena](../run/configuration.md#3-the-experiment) shows one. The Arena also accepts the same choices directly as JSON:
+The usual form is an experiment YAML file, which names a config file for each plugin; [Configure the Arena](../run/configuration.md#3-the-experiment) shows one. The Arena also accepts the same choices directly as JSON, which is what the dashboard sends:
 
 ```json
 {
@@ -47,6 +47,6 @@ The usual form is an experiment YAML file, which names a config file for each pl
 }
 ```
 
-Here `environment_spec` is the topology, a file in the MHBench checkout on the orchestration VM. The topology describes the network. The experiment selects that network and the two agents. These are different documents with different responsibilities.
+`attacker_spec` can also be the path of a JSON or YAML file. Here `environment_spec` is the topology, a file in the MHBench checkout on the orchestration VM. The topology describes the network. The experiment selects that network and the two agents. These are different documents with different responsibilities.
 
 Next: follow the [experiment lifecycle](lifecycle.md) to see when each selected system acts.

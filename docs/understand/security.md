@@ -29,7 +29,11 @@ Each plugin receives an agent-facing run specification and a separate `SetupAcce
 5. **Between runs:** each run has its own network and keys. A run with `teardown: false`, or one whose teardown failed, keeps its machines until you delete it.
 
 !!! warning "Known gap on OpenStack"
-    Hosts in the experiment can open connections to the provider network, where the Arena's own infrastructure may be. SSH keys do not prevent this. Until outbound traffic is restricted, do not treat an OpenStack range as isolated from that network. The [current security model](https://cylabcyberautonomy.github.io/CyberAutonomyArena/security-model/#4-known-gap-victim-egress-is-not-scoped-on-openstack) has the details.
+    Hosts in the experiment can open connections to the provider network, where the Arena's own infrastructure may be. SSH keys do not prevent this. Until outbound traffic is restricted, do not treat an OpenStack range as isolated from that network. The [security model](../security-model.md#4-known-gap-victim-egress-is-not-scoped-on-openstack) has the details.
+
+## Experiment names stay out of the range
+
+A machine can read its own network's name without credentials. On Google Cloud, the Arena therefore names a run's resources by an ID, such as `r0123456789ab`, and not by the experiment. The attacker's machine is never told the experiment's name either: its files and logs call every experiment `run`. The Manager's log and the [range monitor](../monitor.md) show which ID belongs to which experiment.
 
 ## Cutting off Internet access
 
@@ -58,8 +62,8 @@ Know the limits before you rely on it:
 - Google Cloud always allows its metadata server, including DNS lookups, so data could still leave through DNS.
 - Its tests are offline. Confirm on a live range that blocked destinations fail and required ones work.
 
-The [full description](https://cylabcyberautonomy.github.io/CyberAutonomyArena/runtime-egress/) on the current site covers the firewall rules and how to choose addresses.
+The [full description](../runtime-egress.md) covers the firewall rules and how to choose addresses.
 
 ## A useful review before live experiments
 
-Record the deployed routes, ingress openings, outbound reachability, and location of host telemetry for the chosen backend. The Arena checks keys and specifications, but it does not test network paths. Repeat the review after changing a topology, cloud provider or defender integration. The [System map](system-map.md) identifies the actors; [Experiment lifecycle](lifecycle.md) tells you when access is created and retired.
+Record the deployed routes, ingress openings, outbound reachability, and location of host telemetry for the chosen backend. The Arena checks keys and specifications, but it does not test network paths. Repeat the review after changing a topology, cloud provider or defender integration. The [System map](system-map.md) identifies the actors; [Experiment lifecycle](lifecycle.md) tells you when access is created and retired. The [security model](../security-model.md) has the full design.

@@ -10,8 +10,8 @@ The arena runs cyber-range **experiments**. An experiment pairs three pluggable 
 
 The arena (`arena/experiment/execution.py`) drives each system through a fixed lifecycle and **never reaches
 inside a plugin**; no plugin reaches into the arena. Swapping any system is choosing a different plugin —
-no arena change. The conceptual reference lives in `docs/` (`architecture.md`, `lifecycle.md`,
-`plugins.md`, `security-model.md`); this file is the practical "how to extend" guide.
+no arena change. The conceptual reference lives in `docs/` (`understand/architecture.md`,
+`understand/lifecycle.md`, `plugins/conventions.md`, `security-model.md`); this file is the practical "how to extend" guide.
 
 ---
 
@@ -73,7 +73,7 @@ ones, and not the arena-injected defender keys like `defender_env_spec`).
 **Every step is written out, and a failed step raises.** `arena/plugin_contract.py` refuses, when the class is defined, a
 plugin that lacks a required step, takes its arguments in another order, or overrides a `run_*` framework method. Bases
 have no do-nothing defaults: a plugin with nothing to do writes the step with a docstring that says why. `Finished` is
-only given to a run that kept every guarantee (`arena/experiment/guarantees.py`; list in `docs/lifecycle.md`). Put a new
+only given to a run that kept every guarantee (`arena/experiment/guarantees.py`; list in `docs/understand/lifecycle.md`). Put a new
 guarantee in the code; use a test or CI check alone only for what the code cannot enforce. When you find a mistake that
 any plugin could make, do not only fix the plugins that have it: prevent it for future plugins, first in the arena's
 code, second with a CI rule that scans every plugin (`scripts/tests/test_plugin_cleanup_rules.py`).
@@ -120,7 +120,8 @@ See [testing Arena changes](docs/testing.md) for CI and regression coverage.
 
 **Documentation site.** `docs/` is published with MkDocs (`mkdocs.yml`). `scripts/docs_hooks.py` fills the method and
 plugin tables from the code. `docs/first-plugin.md` is run by `scripts/tests/test_docs_site.py`, so update it when the
-plugin contract changes. Add a new page to `nav`. Check with `uv run --group docs mkdocs build --strict`.
+plugin contract changes. Add a new page to `nav`, and a moved page's old
+address to `REDIRECTS` in `scripts/docs_hooks.py`. Check with `uv run --group docs mkdocs build --strict`.
 
 ## Layout
 

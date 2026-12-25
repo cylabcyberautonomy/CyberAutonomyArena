@@ -8,7 +8,7 @@ An experiment selects an environment and an attacker, and may select a defender.
 | Run a new defense | [Defender contract](defender.md) | Machine size, arming, reactive loop, ingress needs, and its own logs |
 | Deploy a different range | [Environment contract](environment.md) | Machines, identities, scoped access, evidence collection, and teardown |
 
-Read the [System map](../understand/system-map.md) to see where each plugin runs. Then [trace the diagnostic defender](first-plugin.md) to see a real implementation. To write a plugin of your own from an empty folder, follow the [tutorial on the current site](https://cylabcyberautonomy.github.io/CyberAutonomyArena/first-plugin/), whose code the tests run.
+Read the [System map](../understand/system-map.md) to see where each plugin runs. Then [trace the diagnostic defender](first-plugin.md) to see a real implementation. To write a plugin of your own from an empty folder, follow the [tutorial](../first-plugin.md), whose code the tests run.
 
 ## What a plugin package contains
 
@@ -33,4 +33,4 @@ There is no global list of plugins to edit. The class registers itself through i
 - **Use only the access you are given.** Keys and routes arrive in `SetupAccess`. Never read the environment's management key from disk.
 - **Stay independent of the backend.** Attackers and defenders use the neutral specifications, and ask the environment for changes instead of calling the cloud.
 
-See [Test a plugin](testing.md) before using yours in an experiment.
+[Conventions](conventions.md) has the detailed rules for the class, its configuration files and its dashboard form. See [Test a plugin](testing.md) before using yours in an experiment.

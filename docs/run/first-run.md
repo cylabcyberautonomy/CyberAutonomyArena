@@ -19,7 +19,7 @@ Start the optional browser dashboard in another terminal:
 uv run python dashboard/server.py --port 8080 --url http://localhost:8000
 ```
 
-The dashboard is at `http://localhost:8080`. The API below is at `http://localhost:8000`.
+The dashboard is at `http://localhost:8080`. The Manager's API is at `http://localhost:8000`.
 
 ## 2. Check the experiment
 
@@ -40,13 +40,28 @@ The path refers to a file on the computer that runs the Manager. To change a val
 
 ## 3. Submit and watch
 
-This starts the experiment and creates machines that cost money:
+The Arena records who submits each experiment, and refuses a submission without a personal `gcloud` login. Log in once on the computer that you submit from:
 
 ```bash
-curl -X POST http://localhost:8000/experiments -H 'Content-Type: application/json' -d '{"config": "config/experiments/gcp_equifax_small_reactive.yaml", "overrides": ["experiment.experiment_name=my_first_arena_run"]}'
+gcloud auth login
 ```
 
-It returns HTTP 201 with the name and the status `Queued`. The Arena keeps a private copy of the configuration, so editing the files afterwards does not change this run. Follow it with:
+Then submit with one of these. Both send your login for you:
+
+- **The [MCP server](../mcp.md)** submits experiment files. Ask your assistant to call `arena_submit_files` with:
+
+    ```json
+    {
+      "experiments": [
+        {"config": "config/experiments/gcp_equifax_small_reactive.yaml",
+         "overrides": ["experiment.experiment_name=my_first_arena_run"]}
+      ]
+    }
+    ```
+
+- **The [dashboard](dashboard.md)** builds experiments from a form instead of a file, and chooses their names.
+
+Submitting starts the experiment and creates machines that cost money. The status is `Queued` at first. The Arena keeps a private copy of the configuration, so editing the files afterwards does not change this run. Follow it with:
 
 ```bash
 curl http://localhost:8000/experiments/my_first_arena_run
@@ -64,9 +79,8 @@ This stops the run, collects what logs it can, deletes its machines and removes 
 
 Do not use `overwrite: true` casually. It cancels an existing run with the same name and moves its output to `replaced/`.
 
-## Other ways to submit
+## Several experiments
 
-- The [dashboard](dashboard.md) submits combinations of plugins from a form.
-- `POST /experiments/batch` submits several experiment files together. If one is invalid, none is queued.
-- The [MCP server](https://cylabcyberautonomy.github.io/CyberAutonomyArena/mcp/) lets an AI assistant submit and follow experiments.
-- `POST /experiments` also accepts the experiment directly as JSON. See [the experiment model](../understand/experiment-model.md#a-concrete-matchup).
+- `arena_submit_files` takes several experiment files at once. If one is invalid, none is queued.
+- The MCP server and the dashboard can both submit every combination of the plugins that you choose.
+- [Who is submitting](../configuration.md#who-is-submitting) explains what the Arena keeps from your login, and how to reach a Manager on another computer.

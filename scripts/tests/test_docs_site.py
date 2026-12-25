@@ -11,7 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from docs_hooks import expand, plugin_methods  # noqa: E402
+from docs_hooks import REDIRECTS, expand, plugin_methods, write_redirects  # noqa: E402
 
 TUTORIAL = ROOT / "docs" / "first-plugin.md"
 PACKAGE_FILES = {"__init__.py", "config.py", "plugin.py", "runner.py", "example_setup.yaml", "example_config.json",
@@ -81,6 +81,21 @@ class DocsSiteTest(unittest.TestCase):
         self.assertIn("/tree/master/arena/attacker)", expand("[a](../arena/attacker)", "index.md"))
         with self.assertRaisesRegex(ValueError, r"docs/index\.md: the link to \.\./gone\.md is broken"):
             expand("[a](../gone.md)", "index.md")
+
+    def test_moved_pages_keep_their_old_address(self):
+        for old, new in REDIRECTS.items():
+            self.assertTrue((ROOT / "docs" / f"{new}.md").is_file(), new)
+            self.assertFalse((ROOT / "docs" / f"{old}.md").exists(), old)
+        with TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "new" / "page").mkdir(parents=True)
+            (site / "new" / "page" / "index.html").write_text("new")
+            write_redirects(site, redirects={"old": "new/page"})
+            self.assertIn('href="../new/page/"', (site / "old" / "index.html").read_text())
+            with self.assertRaisesRegex(ValueError, "'gone', which is not a page"):
+                write_redirects(site, redirects={"other": "gone"})
+            with self.assertRaisesRegex(ValueError, "docs/ has a page there"):
+                write_redirects(site, redirects={"new/page": "new/page"})
 
 
 if __name__ == "__main__":

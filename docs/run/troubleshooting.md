@@ -5,6 +5,8 @@ Find the run through `GET /experiments/{experiment_name}`, then read its `error`
 | Symptom | Check | Next action |
 | --- | --- | --- |
 | The Manager does not start | `orchestration` in `config/config.yaml`, and whether `ssh` to that host works | Connect once with `ssh` so that your computer knows the host |
+| Submission returns HTTP 401 | Whether `gcloud auth login` was run with a personal account on the computer that submits | Log in and submit again with the MCP server or the dashboard. A service account is refused |
+| Submission returns HTTP 503 | Whether the Manager can open `https://www.googleapis.com` | Nothing was queued. The Manager needs Google's public keys to check the login |
 | Submission returns HTTP 409 | The name is already in the registry or the output folder, or the Manager is being torn down | Submit with a new name. Use `overwrite: true` only when you intend to replace the old run |
 | Submission returns HTTP 422 | The message names the field, file or plugin method that is wrong | Fix it, then repeat the check with `POST /experiments/validate` |
 | A plugin is refused | The message lists the methods it lacks | See the [plugin contracts](../plugins/index.md) |

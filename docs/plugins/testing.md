@@ -19,7 +19,7 @@ uv run --no-sync python -m arena.plugin_experiments
 uv run --no-sync python -m unittest discover -s scripts/tests
 ```
 
-The suite finds a new plugin by itself. Two things are yours to add:
+[Testing Arena changes](../testing.md) describes every test file. The suite finds a new plugin by itself. Two things are yours to add:
 
 - **An entry in `scripts/tests/fixtures/upstream/sources.json`**, which records where the plugin's code comes from. A test fails until it is there.
 - **Tests for your plugin's own behavior**, in `scripts/tests/test_<plugin>.py`. Include one that makes installation or arming fail and checks that `setup()` raises an error.

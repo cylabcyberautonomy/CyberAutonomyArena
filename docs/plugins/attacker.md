@@ -29,7 +29,7 @@ def box_request(self, cfg=None):
     return AttackerBoxRequest(vcpus=8, ram_gb=32)
 ```
 
-Import it with `from ...env_spec import AttackerBoxRequest`. Add `disk_gb` only if you need more disk than the attacker's image has.
+Import it with `from ...env_spec import AttackerBoxRequest`. Add `disk_gb` only if you need more disk than the attacker's image has. A deployment fails when it is smaller than the image.
 
 ## Your AI model
 
@@ -49,6 +49,10 @@ The Arena asks only when an experiment [cuts off Internet access](../understand/
 Keep keys and routing out of `build_config()`. Its `env_spec` holds the objective and the foothold's identity, and does not describe the rest of the network, because discovering that is the attacker's job.
 
 List the settings that your program cannot do without in `REQUIRED_CONFIG_KEYS`. The Arena then stops early, with a clear message, when one is missing.
+
+## Using a command-and-control server
+
+Start the server in `setup()` and wait there until an agent has connected. There is no shared class for this, so copy the structure of [`incalmo_strategy`](../../arena/attacker/plugins/incalmo_strategy). Set `requires_docker = True` if the server is a Docker container on the computer that runs the Manager.
 
 ## Exit codes
 

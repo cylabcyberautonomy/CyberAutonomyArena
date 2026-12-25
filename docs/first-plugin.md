@@ -3,7 +3,7 @@
 You will write an attacker that runs one command on its foothold. That is not much of an attack, but it is a complete
 plugin, and the tests run the code on this page to make sure that it works.
 
-You need the arena [installed](getting-started.md#1-install-the-arena). You need no cloud account. It takes seven
+You need the arena [installed](run/local-checks.md). You need no cloud account. It takes seven
 small files.
 
 ## 1. Create the folder
@@ -199,10 +199,10 @@ uv run --no-sync python -m arena.composition --arena-config config/example_confi
 ```
 
 The answer starts with `"valid": true`. To run it for real, continue from
-[connecting the arena to your orchestration VM](getting-started.md#2-connect-the-arena-to-your-orchestration-vm).
+[connecting the arena to your orchestration VM](run/configuration.md#1-the-manager).
 
 ## Next steps
 
-- Install a real tool in `setup()`: [attackers](attackers.md)
-- Defend instead of attack: [defenders](defenders.md)
+- Install a real tool in `setup()`: [attackers](plugins/attacker.md)
+- Defend instead of attack: [defenders](plugins/defender.md)
 - Before you open a pull request: [what reviewers look for](contributing.md#what-reviewers-look-for)

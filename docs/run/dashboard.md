@@ -14,7 +14,7 @@ The **Submit** tab lists the topologies that the environment plugin offers and b
 
 `attackers × defenders × environments × repeats`
 
-It shows the total before you submit. Each combination is a separate run; several attackers are never combined into one.
+It shows the total before you submit. The dashboard submits with the `gcloud` login of the person who started it, so each person should run their own. Each combination is a separate run; several attackers are never combined into one.
 
 Use a diagnostic defender such as `canary` to check the defender connection. Use a real defender to study its behavior; a successful canary run does not measure detection or response quality.
 

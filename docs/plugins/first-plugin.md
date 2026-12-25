@@ -2,7 +2,7 @@
 
 This walkthrough uses the shipped `canary` defender to teach the interface without requiring cloud credentials. You will inspect its registration, its setup-to-start handoff, and the checks that you can run on your computer. At the end you should be able to explain where a new defender's behavior belongs and how to check its contract before a live run.
 
-If you would rather write a plugin than read one, follow the [tutorial on the current site](https://cylabcyberautonomy.github.io/CyberAutonomyArena/first-plugin/).
+If you would rather write a plugin than read one, follow the [tutorial](../first-plugin.md).
 
 ## 1. Find the plugin and its base
 

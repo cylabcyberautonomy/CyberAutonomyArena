@@ -87,4 +87,4 @@ The check cannot see cloud quota, permissions, model credentials, the contents o
 !!! warning "Starting the Manager cleans up"
     When it starts, the Manager deletes the machines of experiments that an earlier run left in its registry, except those submitted with `teardown: false`. See [Operate the Arena](../operate/index.md).
 
-Next: [submit a run](first-run.md). The current site has the [full configuration reference](https://cylabcyberautonomy.github.io/CyberAutonomyArena/configuration/) and a [Google Cloud walkthrough](https://cylabcyberautonomy.github.io/CyberAutonomyArena/gcp-equifax-small/).
+Next: [submit a run](first-run.md). For more detail, see the [full configuration reference](../configuration.md) and the [Google Cloud walkthrough](../gcp-equifax-small.md).

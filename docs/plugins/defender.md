@@ -10,7 +10,7 @@ This table is generated from the base class.
 
 <!-- methods: defender -->
 
-The Arena calls these through its own `run_setup()`, `run_start()` and similar wrappers. Do not override the wrappers.
+The Arena calls these through its own `run_setup()`, `run_start()` and similar wrappers. Do not override the wrappers. Unlike an attacker's, `run()` takes three arguments: `config_path`, `experiment_name` and `cfg`.
 
 ## `setup()` arms the defender
 
@@ -55,4 +55,5 @@ Set `uses_env_actions = True` on the class to ask the environment to add, remove
 
 - [`chain_monitor`](../../arena/defender/plugins/chain_monitor): the smallest defender
 - [`canary`](../../arena/defender/plugins/canary): checks the connection and telemetry; [traced step by step](first-plugin.md)
+- [`velociraptor`](../../arena/defender/plugins/velociraptor): installs a server and waits until it is armed
 - [`llm_soc`](../../arena/defender/plugins/llm_soc): receives telemetry and lets LLM agents respond

@@ -16,6 +16,7 @@ The Arena checks what it can: that sizes are reported, that the keys differ and 
 - **All the evidence.** `collect()` copies every host's logs before teardown, and raises an error if any are missing.
 - **Complete cleanup.** `teardown()` removes everything created for the run, including hosts added during the attack and the remains of a failed deployment. `leftovers()` then asks the cloud what still exists.
 - **The machines that were asked for.** The foothold and the defender box have the size that each plugin requests with `box_request()`. Without a defender, no defender box is built.
+- **Progress reports.** `provision()`, `configure()` and `teardown()` each report their start and end on `lc`.
 - **Exact ingress.** `program_ingress()` opens the ports that the defender asked for and no others.
 
 ## Methods

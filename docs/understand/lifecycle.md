@@ -28,6 +28,8 @@ The Arena cannot tell whether `setup()` was truthful. A plugin that launches a b
 
 | Guarantee | When it is broken |
 | --- | --- |
+| Every plugin writes each required step, with the Arena's arguments, and leaves the Arena's own methods alone | The plugin is refused, with the reason, when an experiment selects it |
+| The environment reports the size of its machines and really deploys them | The attempt fails |
 | Each side has its own key, for its own machines only, and the attacker is not told about the defender box | The attempt fails before either side is set up |
 | The attacker is ready and the defender is running immediately before the attack | The attack never starts |
 | A requested egress restriction is applied before the attack | The attack never starts |
@@ -38,7 +40,14 @@ The Arena cannot tell whether `setup()` was truthful. A plugin that launches a b
 
 With `teardown: false` the machines are meant to remain, so their removal is not required.
 
-A certified run does **not** mean that the attacker achieved an objective, or that a plugin reported every problem of the tool that it wraps. Inspect the goal evidence separately.
+A certified run does **not** mean that the attacker achieved an objective. Inspect the goal evidence separately. The Arena also cannot establish:
+
+- whether `setup()` was truthful about being ready, or whether an attacker that ended normally did useful work;
+- whether a plugin's tool met a problem that the plugin did not report;
+- whether `teardown()` stopped everything that the plugin started. What it missed disappears with the machines, so with `teardown: false` it keeps running;
+- whether MHBench emptied the logs of a host that became unreachable between the key check and the log reset.
+
+The checks are in [`guarantees.py`](../../arena/experiment/guarantees.py) and [`plugin_contract.py`](../../arena/plugin_contract.py).
 
 ## Failure and retries
 

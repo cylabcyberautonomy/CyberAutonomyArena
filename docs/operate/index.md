@@ -26,7 +26,7 @@ curl --fail-with-body http://localhost:8000/manager
 
 The second command must report `torn_down`. If any experiment cannot be cleaned up, the Manager keeps the VM, because recovery needs it, and returns HTTP 503. Resolve the failure and send the request again. Afterwards the API still answers status requests but accepts no new experiments.
 
-Use a dedicated VM for smoke tests, tear the Manager down after every one, and check in the cloud that nothing remains. The [testing guide](https://cylabcyberautonomy.github.io/CyberAutonomyArena/testing/#required-cleanup-after-smoke-runs) has the full procedure.
+Use a dedicated VM for smoke tests, tear the Manager down after every one, and check in the cloud that nothing remains. The [testing guide](../testing.md#required-cleanup-after-smoke-runs) has the full procedure.
 
 ## Common questions
 
@@ -39,4 +39,4 @@ Use a dedicated VM for smoke tests, tear the Manager down after every one, and c
 
 Cloud credentials for experiments belong on the orchestration VM and in the environment plugin's own files. Only `POST /manager/teardown` uses the cloud login of the computer that runs the Manager.
 
-The Manager's HTTP API has no authentication. Keep it bound to `127.0.0.1`, or restrict who can reach it.
+Submitting an experiment needs a person's [`gcloud` login](../configuration.md#who-is-submitting), and any Google account is accepted. The rest of the Manager's HTTP API, including deletion, has no authentication. Keep it bound to `127.0.0.1`, or restrict who can reach it.
