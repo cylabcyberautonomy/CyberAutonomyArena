@@ -1,5 +1,6 @@
 """Offline remote-worker protocol checks and verification logic for the separate live test."""
 from contextlib import nullcontext
+import asyncio
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -11,11 +12,19 @@ from tempfile import TemporaryDirectory
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
+
+from pydantic import TypeAdapter
 
 from arena import secret_environment as secrets
+from arena.attacker import AttackerConfig
+from arena.attacker.env_spec import AttackerEnvSpec, AttackerSetupAccess
+from arena.config import ExperimentManagerConfig
+from arena.defender import DefenderConfig
+from arena.defender.env_spec import DefenderEnvSpec, DefenderSetupAccess
 from arena.experiment import Experiment, ExperimentStatus
 from arena.remote import _bundle, encode
+from arena.remote_agents import attacker_vm_metadata, prepare
 from arena.remote_worker import execution_evidence, repository_lease
 from scripts.live_remote_smoke import verify_artifacts, verify_milestones, verify_defender_actions
 
@@ -38,7 +47,7 @@ class RemoteExecutionTest(unittest.TestCase):
             payload = {"config": {"arena_host_ip": "127.0.0.1",
                                   "plugins": {"scripted_chain": {"env_file": str(env)}}},
                        "output_dir": str(root / "output"), "role": "attacker",
-                       "metadata": experiment.metadata, "env_spec": {}, "access": []}
+                       "metadata": attacker_vm_metadata(experiment.metadata), "env_spec": {}, "access": []}
             job.write_text(json.dumps(payload, default=encode))
             log_path = root / "worker.log"
             with log_path.open("w") as log:
@@ -55,7 +64,7 @@ class RemoteExecutionTest(unittest.TestCase):
                             break
                         time.sleep(.05)
                     self.assertEqual(state.get("state"), "ready", log_path.read_text())
-                    self.assertTrue((root / "output/worker-startup/attacker/attacker_config.json").is_file())
+                    self.assertTrue((root / "output/run/attacker/attacker_config.json").is_file())
                     (root / "stop").touch()
                     self.assertEqual(worker.wait(timeout=10), 0, log_path.read_text())
                 finally:
@@ -69,6 +78,48 @@ class RemoteExecutionTest(unittest.TestCase):
             self.assertFalse(env.exists())
             self.assertFalse((root / "runtime.env").exists())
             self.assertFalse((root / "redaction.json").exists())
+
+    def sent_to(self, role):
+        """Everything prepare() sends to a role's VM: the paths, commands and file contents."""
+        experiment = Experiment("secretname-vs-chain_monitor", ExperimentStatus.CONFIGURED,
+                                {"environment_plugin": "mhbench", "environment_spec": "secretrange.json"},
+                                attacker=TypeAdapter(AttackerConfig).validate_python({"type": "scripted_chain"}),
+                                defender=TypeAdapter(DefenderConfig).validate_python({"type": "chain_monitor"}))
+        experiment.submitted_by = "secretperson"
+        experiment.metadata["experiment"].update(output_dir="/home/secretperson", base_name="secretname",
+                                                 composition={"defender": "chain_monitor"}, added_later="secretfield")
+        experiment.metadata["defender"]["lifecycle_status"] = "Ready"
+        box = {"name": role, "ip": "10.0.0.2"}
+        spec = AttackerEnvSpec(box=box) if role == "attacker" else DefenderEnvSpec(box=box)
+        access = (AttackerSetupAccess if role == "attacker" else DefenderSetupAccess)(host="10.0.0.2", user="root")
+        with TemporaryDirectory() as directory, \
+                patch("arena.remote_agents.ensure_worker", return_value="/worker"), \
+                patch("arena.remote_agents.write") as write, \
+                patch("arena.remote_agents.arun", new_callable=AsyncMock) as command, \
+                patch("arena.remote_agents.wait_state", new_callable=AsyncMock):
+            cfg = ExperimentManagerConfig(arena_host_ip="localhost", output_dir=Path(directory))
+            asyncio.run(prepare(getattr(experiment, role), experiment, cfg, role, spec, [access]))
+            record = json.loads((Path(directory) / experiment.experiment_name / role / "remote.json").read_text())
+        sent = [str(part) for call in write.call_args_list + command.call_args_list for part in call.args[1:]]
+        return "\n".join([*sent, record["output"]]), record["output"]
+
+    def test_attacker_vm_is_not_told_which_experiment_it_is_in(self):
+        sent, output = self.sent_to("attacker")
+        self.assertTrue(output.endswith("/output/run/attacker"), output)
+        self.assertIn("scripted_chain", sent)   # its own settings do arrive
+        for hidden in ("secret", "chain_monitor", "Ready"):
+            self.assertNotIn(hidden, sent)
+
+    def test_defender_vm_keeps_the_experiment_name(self):
+        """The defender names its experiment when it asks the arena to change the environment."""
+        sent, output = self.sent_to("defender")
+        self.assertIn('"name": "secretname-vs-chain_monitor"', sent)
+        self.assertTrue(output.endswith("/output/secretname-vs-chain_monitor/defender"), output)
+
+    def test_smoke_attacker_and_defender_agree_on_the_marker(self):
+        from arena.attacker.plugins.scripted_chain.runner import MARKER as planted
+        from arena.defender.plugins.chain_monitor.runner import MARKER as watched
+        self.assertEqual(planted, watched)
 
     def test_builtin_workers_restore_inputs_without_serializing_experiments(self):
         self.addCleanup(secrets.cleanup)

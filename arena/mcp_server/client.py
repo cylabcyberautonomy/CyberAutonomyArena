@@ -1,4 +1,5 @@
 """Talk to an already-running manager without owning its lifecycle."""
+import asyncio
 import json
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -6,6 +7,7 @@ from urllib.parse import quote, urlsplit
 import aiohttp
 
 from ..composition import HydraSubmission
+from ..submitter import login_header
 from .batch import ExperimentBatch
 
 
@@ -26,11 +28,11 @@ class ArenaClient:
             raise ValueError("ARENA_API_URL must be an HTTP(S) base URL without a query or fragment")
         self.base_url, self.timeout = base_url.rstrip("/"), timeout
 
-    async def request(self, method: str, path: str, *, body=None, params=None):
+    async def request(self, method: str, path: str, *, body=None, params=None, headers=None):
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.timeout)) as session:
                 async with session.request(method, self.base_url + path, json=body,
-                                           params=params, allow_redirects=False) as response:
+                                           params=params, headers=headers, allow_redirects=False) as response:
                     text = await response.text()
                     try:
                         result = json.loads(text)
@@ -45,6 +47,10 @@ class ArenaClient:
                 "Inspect experiment status before retrying a write."
             ) from error
 
+    async def _login(self):
+        """Read for each submission: tokens last an hour, and the person may change login."""
+        return await asyncio.to_thread(login_header, self.base_url)
+
     async def plan(self, batch: ExperimentBatch):
         experiments = batch.expand()
         await self.request("POST", "/experiments/validate", body=experiments)
@@ -53,6 +59,7 @@ class ArenaClient:
         return {"count": len(experiments), "conflicts": conflicts, "experiments": experiments}
 
     async def submit(self, batch: ExperimentBatch):
+        login = await self._login()
         plan = await self.plan(batch)
         if plan["conflicts"]:
             raise ValueError(f"Experiment names already exist; use a new name_prefix: {plan['conflicts']}")
@@ -64,7 +71,7 @@ class ArenaClient:
                 outcomes.append({"experiment_name": name, "outcome": "not_attempted"})
                 continue
             try:
-                result = await self.request("POST", "/experiments", body=experiment)
+                result = await self.request("POST", "/experiments", body=experiment, headers=login)
                 outcomes.append({"experiment_name": name, "outcome": "submitted", "result": result})
             except ManagerError as error:
                 outcome = "rejected" if 400 <= error.status < 500 else "unknown"
@@ -91,8 +98,10 @@ class ArenaClient:
 
     async def submit_files(self, experiments: list[HydraSubmission]):
         """Queue every file or none of them; the manager validates the whole batch first."""
+        login = await self._login()
         try:
-            result = await self.request("POST", "/experiments/batch", body=self._files_body(experiments))
+            result = await self.request("POST", "/experiments/batch", body=self._files_body(experiments),
+                                        headers=login)
         except ManagerError as error:
             if error.status < 500:
                 raise

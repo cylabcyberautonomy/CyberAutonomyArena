@@ -36,6 +36,9 @@ cloud credentials, plugin checkouts, or LLM API keys.
 | `scripts/tests/test_chain_smoke.py` | Deterministic chain validation and environment receipts | A live-run verifier accepts missing lateral movement or defender response |
 | `scripts/tests/test_remind_to_merge.py` | Reminders on approved pull requests | An unapproved pull request gets a reminder, or one is reminded every day |
 | `scripts/tests/test_legacy_config.py` | Older arena config files | A deployed config stops loading, a legacy value is dropped or overrides a current one, or a typo is silently accepted |
+| `scripts/tests/test_submitter.py` | Who submitted an experiment | A submission is accepted without a genuine gcloud login, or a client does not send it safely |
+| `scripts/tests/test_range_names.py` | Opaque Google Cloud range names | An experiment name reaches a VM, teardown misses a range or deletes another's VM, or a secret reaches a VPC description |
+| `scripts/tests/test_monitor.py` | The Google Cloud range monitor | A VM lands in the wrong run, a failed VPC delete counts as an ended run, a page of results is skipped, or a cloud error does not reach the page |
 | `scripts/tests/test_model_access.py` | Every AI attacker's model servers against the egress list | An attacker starts without access to its model, or an error names the wrong addresses |
 | `scripts/tests/test_runtime_egress.py` | GCP runtime egress policy, firewall planning, and sealing | An unlisted destination becomes reachable, an exception reopens the management subnet, or a failed seal lets the attacker start |
 | `scripts/tests/test_defender_box_request.py` | The boxes attackers and defenders declare | A plugin gets a box of the wrong size or gives none, a shared topology is edited, or teardown misses the box |

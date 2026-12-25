@@ -5,14 +5,16 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from arena import submitter
 from arena.defender import DefenderPlugin
 from arena.experiment import ExperimentSpecs
 from arena.main import create_app
+from scripts.tests.logins import SIGNING_KEY, login_token
 from test_lifecycle_hooks import plugin_bases
 
 
 def post(path, body):
-    """Send one JSON request through the application and return its status and decoded body."""
+    """Send one JSON request, with a test login, through the application and return its status and decoded body."""
     app = create_app()
     app.state.manager = SimpleNamespace(cfg=None)
     sent = []
@@ -24,9 +26,11 @@ def post(path, body):
         sent.append(message)
 
     scope = {"type": "http", "method": "POST", "path": path, "raw_path": path.encode(), "query_string": b"",
-             "headers": [(b"content-type", b"application/json")], "http_version": "1.1", "scheme": "http",
+             "headers": [(b"content-type", b"application/json"),
+                         (b"authorization", f"Bearer {login_token()}".encode())], "http_version": "1.1", "scheme": "http",
              "server": ("test", 80), "client": ("test", 1), "root_path": ""}
-    asyncio.run(app(scope, receive, send))
+    with patch.object(submitter, "_signing_key", return_value=SIGNING_KEY.public_key()):
+        asyncio.run(app(scope, receive, send))
     return sent[0]["status"], json.loads(b"".join(message.get("body", b"") for message in sent))
 
 

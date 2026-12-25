@@ -6,6 +6,11 @@ from pathlib import Path
 import re
 import sys
 
+try:
+    from .cli_runner import range_id, vm_name
+except ImportError:   # run as a script, beside cli_runner.py
+    from cli_runner import range_id, vm_name
+
 
 def gcp_name(name):
     value = re.sub(r"-+", "-", re.sub(r"[^a-z0-9-]", "-", name.lower())).strip("-")
@@ -38,12 +43,14 @@ def plan(topology, native, experiment_name, policy):
             raise ValueError("Attacker destination requires valid TCP ports")
         destinations.append((str(cidr), [str(port) for port in ports]))
     target_cidrs = [str(s["cidr"]) for s in [*attacker, *victims]]
-    tags = lambda group: [gcp_name(f"{experiment_name}-{s['name']}") for s in group]
+    # The names cli_runner.py gives this range's network, VMs and tags.
+    range_name = range_id(experiment_name)
+    tags = lambda group: [gcp_name(f"{range_name}-{s['name']}") for s in group]
     attacker_tags, victim_tags = tags(attacker), tags(victims)
     all_tags = attacker_tags + victim_tags
     if len(set(all_tags)) != len(all_tags):
-        raise ValueError("Experiment name truncation causes subnet firewall tag collisions")
-    network = f"projects/{native['gcp']['project']}/global/networks/{gcp_name(experiment_name + '-vpc')}"
+        raise ValueError("Subnet name truncation causes subnet firewall tag collisions")
+    network = f"projects/{native['gcp']['project']}/global/networks/{gcp_name(range_name + '-vpc')}"
     prefix = "arena-egress-" + hashlib.sha256(experiment_name.encode()).hexdigest()[:12]
     rules = []
     def add(suffix, priority, destinations, targets, allow=None):
@@ -64,7 +71,7 @@ def plan(topology, native, experiment_name, policy):
             raise ValueError("Telemetry relay is outside the management subnet")
         add("telemetry", 850, [str(relay) + "/32"], victim_tags,
             [{"I_p_protocol": "tcp", "ports": ["9200"]}])
-    hosts = [(gcp_name(h["name"]), gcp_name(f"{experiment_name}-{s['name']}"))
+    hosts = [(vm_name(gcp_name(h["name"]), experiment_name), gcp_name(f"{range_name}-{s['name']}"))
              for s in [*attacker, *victims] for h in s["hosts"]]
     return rules, hosts
 
