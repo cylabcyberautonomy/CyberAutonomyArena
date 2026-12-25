@@ -1,8 +1,19 @@
+---
+hide:
+  - toc
+---
+
 # The experiment model
 
 An Arena experiment brings together three independently selected systems: an environment, an attacker, and optionally a defender. The environment builds the network and supplies each participant with its own view and access. The Arena drives their lifecycle and records what happened.
 
-This distinction matters when you compare systems. You can hold the environment and attacker constant while changing the defender; the Arena does not need to know how either defender is implemented.
+Pick a step to see how a specification becomes a run and then a result, or select any box for details.
+
+<div id="experiment-model"><noscript>The diagram needs JavaScript. The text below covers the same ideas.</noscript></div>
+
+## Specification, run and attempt
+
+The three choices are independent, which matters when you compare systems. You can hold the environment and attacker constant while changing the defender; the Arena does not need to know how either defender is implemented.
 
 | Input | What it selects | Required |
 | --- | --- | --- |

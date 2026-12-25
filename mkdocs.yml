@@ -22,8 +22,8 @@ theme:
 
 plugins: [search]
 hooks: [scripts/docs_hooks.py]
-extra_css: [assets/system-map.css]
-extra_javascript: [assets/system-map.js]
+extra_css: [assets/diagram.css]
+extra_javascript: [assets/diagram.js, assets/system-map.js, assets/experiment-model.js]
 
 markdown_extensions:
   - admonition
@@ -49,9 +49,8 @@ nav:
   - Home: index.md
   - Understand:
       - Overview: understand/index.md
-      - System map: understand/system-map.md
-      - Experiment model: understand/experiment-model.md
       - Architecture: understand/architecture.md
+      - Experiment model: understand/experiment-model.md
       - Lifecycle: understand/lifecycle.md
       - Isolation and access: understand/security.md
       - Results and evidence: understand/results.md

@@ -37,20 +37,28 @@ class SystemMapTest(unittest.TestCase):
                          [["new_one", "Does a thing"]])
 
     def test_the_page_lists_the_plugins_of_every_role(self):
-        page = expand((ROOT / "docs" / "understand" / "system-map.md").read_text(), "understand/system-map.md")
+        page = expand((ROOT / "docs" / "understand" / "architecture.md").read_text(), "understand/architecture.md")
         for role, plugins in collect_plugins().items():
             for name, _ in plugins:
                 self.assertIn(f"| `{name}` |", page, role)
 
-    def test_the_stages_only_light_up_boxes_and_arrows_that_exist(self):
-        script = (ROOT / "docs" / "assets" / "system-map.js").read_text()
-        ids = {name: set(re.findall(r"\b(\w+):\[", script[script.index(f"const {name}="):].split("\n};")[0]))
-               for name in ("N", "E")}
-        stages = re.findall(r"^\['.*','([\w ]+)','([\w ]*)'\],?$", script[script.index("const S="):], re.M)
-        self.assertEqual(len(stages), 9)
-        for boxes, arrows in stages:
-            self.assertLessEqual(set(boxes.split()), ids["N"])
-            self.assertLessEqual(set(arrows.split()), ids["E"])
+    def test_the_diagrams_only_refer_to_things_that_exist(self):
+        for name, steps in (("system-map", 9), ("experiment-model", 6)):
+            with self.subTest(diagram=name):
+                script = (ROOT / "docs" / "assets" / f"{name}.js").read_text()
+                parts = {part: script[script.index(f"const {part}="):].split("\n};")[0] for part in ("N", "E")}
+                ids = {part: set(re.findall(r"\b(\w+):\[", text)) for part, text in parts.items()}
+                stages = re.findall(r"^\['.*','([\w ]+)','([\w ]*)'\],?$", script[script.index("const S="):], re.M)
+                self.assertEqual(len(stages), steps)
+                for boxes, arrows in stages:
+                    self.assertLessEqual(set(boxes.split()), ids["N"])
+                    self.assertLessEqual(set(arrows.split()), ids["E"])
+                paths = [path for group in re.findall(r",\[('[^\]]*')\]\],?$", parts["N"], re.M)
+                         for path in re.findall(r"'([^']+)'", group)]
+                self.assertGreaterEqual(len(paths), len(ids["N"]))
+                for path in paths:
+                    if "<" not in path:
+                        self.assertTrue((ROOT / path).exists(), f"docs/assets/{name}.js: {path} does not exist")
 
     def test_missing_description_says_where_to_add_it(self):
         with self.assertRaisesRegex(ValueError, r"example/plugin\.py:1: attacker plugin 'new_one' .*docstring to class New"):

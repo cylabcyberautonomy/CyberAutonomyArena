@@ -66,4 +66,4 @@ The [full description](../runtime-egress.md) covers the firewall rules and how t
 
 ## A useful review before live experiments
 
-Record the deployed routes, ingress openings, outbound reachability, and location of host telemetry for the chosen backend. The Arena checks keys and specifications, but it does not test network paths. Repeat the review after changing a topology, cloud provider or defender integration. The [System map](system-map.md) identifies the actors; [Experiment lifecycle](lifecycle.md) tells you when access is created and retired. The [security model](../security-model.md) has the full design.
+Record the deployed routes, ingress openings, outbound reachability, and location of host telemetry for the chosen backend. The Arena checks keys and specifications, but it does not test network paths. Repeat the review after changing a topology, cloud provider or defender integration. The [system map](architecture.md) identifies the actors; [Experiment lifecycle](lifecycle.md) tells you when access is created and retired. The [security model](../security-model.md) has the full design.

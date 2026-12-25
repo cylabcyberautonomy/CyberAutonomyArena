@@ -8,7 +8,7 @@ An experiment selects an environment and an attacker, and may select a defender.
 | Run a new defense | [Defender contract](defender.md) | Machine size, arming, reactive loop, ingress needs, and its own logs |
 | Deploy a different range | [Environment contract](environment.md) | Machines, identities, scoped access, evidence collection, and teardown |
 
-Read the [System map](../understand/system-map.md) to see where each plugin runs. Then [trace the diagnostic defender](first-plugin.md) to see a real implementation. To write a plugin of your own from an empty folder, follow the [tutorial](../first-plugin.md), whose code the tests run.
+Read the [system map](../understand/architecture.md) to see where each plugin runs. Then [trace the diagnostic defender](first-plugin.md) to see a real implementation. To write a plugin of your own from an empty folder, follow the [tutorial](../first-plugin.md), whose code the tests run.
 
 ## What a plugin package contains
 
@@ -23,7 +23,7 @@ A plugin is a folder under `arena/<type>/plugins/`. The tests require these file
 | `example_config.json` | A complete configuration, with `config` and `arena_vars` |
 | `.example.env` | The credentials that the plugin needs, without values |
 
-There is no global list of plugins to edit. The class registers itself through its `config_type`, and the first line of its docstring, up to 100 characters, becomes its description on the System map and in the [catalog](catalog.md).
+There is no global list of plugins to edit. The class registers itself through its `config_type`, and the first line of its docstring, up to 100 characters, becomes its description on the system map and in the [catalog](catalog.md).
 
 ## Rules for all three types
 
