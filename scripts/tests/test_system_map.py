@@ -37,7 +37,7 @@ class SystemMapTest(unittest.TestCase):
                          [["new_one", "Does a thing"]])
 
     def test_the_page_lists_the_plugins_of_every_role(self):
-        page = expand((ROOT / "docs" / "system-map.md").read_text(), "system-map.md")
+        page = expand((ROOT / "docs" / "understand" / "system-map.md").read_text(), "understand/system-map.md")
         for role, plugins in collect_plugins().items():
             for name, _ in plugins:
                 self.assertIn(f"| `{name}` |", page, role)

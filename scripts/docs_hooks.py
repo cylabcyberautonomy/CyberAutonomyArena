@@ -3,6 +3,7 @@
 `<!-- methods: attacker -->` becomes a table of the methods in that role's base class.
 `<!-- plugins: attacker -->` becomes a table of that role's plugins.
 A link that leaves docs/, such as ../README.md, opens the file on GitHub.
+The old address of a page that moved leads to its new one.
 """
 import ast
 from pathlib import Path
@@ -16,6 +17,13 @@ MARKER = re.compile(r"<!-- (methods|plugins): (\w+) -->")
 OUTSIDE_LINK = re.compile(r"\]\((\.\./[^)#\s]+)(#[^)\s]*)?\)")
 # Used by the arena or by other code, never written by a plugin author.
 NOT_FOR_PLUGINS = {"get_plugin", "registered_plugins", "handle_env_request"}
+
+# Old address: the page that replaced it. Existing links and bookmarks depend on these, so keep them.
+REDIRECTS = {
+    "architecture": "understand/architecture", "attackers": "plugins/attacker", "dashboard": "run/dashboard",
+    "defenders": "plugins/defender", "environments": "plugins/environment", "getting-started": "run/index",
+    "lifecycle": "understand/lifecycle", "results": "run/results", "system-map": "understand/system-map",
+}
 
 
 def registered_classes(path):
@@ -118,6 +126,30 @@ def expand(markdown, page):
     return OUTSIDE_LINK.sub(outside, MARKER.sub(fill, markdown))
 
 
+
+def write_redirects(site, directory_urls=True, redirects=None):
+    """Write a page at each old address that opens the new one, at the same section if it still exists."""
+    for old, new in (REDIRECTS if redirects is None else redirects).items():
+        if directory_urls:
+            source, target = f"{old}/index.html", f"{new.removesuffix('/index')}/index.html"
+            link = "../" * (old.count("/") + 1) + target.removesuffix("index.html")
+        else:
+            source, target = f"{old}.html", f"{new}.html"
+            link = "../" * old.count("/") + target
+        if not (site / target).is_file():
+            raise ValueError(f"scripts/docs_hooks.py: REDIRECTS sends {old!r} to {new!r}, which is not a page. "
+                             "Name the page that replaced it, as its path in docs/ without .md")
+        if (site / source).exists():
+            raise ValueError(f"scripts/docs_hooks.py: REDIRECTS has {old!r}, but docs/ has a page there. Remove one")
+        (site / source).parent.mkdir(parents=True, exist_ok=True)
+        (site / source).write_text(
+            f'<!doctype html><html lang="en"><meta charset="utf-8"><title>Page moved</title>'
+            f'<link rel="canonical" href="{link}"><meta name="robots" content="noindex">'
+            f'<script>location.replace("{link}" + location.hash)</script>'
+            f'<noscript><meta http-equiv="refresh" content="0; url={link}"></noscript>'
+            f'<p>This page moved to <a href="{link}">its new address</a>.</p></html>\n')
+
+
 def _stop(error):
     from mkdocs.exceptions import PluginError
     raise PluginError(str(error)) from error
@@ -126,5 +158,12 @@ def _stop(error):
 def on_page_markdown(markdown, page, **_):
     try:
         return expand(markdown, page.file.src_uri)
+    except ValueError as error:
+        _stop(error)
+
+
+def on_post_build(config, **_):
+    try:
+        write_redirects(Path(config["site_dir"]), config["use_directory_urls"])
     except ValueError as error:
         _stop(error)

@@ -4,15 +4,15 @@ Most contributions are plugins, and a plugin needs no change to the arena itself
 
 | You want to | Read | Your code goes in |
 | --- | --- | --- |
-| Add an attacker | [Your first plugin](first-plugin.md), then [attackers](attackers.md) | `arena/attacker/plugins/<name>/` |
-| Add a defender | [Your first plugin](first-plugin.md), then [defenders](defenders.md) | `arena/defender/plugins/<name>/` |
-| Support another cloud or network | [Environments](environments.md) | `arena/environment/plugins/<name>/` |
-| Change how experiments run | [Architecture](architecture.md) and [lifecycle](lifecycle.md) | `arena/experiment/` |
+| Add an attacker | [Your first plugin](first-plugin.md), then [attacker contract](plugins/attacker.md) | `arena/attacker/plugins/<name>/` |
+| Add a defender | [Your first plugin](first-plugin.md), then [defender contract](plugins/defender.md) | `arena/defender/plugins/<name>/` |
+| Support another cloud or network | [Environment contract](plugins/environment.md) | `arena/environment/plugins/<name>/` |
+| Change how experiments run | [Architecture](understand/architecture.md) and [lifecycle](understand/lifecycle.md) | `arena/experiment/` |
 | Improve this documentation | [Below](#change-the-documentation) | `docs/` |
 
 ## From idea to merged
 
-1. [Install the arena](getting-started.md#1-install-the-arena).
+1. [Install the arena](run/local-checks.md).
 2. Create a branch: `git switch -c feature/<name>`. Without write access to the repository, fork it first.
 3. Make your change, with a test for it. [Testing](testing.md#when-to-change-or-add-a-test) says which kind of test.
 4. Run the checks that GitHub will run:
@@ -62,8 +62,9 @@ uv run --group docs mkdocs serve
 
 Some parts come from the code and update by themselves after each merge:
 
-- The plugin lists, here and on the system map, use the first line of each plugin class's docstring.
+- The plugin lists, in the [catalog](plugins/catalog.md) and on the system map, use the first line of each plugin class's docstring.
 - The tables of methods use the docstrings in `arena/<role>/plugins/base.py`.
 
 A new page must be added to `nav` in [`mkdocs.yml`](../mkdocs.yml). The check on your pull request fails if a page is
-missing from the menu or a link is broken.
+missing from the menu or a link is broken. If you move or delete a page, add its old address to `REDIRECTS` in
+[`scripts/docs_hooks.py`](../scripts/docs_hooks.py), so that existing links keep working.
