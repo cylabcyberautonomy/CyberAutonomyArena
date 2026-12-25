@@ -1,53 +1,24 @@
-# CyberAutonomyArena
+# CyberAutonomy Arena
 
-The arena runs cyber-range experiments. Each experiment builds a network of real machines, lets an attacking agent
-loose in it, and can put a defending system in its way. When the attack ends, the arena collects the logs and deletes
-the machines.
+Evaluate attackers and defenders on deployed network environments.
 
-You choose three parts, and each one is a **plugin**:
+An Arena experiment chooses an environment, an attacker, and optionally a defender. The Arena provisions the environment, gives each participant its own starting point, runs the experiment, and collects its outputs. Change one participant through a plugin while retaining the same experiment workflow.
 
-| Part | What it does | Required? |
-| --- | --- | --- |
-| **Environment** | Builds the network and gives each side access to its own machines | Yes |
-| **Attacker** | Attacks from one machine inside the network, called the foothold | Yes |
-| **Defender** | Detects, deceives or responds to the attacker, from a machine of its own | No |
+| If you want to… | Begin here |
+| --- | --- |
+| See how the components fit together | [System map](understand/system-map.md) |
+| Run an experiment | [Run experiments](run/index.md) |
+| Add an attacker, defender or environment | [Build plugins](plugins/index.md) |
+| Look up a setting, status or API request | [Reference](reference/index.md) |
 
-The arena only talks to a plugin through a fixed set of methods. You can therefore add an attacker or a defender
-without changing the arena, and run it against everything that is already here.
+## One experiment, three choices
 
-```mermaid
-flowchart LR
-  M["Arena Manager<br/>queues and runs experiments"] --> O["Orchestration VM<br/>runs the environment plugin"]
-  O --> F
-  O --> D
-  subgraph R["Network built for one experiment"]
-    F["Attacker foothold"] -- attacks --> H["Environment hosts"]
-    D["Defender box"] -- watches and responds --> H
-  end
-```
+An **environment plugin** builds a network of machines. An **attacker plugin** starts from a foothold inside it. An optional **defender plugin** observes or responds from a defender box. The Arena Manager coordinates the run and records its progress. Each plugin owns its integration with the underlying system; the Arena invokes its contract.
 
-The [system map](system-map.md) shows the same picture in
-detail, stage by stage.
+The [System map](understand/system-map.md) follows those components through a complete run. Then [the experiment model](understand/experiment-model.md) defines what a specification, run and result mean.
 
-## Where to go next
+## What you can do today
 
-- **See how it works:** the [system map](system-map.md), then the
-  [experiment lifecycle](lifecycle.md).
-- **Run an experiment:** [get started](getting-started.md).
-- **Add an attacker or a defender:** [your first plugin](first-plugin.md) takes you from an empty folder to a plugin
-  that passes the arena's checks. You need no cloud account for it.
-- **Change the arena itself:** [contributing](contributing.md).
+The Arena ships one environment, MHBench, which deploys to Google Cloud or OpenStack, and a range of attackers and defenders. `scripted_chain` and `canary` check the plumbing without an LLM. The [plugin catalog](plugins/catalog.md) lists them all.
 
-## What you can already run
-
-### Environments
-
-<!-- plugins: environment -->
-
-### Attackers
-
-<!-- plugins: attacker -->
-
-### Defenders
-
-<!-- plugins: defender -->
+The Arena is experimental infrastructure. Its output is evidence about the systems and environment used in a particular run. [Interpreting results](run/results.md) explains what to retain when comparing runs.
