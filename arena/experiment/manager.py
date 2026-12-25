@@ -30,6 +30,7 @@ class ExperimentManager:
         self._teardown_task = None
         self._manager_state = "running"
         self._teardown_error = None
+        self._idle = None
         self.provision_gate = PriorityLock(cfg.max_concurrent_openstack_ops)
         self.configure_gate = PriorityLock(cfg.max_concurrent_configures)
         self.collect_gate = asyncio.Semaphore(cfg.max_concurrent_collects)
@@ -46,7 +47,13 @@ class ExperimentManager:
             raise ValueError("Configure orchestration.host for the environment provisioning VM")
         from ..remote import ensure_worker
         from ..secret_environment import environment_files
-        await asyncio.to_thread(ensure_worker, self.cfg.orchestration, True, environment_files(self.cfg))
+        root = await asyncio.to_thread(ensure_worker, self.cfg.orchestration, True, environment_files(self.cfg))
+        from ..orchestration import delete_when_idle
+        self._idle = await asyncio.to_thread(delete_when_idle, self.cfg.orchestration, root)
+        if self._idle and self._idle["problem"]:
+            logger.warning("When the orchestration VM is idle it will %s. %s",
+                           {"power off": "power off instead of being deleted", "nothing": "keep running"}[self._idle["when_idle"]],
+                           self._idle["problem"])
         # Cloud SDKs and credentials belong on the orchestration VM. Admission uses the
         # configured VM/CPU caps rather than querying local OpenStack tooling.
         await self.clean_slate()
@@ -114,6 +121,7 @@ class ExperimentManager:
         vm = self.cfg.orchestration.vm if self.cfg.orchestration else None
         return {"status": self._manager_state, "accepting_experiments": self._accepting_experiments,
                 "orchestration_vm": vm.model_dump(mode="json") if vm else None,
+                "orchestration_vm_idle": self._idle,
                 "error": self._teardown_error}
 
     async def teardown_manager(self):

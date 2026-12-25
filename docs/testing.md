@@ -173,7 +173,8 @@ lookup or deletion is also an error, not evidence that the VM was removed. Log a
 remaining resource IDs and cleanup failure; the smoke check remains incomplete until
 cleanup succeeds. Manager teardown never invokes a project-wide cloud reset.
 
-Stopping the API process normally still preserves the orchestrator. Use the explicit
+Stopping the API process normally still preserves the orchestrator. It deletes itself later
+when idle, but that is a safety net and not a verified cleanup. Use the explicit
 manager teardown operation before stopping the API process for a smoke run. The API
 remains available to return teardown status, but rejects new experiments after manager
 teardown begins. Restarting the API is not part of the smoke cleanup procedure.
