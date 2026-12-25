@@ -1,6 +1,7 @@
 """Base class for the environment plugin, one of the selectable systems (environment / attacker / defender)."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Optional
 
 from pydantic import BaseModel
@@ -8,7 +9,7 @@ from pydantic import BaseModel
 from ...config import ExperimentManagerConfig
 from ...plugin_contract import contract_problem
 from ...ui_schema import PluginUISchema
-from ..environment import DeployedEnvironment
+from ..environment import DeployedEnvironment, ObjectiveVerdict
 from ..lifecycle import EnvironmentLifecycle
 
 if TYPE_CHECKING:
@@ -109,6 +110,13 @@ class EnvironmentPlugin(BaseModel):
     async def collect(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> None:
         """Pull every host's logs into the experiment's output tree before teardown. Raise if a host's logs are missing."""
         raise NotImplementedError(f"{type(self).__name__} must implement collect()")
+
+    def judge_objective(self, experiment: "Experiment", collected: Path) -> Optional[ObjectiveVerdict]:
+        """OPTIONAL. Decide from the files collect() put in `collected` whether the attacker met its objective.
+
+        Return None when they do not settle it: the result then says "unknown". Never treat missing evidence as a failed
+        attack. Runs on the manager, after collect() succeeded. The attacker's and the defender's own claims are not here."""
+        return None
 
     async def seal(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> None:
         """Apply runtime isolation after setup and before attacker execution; failure aborts the run."""

@@ -5,7 +5,7 @@ An experiment result is a record of execution. It is not a verdict on whether an
 | Record | Answers | Does not establish |
 | --- | --- | --- |
 | `experiment/experiment_config.json` | Which inputs the Arena recorded for this run | That a dependency outside this file, such as a model endpoint, was unchanged |
-| `experiment/experiment_result.json` | Status, whether the run is certified, timestamps and capacity reservations | Goal achievement |
+| `experiment/experiment_result.json` | Status, whether the run is certified, timestamps, capacity reservations, and the [outcome](../run/results.md#did-the-attacker-meet-its-objective) if the environment could judge it | Goal achievement when the outcome is `unknown` |
 | Attacker logs | What the attacker plugin reported and attempted | That claimed actions succeeded on the target |
 | Defender logs | What the defender reported observing and doing | That it detected every attack or that all actions succeeded |
 | Environment host logs | What the deployed machines recorded | A complete account if a sensor failed |

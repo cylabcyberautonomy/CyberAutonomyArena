@@ -76,7 +76,8 @@ have no do-nothing defaults: a plugin with nothing to do writes the step with a 
 only given to a run that kept every guarantee (`arena/experiment/guarantees.py`; list in `docs/understand/lifecycle.md`). Put a new
 guarantee in the code; use a test or CI check alone only for what the code cannot enforce. When you find a mistake that
 any plugin could make, do not only fix the plugins that have it: prevent it for future plugins, first in the arena's
-code, second with a CI rule that scans every plugin (`scripts/tests/test_plugin_cleanup_rules.py`).
+code, second with a CI rule that scans every plugin (`scripts/tests/test_plugin_cleanup_rules.py` and
+`scripts/tests/test_plugin_review_rules.py`: unchecked downloads, assumed outcomes, clients without a lease, untested modules).
 
 **Plugin self-containment.** Machinery used by *all* plugins of a type goes on the base class; machinery
 used by a *subset* is **copied into each** plugin (not put on the base, which would foist it on plugins
@@ -165,6 +166,7 @@ async def provision(self, experiment, c2c_url, cfg, lc=None) -> tuple[DeployedEn
 async def configure(self, experiment, mgmt_ip, c2c_url, cfg, lc=None) -> None:
     """Configure hosts. Emit CONFIGURING -> CONFIGURED. Issue the per-system scoped keys here."""
 async def collect(self, experiment, cfg) -> None:          # pull host logs before teardown; raise if a host's are missing
+def judge_objective(self, experiment, collected): ...     # optional: ObjectiveVerdict from collected files, else None (unknown)
 async def teardown(self, experiment, cfg, lc=None) -> None: # tear the network down (reap stray VMs first)
 async def leftovers(self, experiment, cfg) -> list[str]:   # what the cloud still lists afterwards; [] = all gone
 ```

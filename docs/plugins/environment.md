@@ -31,6 +31,10 @@ This table is generated from the base class.
 
 An environment that implements `seal()` must also implement `attacker_destinations(cfg)`. It returns the outside addresses that the attacker may still reach, or `None` when the experiment asks for no restriction. The Arena compares them with the attacker's model servers before it builds anything.
 
+## Judging the objective
+
+`judge_objective()` is optional. The Arena calls it after `collect()` succeeded, so that an environment can decide from the collected files whether the attacker met its objective. It must name the files that show it. Return `None` when they do not settle the question; the result then says `unknown`. Never treat missing evidence as a failed attack. MHBench does not implement it yet.
+
 ## Changing the network during a run
 
 `add_host()`, `remove_host()` and `rebuild_host()` are optional. To support them, implement them and return `True` from `supports_dynamic_topology()`. Record created hosts durably enough that `teardown()` finds them even after a partial failure. Never report success for an operation that you do not support.

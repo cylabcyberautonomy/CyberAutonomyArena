@@ -233,7 +233,25 @@ record includes the source composition path, selected plugin names, and named
 experiment filenames, without raw
 secret-bearing override values.
 
+Add `"lease_seconds": 300` beside `config` when a program submits the run and must keep it alive. See
+[clients that submit experiments](#clients-that-submit-experiments).
+
 See [the concrete GCP Equifax Small workflow](gcp-equifax-small.md).
+
+### Clients that submit experiments
+
+A program that submits experiments can be killed, lose its connection, or never see that its submission was accepted.
+Submit with `lease_seconds`, and send `POST /experiments/{name}/lease` more often than that while the experiment is needed:
+
+```json
+{"config": "config/experiments/my_experiment.yaml", "lease_seconds": 300}
+```
+
+When the renewals stop, the manager deletes the experiment and its range, and tries again until the range is gone
+(`arena/experiment/leases.py`). The first period starts at submission, so time in the queue counts and a lost answer is
+covered. This also applies to `teardown: false`. A run that is already removing its range may finish, and its results are
+kept. After a manager restart the client gets one full period to come back. Without `lease_seconds` nothing changes: the
+experiment runs until it ends or is deleted.
 
 ## Credentials and materialization
 

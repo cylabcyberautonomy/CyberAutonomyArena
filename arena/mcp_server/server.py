@@ -96,6 +96,11 @@ def create_server(client: ArenaClient | None = None) -> MCPServer:
         """Inspect configuration and runtime state for one named experiment."""
         return await invoke(client.experiment(experiment_name))
 
+    @server.tool(annotations=write)
+    async def arena_renew_lease(experiment_name: str) -> dict[str, Any]:
+        """Keep an experiment that was submitted with lease_seconds. Without renewals the manager deletes it and its range."""
+        return await invoke(client.request("POST", "/experiments/" + quote(experiment_name, safe="") + "/lease"))
+
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True,
                                             idempotent_hint=False, open_world_hint=False))
     async def arena_cancel(experiment_name: str) -> dict[str, Any]:
