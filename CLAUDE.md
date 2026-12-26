@@ -112,7 +112,10 @@ python3 -m unittest discover -s scripts/tests -p 'test_plugin_*.py'
 These checks enforce source conventions without importing arena plugins. The plugin layout check requires `plugin.py`, `config.py`, `example_setup.yaml`,
 `example_config.json`, and `.example.env` in each plugin package.
 Each plugin class also needs a docstring. `scripts/docs_hooks.py` puts its first line on the published system
-map. The map's boxes, arrows and stages are edited by hand in `docs/assets/system-map.js`.
+map. The map's boxes, arrows and stages are edited by hand in `docs/assets/system-map.js`. Each
+page in `docs/understand/` answers one question and opens with a diagram. Their content is in `experiment-model.js`,
+`lifecycle.js`, `access.js` and `results.js` beside it, and `diagram.js` draws them all. Use the same names for stages
+and machines in every diagram, and link a box to the page that explains it with `more`.
 `scripts/tests/test_setup_files.py` checks fresh-clone materialization and input completeness for every plugin.
 Run the full suite with project dependencies installed using
 `uv run python -m unittest discover -s scripts/tests`. It also checks API requests and mocked
