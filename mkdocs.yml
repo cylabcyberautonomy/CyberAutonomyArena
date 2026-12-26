@@ -23,7 +23,8 @@ theme:
 plugins: [search]
 hooks: [scripts/docs_hooks.py]
 extra_css: [assets/diagram.css]
-extra_javascript: [assets/diagram.js, assets/system-map.js, assets/experiment-model.js]
+extra_javascript: [assets/diagram.js, assets/system-map.js, assets/experiment-model.js, assets/lifecycle.js,
+                   assets/access.js, assets/results.js]
 
 markdown_extensions:
   - admonition

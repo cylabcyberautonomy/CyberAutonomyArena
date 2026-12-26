@@ -1,16 +1,25 @@
+---
+hide:
+  - toc
+---
+
 # Isolation and access
 
-An Arena run grants an attacking agent a foothold in a real network. It also gives trusted setup code enough access to install that attacker and, when selected, a defender. The security model depends on **which credential opens which hosts**, **which network paths are reachable**, and **which component records evidence**. A hidden address is not a security control: an agent can discover reachable machines.
+**What can each participant reach, and what stops it?** A run gives an attacking agent a foothold in a real network, so the answer depends on which key opens which machines and which network paths are open. A hidden address is not a security control: an agent can discover reachable machines.
+
+Pick a key or a path to light up what it reaches, or select any box for details. A dashed line or box with a ✕ is refused.
+
+<div id="access-diagram"><noscript>The diagram needs JavaScript. The text below covers the same ideas.</noscript></div>
 
 ## Who receives access
 
 The environment issues three SSH keys for each run:
 
-| Credential | Opens | Holder |
-| --- | --- | --- |
-| Management key | Every machine in the experiment's network | Environment plugin only |
-| Attacker key | Attacker foothold | Attacker plugin |
-| Defender key | Defender box and the hosts that it protects | Defender plugin |
+| SSH key | Attacker foothold | Defender box | Environment hosts | Who holds it |
+| --- | --- | --- | --- | --- |
+| Management | **Opens** | **Opens** | **Opens** | Environment plugin only |
+| Attacker | **Opens** | No | No | Attacker plugin |
+| Defender | No | **Opens** | **Opens** | Defender plugin |
 
 The management key is never placed in a specification or in `SetupAccess`. A leaked attacker or defender key opens only what that side could already reach.
 
@@ -18,7 +27,7 @@ This is checked, not assumed. Before either side is set up, the Arena refuses th
 
 ## Run information and setup access
 
-Each plugin receives an agent-facing run specification and a separate `SetupAccess` record for plugin setup. A run specification contains the objective and the machines that the side is entitled to know about. `SetupAccess` contains a scoped SSH key and the route to an assigned host. Their separation keeps backend routing out of the common agent model; it is not, by itself, proof that the agent cannot obtain setup secrets. Credential scope and deployment isolation still matter.
+Each plugin receives an agent-facing run specification (`AttackerEnvSpec` or `DefenderEnvSpec`) and a separate `SetupAccess` record for plugin setup. A run specification contains the objective and the machines that the side is entitled to know about. `SetupAccess` contains a scoped SSH key and the route to an assigned host. Their separation keeps backend routing out of the common agent model; it is not, by itself, proof that the agent cannot obtain setup secrets. Credential scope and deployment isolation still matter.
 
 ## Trust boundaries
 
@@ -66,4 +75,6 @@ The [full description](../runtime-egress.md) covers the firewall rules and how t
 
 ## A useful review before live experiments
 
-Record the deployed routes, ingress openings, outbound reachability, and location of host telemetry for the chosen backend. The Arena checks keys and specifications, but it does not test network paths. Repeat the review after changing a topology, cloud provider or defender integration. The [system map](architecture.md) identifies the actors; [Experiment lifecycle](lifecycle.md) tells you when access is created and retired. The [security model](../security-model.md) has the full design.
+Record the deployed routes, ingress openings, outbound reachability, and location of host telemetry for the chosen backend. The Arena checks keys and specifications, but it does not test network paths. Repeat the review after changing a topology, cloud provider or defender integration. The [security model](../security-model.md) has the full design.
+
+Next: [Results and evidence](results.md) explains what the records of a run can show.

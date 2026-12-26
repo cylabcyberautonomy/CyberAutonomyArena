@@ -5,7 +5,7 @@ hide:
 
 # The experiment model
 
-An Arena experiment brings together three independently selected systems: an environment, an attacker, and optionally a defender. The environment builds the network and supplies each participant with its own view and access. The Arena drives their lifecycle and records what happened.
+**What makes up one matchup and one run?** An Arena experiment brings together three independently selected systems: an environment, an attacker, and optionally a defender. The environment builds the network and supplies each participant with its own view and access. The Arena drives their lifecycle and records what happened.
 
 Pick a step to see how a specification becomes a run and then a result, or select any box for details.
 
@@ -60,4 +60,4 @@ The usual form is an experiment YAML file, which names a config file for each pl
 
 `attacker_spec` can also be the path of a JSON or YAML file. Here `environment_spec` is the topology, a file in the MHBench checkout on the orchestration VM. The topology describes the network. The experiment selects that network and the two agents. These are different documents with different responsibilities.
 
-Next: follow the [experiment lifecycle](lifecycle.md) to see when each selected system acts.
+Next: [Experiment lifecycle](lifecycle.md) shows when each selected system acts.

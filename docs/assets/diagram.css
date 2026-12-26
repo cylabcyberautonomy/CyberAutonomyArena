@@ -1,5 +1,6 @@
 /* The interactive diagrams, drawn by diagram.js. Colours and fonts come from the site's theme. */
-.arena-diagram{--sm-ink:var(--md-default-fg-color);--sm-soft:var(--md-default-fg-color--light);--sm-plane:var(--md-code-bg-color);--sm-line:var(--md-default-fg-color--lighter);--sm-hot:var(--md-accent-fg-color);margin:1rem 0 2rem}
+.arena-diagram{--sm-ink:var(--md-default-fg-color);--sm-soft:var(--md-default-fg-color--light);--sm-plane:var(--md-code-bg-color);--sm-line:var(--md-default-fg-color--lighter);--sm-hot:var(--md-accent-fg-color);--sm-no:#b3261e;margin:1rem 0 2rem}
+[data-md-color-scheme=slate] .arena-diagram{--sm-no:#ff8a80}
 .arena-diagram *{box-sizing:border-box}
 .arena-diagram button{font:inherit;color:inherit;cursor:pointer;border-radius:.1rem}
 .arena-diagram :focus-visible{outline:2px solid var(--sm-ink);outline-offset:2px}
@@ -11,8 +12,8 @@
 .sm-nav{display:flex;gap:.2rem}
 .arena-diagram .sm-nav button{min-height:2.2rem;padding:0 .8rem;border:1px solid var(--sm-line)}
 .sm-scroll{overflow-x:auto}
-.arena-diagram svg{display:block;width:100%;min-width:980px;height:auto}
-#experiment-model svg{min-width:900px}  /* fits beside the menu */
+.arena-diagram svg{display:block;width:100%;min-width:900px;height:auto}  /* fits beside the menu */
+#arena-map svg{min-width:980px}
 .arena-diagram svg text{font-family:inherit;fill:var(--sm-ink);font-size:15px}
 .arena-diagram svg .t{font-size:17px;font-weight:700}
 .arena-diagram svg .z{fill:var(--sm-plane)}
@@ -29,6 +30,10 @@
 .arena-diagram svg .e text{font-size:14px;fill:var(--sm-soft)}
 .arena-diagram svg .e.on path{stroke:var(--sm-ink);stroke-width:3.4}
 .arena-diagram svg .e.on text{fill:var(--sm-ink);font-weight:700}
+.arena-diagram svg .x{display:none;fill:var(--sm-no);font-size:20px;font-weight:700}
+.arena-diagram svg .no .x{display:inline}
+.arena-diagram svg .n.no rect,.arena-diagram svg .e.no path{stroke:var(--sm-no);stroke-width:2.6;stroke-dasharray:7 5}
+.arena-diagram svg .e.no text{fill:var(--sm-no);font-weight:700}
 .sm-detail{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,1.4fr);gap:.4rem 1.6rem;padding-top:.8rem;margin-top:.8rem;border-top:1px solid var(--sm-line);min-height:6rem}
 .sm-detail code{display:table;margin-bottom:.2rem;overflow-wrap:anywhere}
 @media(max-width:900px){.sm-steps{grid-template-columns:repeat(3,minmax(0,1fr))}.sm-detail{grid-template-columns:minmax(0,1fr)}.sm-now{min-height:9.5rem}}

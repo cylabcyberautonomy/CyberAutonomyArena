@@ -6,8 +6,8 @@ hide:
 
 # Architecture
 
-The arena runs an attacker against a network, with an optional defender. All three are plugins. Pick a stage to light up
-what is working, or select any box to see its code.
+**Where does each part run, and how do they connect?** The Arena runs an attacker against a network, with an optional
+defender. All three are plugins. Pick a stage to light up what is working, or select any box for details.
 
 <div id="arena-map"><noscript>The diagram needs JavaScript.</noscript></div>
 
@@ -53,22 +53,8 @@ Optional. Run on the defender box, and declare the box size and the ports that t
 
 ## Each side gets its own key
 
-The environment plugin issues these SSH keys while it configures the network. Each row shows which machines a key can log
-in to. A leaked attacker or defender key therefore opens only what that side could already reach. The
-[security model](../security-model.md) has the details.
-
-| SSH key | Attacker foothold | Defender box | Environment hosts | Who holds it |
-| --- | --- | --- | --- | --- |
-| Management | **Opens** | **Opens** | **Opens** | Environment plugin |
-| Attacker | **Opens** | No | No | Attacker plugin |
-| Defender | No | **Opens** | **Opens** | Defender plugin |
-
-Each side also gets two kinds of information:
-
-- **Run spec:** what the agent acts on, which is its objective and the hosts it is entitled to know about. It carries no
-  keys. The types are `AttackerEnvSpec` and `DefenderEnvSpec`.
-- **Setup access:** what the plugin needs to install itself, which is its key and the route through the bastion. The types
-  are `AttackerSetupAccess` and `DefenderSetupAccess`.
+The environment plugin issues a separate SSH key for each side, which opens only that side's machines.
+[Isolation and access](security.md) shows what each key opens and which network paths exist.
 
 ## Where the code is
 
@@ -97,10 +83,6 @@ Each side also gets two kinds of information:
 | Add an API endpoint or MCP tool | [`arena/api/`](../../arena/api), [`arena/mcp_server/`](../../arena/mcp_server) | MCP tools go through the HTTP API |
 | Test without a cloud | [Testing](../testing.md) | The tests need no cloud account or keys |
 
-## A run is a sequence, not a single process
-
-Provisioning can be slow, defender arming may take additional time, and collection needs to finish before machines disappear. Those stages have different owners and failure modes. The Arena records experiment status as well as separate environment, attacker and defender lifecycle signals. See [Experiment lifecycle](lifecycle.md) before using a single status field to diagnose a failure.
-
 ## Where to inspect behavior
 
 | Question | Start with |
@@ -112,4 +94,6 @@ Provisioning can be slow, defender arming may take additional time, and collecti
 | What did the hosts record? | The `environment/environment/` folder |
 | How did the run end, and is it valid? | `status`, `certified` and `violations` in `experiment/experiment_result.json` |
 
-[Results and evidence](results.md) explains the limits of each record; [Isolation and access](security.md) explains the trust boundaries.
+[Results and evidence](results.md) explains the limits of each record.
+
+Next: [The experiment model](experiment-model.md) defines what one matchup and one run are.

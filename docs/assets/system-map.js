@@ -50,5 +50,9 @@ const S=[
 ['Collect logs','The arena stops both plugins, then copies host, attacker and defender logs to the output folder while the VMs still exist.','Running until teardown ends','exec clean reg env bast foot vic box','q4 q5 os sb bf bb'],
 ['Tear down','teardown() deletes the VMs and networks, unless the run asked to keep them. Teardowns skip the provisioning queue so capacity frees up at once.','Finished, Error, TimedOut, ExperimentTimedOut or Blocked','clean reg env cloud','q5 ec cr']
 ];
-drawDiagram('arena-map',{height:716,label:'Clients submit to the arena manager, which drives the environment plugin on the orchestration VM and the attacker and defender plugins inside the experiment range',steps:'Experiment stages',status:'Experiment status in the dashboard: ',zones,N,E,S,start:6});
+const more={
+mgr:'Experiment model',exec:'Lifecycle',clean:'Lifecycle#failure-and-retries',reg:'Results and evidence',
+env:'Environment contract',bast:'Isolation and access',foot:'Isolation and access',vic:'Isolation and access',box:'Isolation and access'
+};
+drawDiagram('arena-map',{height:716,label:'Clients submit to the arena manager, which drives the environment plugin on the orchestration VM and the attacker and defender plugins inside the experiment range',steps:'Experiment stages',status:'Experiment status in the dashboard: ',zones,N,E,S,more,start:6});
 }

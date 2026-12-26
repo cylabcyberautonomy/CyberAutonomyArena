@@ -43,22 +43,39 @@ class SystemMapTest(unittest.TestCase):
                 self.assertIn(f"| `{name}` |", page, role)
 
     def test_the_diagrams_only_refer_to_things_that_exist(self):
-        for name, steps in (("system-map", 9), ("experiment-model", 6)):
+        for name, steps in (("system-map", 9), ("experiment-model", 6), ("lifecycle", 9), ("access", 7),
+                            ("results", 7)):
             with self.subTest(diagram=name):
                 script = (ROOT / "docs" / "assets" / f"{name}.js").read_text()
                 parts = {part: script[script.index(f"const {part}="):].split("\n};")[0] for part in ("N", "E")}
                 ids = {part: set(re.findall(r"\b(\w+):\[", text)) for part, text in parts.items()}
-                stages = re.findall(r"^\['.*','([\w ]+)','([\w ]*)'\],?$", script[script.index("const S="):], re.M)
+                stages = re.findall(r"^\['.*','([\w -]+)','([\w -]*)'\],?$", script[script.index("const S="):], re.M)
                 self.assertEqual(len(stages), steps)
                 for boxes, arrows in stages:
-                    self.assertLessEqual(set(boxes.split()), ids["N"])
-                    self.assertLessEqual(set(arrows.split()), ids["E"])
+                    # A minus in front of an id crosses it out.
+                    self.assertLessEqual({box.removeprefix("-") for box in boxes.split()}, ids["N"])
+                    self.assertLessEqual({arrow.removeprefix("-") for arrow in arrows.split()}, ids["E"])
                 paths = [path for group in re.findall(r",\[('[^\]]*')\]\],?$", parts["N"], re.M)
                          for path in re.findall(r"'([^']+)'", group)]
                 self.assertGreaterEqual(len(paths), len(ids["N"]))
                 for path in paths:
                     if "<" not in path:
                         self.assertTrue((ROOT / path).exists(), f"docs/assets/{name}.js: {path} does not exist")
+
+    def test_the_diagrams_link_to_pages_and_sections_that_exist(self):
+        menu = dict(re.findall(r"^ +- (?:\"?)([^:\"]+)(?:\"?): (\S+\.md)$", (ROOT / "mkdocs.yml").read_text(), re.M))
+        for name in ("system-map", "experiment-model", "lifecycle", "access", "results"):
+            script = (ROOT / "docs" / "assets" / f"{name}.js").read_text()
+            boxes = set(re.findall(r"^(\w+):\[", script[script.index("const N="):].split("\n};")[0], re.M))
+            links = re.findall(r"(\w+):'([^'#]+)#?([^']*)'", script[script.index("const more="):].split("\n};")[0])
+            self.assertTrue(links)
+            for box, title, section in links:
+                with self.subTest(diagram=name, box=box):
+                    self.assertIn(box, boxes)
+                    self.assertIn(title, menu, "use the page's title in the mkdocs.yml menu")
+                    if section:
+                        headings = re.findall(r"^#+ (.+)$", (ROOT / "docs" / menu[title]).read_text(), re.M)
+                        self.assertIn(section, {re.sub(r"[^\w-]+", "-", heading.lower()).strip("-") for heading in headings})
 
     def test_missing_description_says_where_to_add_it(self):
         with self.assertRaisesRegex(ValueError, r"example/plugin\.py:1: attacker plugin 'new_one' .*docstring to class New"):
