@@ -1,31 +1,25 @@
 // The diagram on the plugins page. diagram.js draws it.
 {
-const zones=[[8,8,256,400,'In the Arena repository'],[328,8,216,400,'On GitHub'],[608,8,236,400,'Runs on'],[908,8,284,400,'What it sets up']];
+const zones=[[8,8,232,430,'GitHub repositories'],[330,8,862,430,'Your cloud'],[640,46,536,376,'Network for one run','z2']];
 const N={
-pe:[24,46,224,92,'Environment plugin',['An adapter, and a','link to a repository'],'The adapter tells MHBench which network to build and gives the Arena what the other two plugins need to get in.',['arena/environment/plugins/mhbench/plugin.py','arena/environment/plugins/mhbench/example_setup.yaml']],
-pa:[24,166,224,92,'Attacker plugin',['An adapter, and a','link to a repository'],'The adapter installs the tool, starts it, and copies its logs.',['arena/attacker/plugins/cai/plugin.py','arena/attacker/plugins/cai/example_setup.yaml']],
-pd:[24,286,224,92,'Defender plugin',['An adapter, and a','link to a repository'],'The adapter installs the tool, waits until it can really defend, starts it, and copies its logs.',['arena/defender/plugins/vigil/plugin.py','arena/defender/plugins/vigil/example_setup.yaml']],
-ge:[344,46,184,92,'MHBench',['Builds networks from','a description'],'The one environment that the Arena ships. It works on Google Cloud and OpenStack.',['arena/environment/plugins/mhbench/example_setup.yaml']],
-ga:[344,166,184,92,'CAI',['An AI agent that','attacks. One example'],'Other attacker plugins point to other repositories, such as Incalmo or Sliver.',['arena/attacker/plugins/cai/example_setup.yaml']],
-gd:[344,286,184,92,'Vigil',['An AI security team.','One example'],'Other defender plugins point to other repositories, such as Perry or Velociraptor.',['arena/defender/plugins/vigil/example_setup.yaml']],
-ve:[624,46,204,92,'Orchestration VM',['You provide it. All','your runs share it'],'It holds the login for your cloud, so it can create and delete VMs. The attacker and defender are never installed here.',['arena/environment/remote.py']],
-va:[624,166,204,92,'Attacker VM',['Created for each run'],'The environment plugin creates it at the size that the attacker asks for. It is the only machine that the attacker starts with.',['arena/attacker/env_spec.py']],
-vd:[624,286,204,92,'Defender VM',['Created for each run,','if there is a defender'],'The environment plugin creates it at the size that the defender asks for. The attacker is not told about it.',['arena/defender/env_spec.py']],
-se:[924,46,252,92,'The network',['Hosts, the attacker and','defender VMs, and SSH keys'],'Everything else happens inside this network. Each side gets a key that opens only its own machines.',['arena/environment/plugins/base.py']],
-sa:[924,166,252,92,'The attack',['The tool, its settings and','any server it controls'],'Some attackers also start a command server here, which the machines they break into connect back to.',['arena/attacker/plugins/base.py']],
-sd:[924,286,252,92,'The defense',['Detection, decoys or','active response'],'What it sets up depends on the tool: some watch for alerts, some plant decoys, and some restore hosts.',['arena/defender/plugins/base.py']]
+ga:[24,72,200,92,'Attack tool',['For example CAI,','Incalmo or Sliver'],'Named in the attacker plugin’s setup.yaml, with the exact commit to install.',['arena/attacker/plugins/cai/example_setup.yaml']],
+ge:[24,192,200,92,'Network builder',['MHBench'],'Named in the environment plugin’s setup.yaml. MHBench is the one that the Arena ships, for Google Cloud and OpenStack.',['arena/environment/plugins/mhbench/example_setup.yaml']],
+gd:[24,312,200,92,'Defense tool',['For example Vigil,','Perry or Velociraptor'],'Named in the defender plugin’s setup.yaml, with the exact commit to install.',['arena/defender/plugins/vigil/example_setup.yaml']],
+orch:[346,192,200,92,'Orchestration VM',['You provide it once'],'It holds the login for your cloud, so it can create and delete VMs. All your runs share it.',['arena/environment/remote.py']],
+atk:[656,80,220,84,'Attacker VM',['Where the attack starts'],'Created for each run, at the size that the attacker plugin asks for.',['arena/attacker/env_spec.py']],
+def:[656,320,220,84,'Defender VM',['Only with a defender'],'Created for each run, at the size that the defender plugin asks for. The attacker is not told about it.',['arena/defender/env_spec.py']],
+hosts:[940,192,220,92,'Hosts',['The machines to attack','and protect'],'The network’s own machines. Which ones there are depends on the network that you choose.',['arena/environment/plugins/mhbench/']]
 };
 const E={
-e1:['M248 92H344'],e2:['M528 92H624'],e3:['M828 92H924'],
-a1:['M248 212H344'],a2:['M528 212H624'],a3:['M828 212H924'],
-d1:['M248 332H344'],d2:['M528 332H624'],d3:['M828 332H924']
+ie:['M224 238H346','install',285,228,'middle'],b:['M546 238H640','builds',593,228,'middle'],
+ia:['M224 118H656','install',285,108,'middle'],at:['M876 122H1050V192','attacks',960,112,'middle'],
+id:['M224 358H656','install',285,348,'middle'],de:['M876 362H1050V284','protects',960,382,'middle']
 };
 const S=[
-['Any plugin','The adapter links to a GitHub repository at one exact commit. For each run, the Arena makes sure that this commit is installed on the VM where the tool belongs, and then calls the adapter’s methods there.','Same pattern for all three.','pe pa pd ge ga gd ve va vd se sa sd','e1 e2 e3 a1 a2 a3 d1 d2 d3'],
-['Environment','Builds the network: the hosts to attack, the attacker and defender VMs, and a separate SSH key for each side. It also saves the hosts’ logs and deletes everything at the end.','Required.','pe ge ve se','e1 e2 e3'],
-['Attacker','Attacks the hosts from its own VM, until it finishes or reaches the time limit.','Required.','pa ga va sa','a1 a2 a3'],
-['Defender','Protects the hosts from its own VM. It is ready before the attack starts, and it runs until the attack is over.','Optional.','pd gd vd sd','d1 d2 d3']
+['Environment plugin','Installed on the orchestration VM. It builds the network: the hosts, the attacker VM, the defender VM, and a separate SSH key for each side. Afterwards it deletes them all.','At minimum: create the VMs and keys, save the hosts’ logs, and delete everything.','ge orch','ie b'],
+['Attacker plugin','Installed on the attacker VM. It attacks the hosts from there.','At minimum: get ready, attack, and exit when done.','ga atk','ia at'],
+['Defender plugin','Installed on the defender VM. It watches and protects the hosts from there. An experiment can leave it out.','At minimum: be ready before the attack, and keep running until it is stopped.','gd def','id de']
 ];
-const more={pe:'Environment contract',pa:'Attacker contract',pd:'Defender contract',ve:'2. How a run works',va:'2. How a run works',vd:'2. How a run works'};
-drawDiagram('guide-plugins',{height:416,label:'Three rows, one for each kind of plugin. Each goes from an adapter in the Arena repository, to a GitHub repository, to the VM where it runs, to what it sets up',steps:'Kinds of plugin',zones,N,E,S,more});
+const more={ge:'Environment contract',ga:'Attacker contract',gd:'Defender contract',orch:'2. How a run works',atk:'2. How a run works',def:'2. How a run works'};
+drawDiagram('guide-plugins',{height:446,label:'Three repositories on GitHub. The network builder is installed on the orchestration VM and builds the network for a run. The attack tool is installed on the attacker VM and the defense tool on the defender VM, both inside that network',steps:'Kinds of plugin',zones,N,E,S,more});
 }

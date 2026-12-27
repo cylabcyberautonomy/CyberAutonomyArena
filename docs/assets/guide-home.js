@@ -12,11 +12,7 @@ res:[1000,122,176,84,'Results',['Status and logs'],'Copied to your computer befo
 const E={
 a:['M214 164H272'],b:['M462 164H520'],c:['M625 220V118','attacks',635,174,'start'],d:['M835 220V118','protects',845,174,'start'],e:['M940 164H1000']
 };
-const S=[
-['Plugins','The environment, attacker and defender are plugins. Each one is a security tool from its own GitHub repository, plus a small adapter that lets the Arena run it.','Read more in 1. Plugins.','env atk def','c d'],
-['How a run works','The Arena builds a network, installs the attacker and defender on VMs inside it, runs the attack, and saves the logs.','Read more in 2. How a run works.','arena env atk def res','b c d e'],
-['Schedule and monitor','You submit experiments. The Arena queues them, runs as many as fit within your limits, and shows you their progress.','Read more in 3. Schedule and monitor.','file arena res','a b e']
-];
-const more={file:'3. Schedule and monitor',arena:'2. How a run works',env:'1. Plugins',atk:'1. Plugins',def:'1. Plugins',res:'3. Schedule and monitor'};
-drawDiagram('guide-home',{height:328,label:'An experiment names three plugins. The Arena builds a network, where an attacker attacks the hosts and a defender protects them, and saves the results',steps:'Parts of this guide',zones,N,E,S,more});
+const S=[];  // a plain picture, with no steps
+const more={};
+drawDiagram('guide-home',{height:328,label:'An experiment names three plugins. The Arena builds a network, where an attacker attacks the hosts and a defender protects them, and saves the results',zones,N,E,S,more});
 }

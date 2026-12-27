@@ -7,7 +7,7 @@ hide:
 
 Every experiment gets a network of its own. The Arena builds it, installs the plugins, runs the attack, saves the logs and deletes it.
 
-Pick a stage to see which machines are working.
+Read the timeline from left to right. Each row is one VM, and shows what its plugin does and when. Pick a stage to step through it.
 
 <div id="guide-run"><noscript>The diagram needs JavaScript. The table below covers the same ideas.</noscript></div>
 

@@ -20,6 +20,7 @@
 .arena-diagram svg .z2{fill:var(--md-default-bg-color);stroke:var(--sm-line)}
 .arena-diagram svg .zt{font-size:16px;fill:var(--sm-soft)}
 .arena-diagram svg .n{cursor:pointer}
+.arena-diagram.plain svg .n{cursor:default}
 .arena-diagram svg .n rect{fill:var(--md-default-bg-color);stroke:var(--sm-soft);stroke-width:1.2}
 .arena-diagram svg .n.on rect{fill:var(--sm-hot)}
 .arena-diagram svg .n.on text{fill:#141414}

@@ -10,7 +10,7 @@ A plugin connects one security tool to the Arena. It has two parts:
 - **A reference to a GitHub repository**, pinned to one commit. This is the tool itself. The Arena downloads it onto the VM where it will run.
 - **A small adapter** in the Arena repository. This is the interface: a Python class whose methods the Arena calls.
 
-Pick a plugin to follow it from the repository to what it sets up.
+Pick a plugin to see where it is installed and what it does there.
 
 <div id="guide-plugins"><noscript>The diagram needs JavaScript. The tables below cover the same ideas.</noscript></div>
 

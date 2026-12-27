@@ -1,29 +1,29 @@
-// The diagram on the page about how a run works. diagram.js draws it.
+// The timeline on the page about how a run works. Time goes from left to right. diagram.js draws it.
 {
-const zones=[[8,8,232,512,'Your computer'],[300,8,892,512,'Your cloud'],[590,46,586,458,'Network for this run','z2']];
+const zones=[[8,8,1184,132,'Orchestration VM: environment plugin'],[8,152,1184,132,'Attacker VM: attacker plugin'],[8,296,1184,132,'Defender VM: defender plugin']];
 const N={
-mgr:[24,190,200,112,'Arena Manager',['Decides when each','plugin acts, and','connects over SSH'],'Drives every run in the same order, whichever plugins you choose. Stopping it cancels the runs in progress.',['arena/experiment/execution.py']],
-out:[24,390,200,92,'Results',['Logs and status, one','folder for each run'],'Copied here before the VMs are deleted.',['output/<experiment_name>/']],
-orch:[316,190,200,112,'Orchestration VM',['Environment plugin','runs here'],'The environment plugin runs here because this machine holds the login for your cloud. All your runs share it.',['arena/environment/remote.py']],
-atk:[610,88,230,92,'Attacker VM',['Attacker plugin runs here'],'The attacker’s repository is installed here, and the attack starts from here.',['arena/attacker/plugins/base.py']],
-def:[610,394,230,92,'Defender VM',['Defender plugin runs here'],'The defender’s repository is installed here. This VM is not created when the run has no defender.',['arena/defender/plugins/base.py']],
-hosts:[930,230,226,100,'Hosts',['The machines under attack'],'The attacker tries to break into these. They also record their own logs, which are the best evidence of what really happened.',['arena/environment/plugins/mhbench/collect.py']]
+size:[20,44,180,80,'Report size',['Then wait in the queue','until the VMs fit'],'The Arena starts the run when its VMs fit within your limits.',['arena/environment/capacity.py']],
+build:[216,44,180,80,'Build',['Create the VMs, the','network and the keys'],'The attacker and defender VMs do not exist until this is done.',['arena/environment/plugins/base.py']],
+ai:[412,188,180,80,'Install',['Download the tool','and set it up'],'Downloads the attacker’s repository and gets it ready. Nothing is attacked yet.',['arena/attacker/plugins/base.py']],
+di:[608,332,128,80,'Install',['Download and','set up'],'Downloads the defender’s repository and waits until the defense is really in place. If this fails, the attempt fails.',['arena/defender/plugins/base.py']],
+atk:[804,188,180,80,'Attack',['Until it finishes or','reaches the time limit'],'Starts only once the defender is running.',['arena/attacker/plugins/base.py']],
+dfd:[748,332,236,80,'Defend',['Starts before the attack','and lasts until it is over'],'If the defender stops early, the Arena stops the attack and the attempt fails.',['arena/defender/plugins/base.py']],
+al:[1000,188,180,80,'Save logs',['Copied to your','computer'],'The attacker’s own account of what it did.',['output/<experiment_name>/attacker/']],
+dl:[1000,332,180,80,'Save logs',['Copied to your','computer'],'The defender’s own account of what it saw and did.',['output/<experiment_name>/defender/']],
+end:[1000,44,180,80,'Save logs, delete',['Host logs first, then','every VM of this run'],'The orchestration VM stays for your next run.',['arena/experiment/cleanup.py']]
 };
 const E={
-c:['M224 246H316'],b:['M516 246H590','builds',553,236,'middle'],
-sa:['M124 190V130H610','installs, starts',420,120,'middle'],sd:['M200 302V350H550V440H610','installs, starts',420,340,'middle'],
-at:['M840 130H1080V230','attacks',960,120,'middle'],de:['M840 450H1080V330','protects',960,470,'middle'],
-ev:['M1000 330V416H840','alerts',910,406,'middle'],
-lo:['M100 302V390']
+a:['M200 84H216'],b:['M306 124V228H412'],c:['M502 268V372H608'],d:['M736 372H748'],e:['M776 332V228H804','defender first',768,222,'end'],
+f:['M984 228H1000'],g:['M984 372H1000'],h:['M1090 188V124']
 };
 const S=[
-['Wait','The environment plugin reports the size of the network. The run waits in the queue until there is room for it.','Queued','mgr orch','c'],
-['Build','The environment plugin creates the hosts, the attacker VM and the defender VM, and sets them up.','Deploying, Deployed, then Configuring','orch atk def hosts','c b'],
-['Install attacker','The attacker’s repository is downloaded to the attacker VM and set up. It does not attack yet.','Configured','mgr atk','sa'],
-['Install defender','The defender’s repository is downloaded to the defender VM and set up, and the defense starts. A run without a defender skips this.','Configured','mgr def','sd'],
-['Attack','The attacker starts. It and the defender run at the same time, until the attacker finishes or reaches its time limit.','Running','atk hosts def','at de ev'],
-['Collect and delete','The Arena copies the logs from every machine. Then the environment plugin deletes the whole network.','Running, then Finished, TimedOut, Blocked or Error','mgr out orch atk def hosts','lo c b sa sd']
+['Wait','The environment plugin reports how big the network is. The run waits until there is room for it.','Queued','size',''],
+['Build','The environment plugin creates the network.','Deploying, Deployed, then Configuring','build','a'],
+['Install attacker','The attacker is installed on its new VM, and then waits.','Configured','ai','b'],
+['Install defender','The defender is installed on its new VM. A run without a defender skips this.','Configured','di','c'],
+['Attack','The defender is already running when the attack starts, and both run until the attack is over.','Running','atk dfd','d e'],
+['Collect and delete','All logs are copied before any VM is deleted.','Running, then Finished, TimedOut, Blocked or Error','al dl end','f g h']
 ];
-const more={mgr:'3. Schedule and monitor',out:'3. Schedule and monitor',orch:'1. Plugins',atk:'1. Plugins',def:'1. Plugins',hosts:'Results and evidence'};
-drawDiagram('guide-run',{height:528,label:'The Arena Manager on your computer, the orchestration VM in your cloud, and the network that is built for one run, with an attacker VM, a defender VM and hosts',steps:'Stages of a run',status:'Status: ',zones,N,E,S,more});
+const more={size:'3. Schedule and monitor',build:'Environment contract',ai:'Attacker contract',di:'Defender contract',end:'Inspect results'};
+drawDiagram('guide-run',{height:436,label:'A timeline with one row for each VM. The environment plugin builds the network, the attacker is installed, the defender is installed and starts, the attack runs while the defender runs, and then logs are saved and the VMs deleted',steps:'Stages of a run',status:'Status: ',zones,N,E,S,more});
 }

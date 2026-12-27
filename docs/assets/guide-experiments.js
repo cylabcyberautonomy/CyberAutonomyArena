@@ -21,11 +21,11 @@ r1:['M789 170V236'],r2:['M789 320V400H485V148H510','back to the queue',640,390,'
 o:['M868 128H944']
 };
 const S=[
-['Submit','Use the dashboard to fill in a form, or the MCP server to send experiment files. Both can submit many experiments at once.','You need a gcloud login.','dash mcp','s1 s2'],
-['Check','The Arena checks your settings before it builds anything. Then the run enters the queue.','A run needs a name that no other run uses.','chk q','q1'],
-['Wait for room','The next run starts when its VMs fit within your limits. Runs with a higher priority go first.','Time spent waiting does not count toward the time limits.','q room','q2 q3'],
-['Run','A run has a limit of 6 hours for each attempt, unless you change it.','See 2. How a run works for what happens inside.','run',''],
-['Retry','If something fails before or during the attack, the Arena deletes the network and tries again.','A retry goes back to the queue.','run again q','r1 r2'],
+['Submit','Use the dashboard to fill in a form, or the MCP server to send experiment files. Both can submit many experiments at once.','You need a gcloud login.','dash mcp',''],
+['Check','The Arena checks your settings before it builds anything. Then the run enters the queue.','A run needs a name that no other run uses.','chk','s1 s2'],
+['Wait for room','The next run starts when its VMs fit within your limits. Runs with a higher priority go first.','Time spent waiting does not count toward the time limits.','q room','q1 q2'],
+['Run','A run has a limit of 6 hours for each attempt, unless you change it.','See 2. How a run works for what happens inside.','run','q3'],
+['Retry','If something fails before or during the attack, the Arena deletes the network and tries again.','A retry goes back to the queue.','again','r1 r2'],
 ['Monitor','Follow all your runs on the dashboard. When one looks stuck or fails, ask the Manager for its details, then read its logs.','The range monitor shows the VMs themselves.','w1 w2 w3 w4','o']
 ];
 const more={dash:'Dashboard',mcp:'MCP server',chk:'Configure an experiment',run:'2. How a run works',w1:'Dashboard',w2:'Inspect results',w3:'Range monitor',w4:'Inspect results'};
