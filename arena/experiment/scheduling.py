@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 
 from .cleanup import handle_experiment_timeout, handle_failure
 from .execution import run_experiment
-from .gates import gate_priority
 from .models import Experiment, ExperimentStatus
 from ..experiment_log import get_logger
 
@@ -18,7 +17,7 @@ async def run_experiment_gated(manager: ExperimentManager, experiment: Experimen
     """Run an experiment under the active-concurrency cap, priority-ordered, releasing the slot on every exit."""
     cfg = manager.cfg
     try:
-        async with manager.inflight_gate.acquire(gate_priority(experiment)):
+        async with manager.inflight_gate.acquire(experiment):
             timeout = getattr(cfg, "experiment_timeout_seconds", None)
             if not timeout:
                 await run_experiment(manager, experiment)

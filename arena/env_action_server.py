@@ -131,7 +131,7 @@ async def handle_env_action(payload: dict, *, registry, cfg, lock=None,
 
     try:
         if lock is not None:
-            async with lock.acquire(0):
+            async with lock.acquire():
                 result = await _dispatch()
         else:
             result = await _dispatch()

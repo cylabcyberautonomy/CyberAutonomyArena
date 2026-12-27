@@ -17,7 +17,6 @@ from ..attacker.model_access import check_experiment as check_model_access
 from ..environment import DeployedEnvironment, EnvironmentSignal, EnvironmentCommand
 from ..experiment_log import init_logger, output_root
 from .cleanup import teardown, handle_failure, close_env_actions
-from .gates import gate_priority
 from .guarantees import check_capacity, check_deployed, check_isolation, finish, record_violation
 from .lifecycle import environment_lifecycle, attacker_command_recorder
 from .models import Experiment, ExperimentStatus
@@ -80,7 +79,7 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment, on_
         await manager.deploy_buffer.acquire()
         deploy_slot_held = True
 
-        async with manager.provision_gate.acquire(gate_priority(experiment)):
+        async with manager.provision_gate.acquire(experiment):
             if on_deploy is not None:
                 on_deploy()
             experiment.status = ExperimentStatus.DEPLOYING
@@ -94,7 +93,7 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment, on_
         # Provisioning done. The deploy slot stays held until configure starts, for back-pressure.
         experiment.status = ExperimentStatus.DEPLOYED
         await registry.update(experiment)
-        async with manager.configure_gate.acquire(gate_priority(experiment)):
+        async with manager.configure_gate.acquire(experiment):
             manager.deploy_buffer.release()   # free the deploy slot so a queued env can provision now
             deploy_slot_held = False
             experiment.status = ExperimentStatus.CONFIGURING
@@ -166,7 +165,7 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment, on_
         # Gate C2 bring-up (requires_docker) under manager.attacker_setup_gate. Shell agents run ungated.
         await attacker_lc.send(AttackerCommand.START_SETUP)
         if getattr(experiment.attacker, "requires_docker", False):
-            async with manager.attacker_setup_gate.acquire(gate_priority(experiment)):
+            async with manager.attacker_setup_gate.acquire(experiment):
                 prepared = await drive_attacker_setup(experiment, cfg, bastion_ip, attacker_lc, attacker_access)
         else:
             prepared = await drive_attacker_setup(experiment, cfg, bastion_ip, attacker_lc, attacker_access)
@@ -179,7 +178,7 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment, on_
     defender_process = None
     if experiment.defender:
         # Serialize defender arming under the same gate as the harness's configure step.
-        async with manager.configure_gate.acquire(gate_priority(experiment)):
+        async with manager.configure_gate.acquire(experiment):
             try:
                 defender_lc = DefenderLifecycle(on_emit=_defender_signal_recorder(experiment))
                 experiment._defender_lifecycle = defender_lc
