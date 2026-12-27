@@ -44,7 +44,8 @@ class SystemMapTest(unittest.TestCase):
 
     def test_the_diagrams_only_refer_to_things_that_exist(self):
         for name, steps in (("system-map", 9), ("experiment-model", 6), ("lifecycle", 9), ("access", 7),
-                            ("results", 7)):
+                            ("results", 7), ("guide-home", 3), ("guide-plugins", 4), ("guide-run", 6),
+                            ("guide-experiments", 6)):
             with self.subTest(diagram=name):
                 script = (ROOT / "docs" / "assets" / f"{name}.js").read_text()
                 parts = {part: script[script.index(f"const {part}="):].split("\n};")[0] for part in ("N", "E")}
@@ -64,10 +65,11 @@ class SystemMapTest(unittest.TestCase):
 
     def test_the_diagrams_link_to_pages_and_sections_that_exist(self):
         menu = dict(re.findall(r"^ +- (?:\"?)([^:\"]+)(?:\"?): (\S+\.md)$", (ROOT / "mkdocs.yml").read_text(), re.M))
-        for name in ("system-map", "experiment-model", "lifecycle", "access", "results"):
+        for name in ("system-map", "experiment-model", "lifecycle", "access", "results", "guide-home", "guide-plugins",
+                     "guide-run", "guide-experiments"):
             script = (ROOT / "docs" / "assets" / f"{name}.js").read_text()
             boxes = set(re.findall(r"^(\w+):\[", script[script.index("const N="):].split("\n};")[0], re.M))
-            links = re.findall(r"(\w+):'([^'#]+)#?([^']*)'", script[script.index("const more="):].split("\n};")[0])
+            links = re.findall(r"(\w+):'([^'#]+)#?([^']*)'", script[script.index("const more="):].split("};")[0])
             self.assertTrue(links)
             for box, title, section in links:
                 with self.subTest(diagram=name, box=box):
