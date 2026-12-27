@@ -168,9 +168,7 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
 
     async def local_state(self):
         """state() with its real command, run by a local shell in place of SSH."""
-        async def shell(host, command):
-            return subprocess.run(["sh", "-c", command], capture_output=True, text=True, check=True).stdout
-        with patch.object(remote_agents, "arun", side_effect=shell):
+        with patch.object(remote_agents.SSHHost, "ssh_base", return_value=["sh", "-c"]):
             return await remote_agents.state({"host": {"host": "box"}, "job": str(self.root)})
 
     async def test_a_killed_worker_is_not_reported_as_running(self):

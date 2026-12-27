@@ -222,7 +222,7 @@ async def state(record):
     # Read whether the worker lives before its status, so that one that finishes in between is not taken for killed.
     command = (f'if kill -0 "$(cat {pid})" 2>/dev/null; then echo alive; else echo gone; fi; '
                f"cat {path} 2>/dev/null || echo '{{}}'")
-    alive, status = (await arun(host, command)).strip().split("\n", 1)
+    alive, status = (await arun(host, command)).decode().strip().split("\n", 1)
     value = json.loads(status)
     if alive == "gone" and value.get("state") not in ("finished", "failed"):
         return {"state": "failed", "error": f"The VM worker was killed or exited while it was "
