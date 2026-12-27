@@ -21,11 +21,15 @@ class PriorityLock:
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
         self._waiters.append((experiment, fut))
         self._wake_next()
-        await fut
         try:
+            await fut
             yield
         finally:
-            self._count -= 1
+            # A task can be cancelled after it was granted a slot but before it resumes. It must still give the
+            # slot back. cancel() has no effect on a granted wait, so only a wait without a slot is cancelled here.
+            fut.cancel()
+            if not fut.cancelled():
+                self._count -= 1
             self._wake_next()
 
     def is_waiting(self, experiment) -> bool:

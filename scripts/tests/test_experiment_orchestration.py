@@ -463,6 +463,25 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*self.tasks.values(), return_exceptions=True)
         self.assertEqual(started, ["active", "first"])
 
+    async def test_cancellation_just_after_a_slot_is_granted_gives_the_slot_to_the_next(self):
+        gate, order = PriorityLock(1), []
+
+        async def enter(name):
+            async with gate.acquire():
+                order.append(name)
+
+        async with gate.acquire():
+            cancelled, following = (asyncio.create_task(enter(name)) for name in ("cancelled", "following"))
+            await asyncio.sleep(0)
+        # Leaving granted the slot to the first waiter, which has not resumed yet.
+        cancelled.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await cancelled
+        async with asyncio.timeout(1):
+            await following
+            await enter("later")
+        self.assertEqual(order, ["following", "later"])
+
     async def test_new_priority_reorders_every_stage_gate(self):
         first, second = self.experiment("first"), self.experiment("second")
         for experiment in (first, second):
