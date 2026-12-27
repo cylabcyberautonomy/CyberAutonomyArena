@@ -24,8 +24,8 @@ uv run uvicorn arena.main:app --host 127.0.0.1 --port 8000
 ```
 
 The manager's startup/shutdown behavior is unchanged. Keep it running while experiments
-are active. The MCP server should point at this trusted manager endpoint; the manager
-HTTP API does not add authentication in this change.
+are active. The MCP server should point at this trusted manager endpoint. Submitting
+needs your `gcloud` login; the rest of the manager's HTTP API has no authentication.
 
 To register the stdio bridge with the installed Codex CLI, replace `/absolute/path/to/CyberAutonomyArena`
 with this checkout's path:
@@ -57,6 +57,7 @@ For another MCP host, configure the same `uv` command and argument list as a std
 | `arena_experiments` | List status summaries, optionally filtered by name prefix |
 | `arena_experiment` | Inspect the configuration and runtime state of a named experiment |
 | `arena_set_priority` | Change a named experiment's queue priority |
+| `arena_renew_lease` | Keep an experiment that was submitted with `lease_seconds` |
 | `arena_cancel` | Cancel/delete a named experiment and request range cleanup through the manager |
 
 For example, tell the assistant:
@@ -68,6 +69,9 @@ For example, tell the assistant:
 After inspecting the plan, a request such as “Run those six experiments” authorizes
 calling `arena_submit`. Use `arena_experiments` with the prefix to check their progress.
 The assistant can also submit directly when the user has already specified and authorized the runs.
+
+Experiments are submitted with your `gcloud` login on the machine running this server
+([who is submitting](configuration.md#who-is-submitting)).
 
 ## Choose files or a matrix
 
@@ -89,7 +93,8 @@ combinations without writing a file for each. Both file tools take the same list
 
 Paths refer to files on the machine running the manager; relative paths resolve from the
 manager's working directory. Each experiment needs a unique name, and `overwrite: true`
-is rejected. If the manager returns a server error or the connection drops, list
+is rejected. A file submitted with `lease_seconds` is deleted unless `arena_renew_lease` is called in time, so leave
+that out for a run that should outlive the chat. If the manager returns a server error or the connection drops, list
 experiments before retrying.
 
 ## Matrix input and submission results

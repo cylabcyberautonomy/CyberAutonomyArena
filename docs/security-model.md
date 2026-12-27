@@ -5,7 +5,8 @@ tenant the harness owns. Its security model exists to keep the **game honest**: 
 its access by playing, the defender must not peek at or tamper with its own ground truth, and neither can
 reach the harness's own control plane. Two invariants carry almost all of that weight:
 
-1. **No god key** — the environment issues a separate, scoped credential per system.
+1. **Scoped credentials** — the environment issues a separate credential per system, which opens only that
+   system's own machines.
 2. **Run spec vs setup access** — each system's runtime spec (what the agent acts on) is produced
    separately from its setup-time access (the keys + routing the plugin uses to stand it up).
 
@@ -16,12 +17,12 @@ not yet wired — see the last section.
 
 ---
 
-## 1. No god key — three scoped credentials
+## 1. Scoped credentials
 
 MHBench's native deploy injects **one** keypair as `root` on **every** host. Leaked to the attacker,
 that single key is `ssh root@<any-victim>` east–west — it wins the game without exploitation, and bastion
-isolation doesn't cover east–west movement. So the arena forbids a god key anywhere. The environment
-issues exactly three credentials, each scoped to only its own hosts:
+isolation doesn't cover east–west movement. So no agent is ever given a key that opens every host.
+The environment issues exactly three credentials, each scoped to only its own hosts:
 
 | Credential            | Opens                                   | Who holds it                        | In a spec? |
 |-----------------------|-----------------------------------------|-------------------------------------|------------|
@@ -37,11 +38,6 @@ before log rotation.
 **The invariant:** no credential in a system's `SetupAccess` may grant access that system couldn't
 legitimately earn by playing the game. The attacker key opens its foothold and nothing else; a leak buys
 the adversary only what it already had.
-
-### Known exception
-
-The Velociraptor server runs on the bastion, which its scoped key cannot reach. Moving the server
-to the defender box would let it consume the injected `SetupAccess` like other plugins.
 
 ---
 
@@ -157,3 +153,24 @@ provider subnet to reach; NAT goes to the internet), not by an explicit block of
 > relay keeps working while the harness ES and the internet become unreachable from victims. Prefer **box
 > mode** as the standing posture. Needs live validation; see the engineering notes for the full change
 > set. Until then, OpenStack victim→control-plane reachability is a documented known limitation.
+
+## 5. Experiment names stay out of the range
+
+A VM can read its network's name and its network tags from the metadata server, with no credentials.
+Arena therefore names a range's resources by an opaque ID, `r` plus 12 hex digits derived from the
+experiment name. VMs are named after their host and that ID, such as `webserver0-r0123456789ab`. The experiment's name, submitter,
+attacker, defender, environment and trial are recorded only in the VPC's **description**, under `arena`, which
+VMs cannot read. Do not copy them to a VM's name, labels, tags, metadata or description: a VM can
+read its own tags, metadata and description.
+
+Experiments can share a zone. Because the ID is in every VM's name, their VMs cannot clash, and teardown
+refuses to delete a VM that is outside the experiment's own network.
+
+The attacker's own VM is not told either, on any backend. Arena calls every experiment `run` there, so folders,
+configs, process arguments and logs on that VM use that name. The job file sent to it leaves every field of the
+experiment record blank except the ones `attacker_vm_metadata` (`arena/remote_agents.py`) lists. Collected
+logs are still stored under the experiment's real name on the manager. The defender's VM, which the attacker
+cannot reach, keeps the real name.
+
+The manager's log gives each experiment's ID, and `python -m monitor` shows both. Only plugin fields
+listed in `_DETAIL_FIELDS` (`plugins/mhbench/deployer.py`) are recorded, so a key never is.

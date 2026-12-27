@@ -44,3 +44,7 @@ submitted_specs/
 *.env
 !example.env
 !.example.env
+
+# Built documentation site
+/site/
+/_site/

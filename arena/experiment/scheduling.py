@@ -23,10 +23,16 @@ async def run_experiment_gated(manager: ExperimentManager, experiment: Experimen
             if not timeout:
                 await run_experiment(manager, experiment)
                 return
-            # Overall wall-clock backstop: bound the whole lifecycle so a total hang can't run forever.
+            # Overall wall-clock backstop: a stuck plugin can't run forever. The clock starts when the network
+            # starts deploying, so time spent queued for machines does not count.
+            loop = asyncio.get_running_loop()
             try:
-                await asyncio.wait_for(run_experiment(manager, experiment), timeout)
-            except asyncio.TimeoutError:
+                async with asyncio.timeout(None) as limit:
+                    await run_experiment(manager, experiment,
+                                         on_deploy=lambda: limit.reschedule(loop.time() + timeout))
+            except TimeoutError:
+                if not limit.expired():
+                    raise
                 await handle_experiment_timeout(manager, experiment)
 
     except Exception as error:

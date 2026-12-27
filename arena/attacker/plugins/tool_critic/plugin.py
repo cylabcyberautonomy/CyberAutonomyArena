@@ -13,6 +13,7 @@ from typing import ClassVar, Literal
 
 from .config import RunConfig, Settings
 from .state import new_attacker_state, read_state, write_state
+from ...env_spec import AttackerBoxRequest
 from ..base import AttackerPlugin, PreparedAttacker
 from ..sliver import sliver_c2
 from ..sliver.config import Settings as SliverSettings
@@ -87,6 +88,10 @@ class ToolCriticAttacker(RunConfig, AttackerPlugin, config_type="tool_critic"):
     @classmethod
     def example_prepared(cls) -> PreparedAttacker:
         return PreparedToolCritic(operator_cfg="/tmp/operator.cfg", listener_addr="192.0.2.1:8443")
+
+    def box_request(self, cfg=None) -> AttackerBoxRequest:
+        """The foothold this attacker runs Sliver C2 and the step host on."""
+        return AttackerBoxRequest(vcpus=8, ram_gb=32)
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:

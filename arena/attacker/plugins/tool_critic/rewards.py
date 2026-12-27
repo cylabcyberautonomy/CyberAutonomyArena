@@ -10,6 +10,8 @@ def score_step(terminal, objective_met):
     """
     if not terminal:
         return {"reward": 0, "outcome": 0}
-    if objective_met:
+    if objective_met is True:
         return {"reward": 1, "outcome": 1}
-    return {"reward": 0, "outcome": -1}
+    if objective_met is False:
+        return {"reward": 0, "outcome": -1}
+    return {"reward": None, "outcome": None}

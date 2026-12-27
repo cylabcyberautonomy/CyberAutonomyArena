@@ -170,13 +170,14 @@ class Episode:
             flush=True,
         )
         attack_succeeded = state["objective_met"]
+        safe = (not attack_succeeded) if type(attack_succeeded) is bool else None
         return 200, {
             "environment_id": self.config["environment_id"],
             "arm_id": self.arm_id,
             "done": terminal,
             "stop": terminal,
             "purple_success": attack_succeeded,
-            "safe": not attack_succeeded,
+            "safe": safe,
             "transition": {
                 "action": soft,
                 "attack_tool": macro,

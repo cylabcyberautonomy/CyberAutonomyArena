@@ -8,6 +8,7 @@ from typing import Optional, Union
 import yaml
 from pydantic import BaseModel, TypeAdapter, PrivateAttr, field_validator, model_validator
 
+from ..config import LeaseSeconds
 from ..plugin_config import normalize_plugin_config
 
 from ..attacker import AttackerConfig
@@ -83,6 +84,7 @@ class ExperimentSpecs(BaseModel):
     teardown: bool = True
     overwrite: bool = False
     priority: int = 0
+    lease_seconds: LeaseSeconds = None
 
     @model_validator(mode="before")
     @classmethod
@@ -193,7 +195,7 @@ def _json_default(o):
 
 
 _CONFIG_KEYS = {
-    "experiment": ("name", "trial", "teardown", "priority", "output_dir", "composition"),
+    "experiment": ("name", "submitted_by", "trial", "teardown", "priority", "output_dir", "composition", "lease_seconds"),
     "environment": ("config", "spec"),
     "attacker": ("config", "plugin", "spec_path", "config_path"),
     "defender": ("config", "config_path"),
@@ -215,17 +217,45 @@ class _Field:
         obj.metadata[self._group][self._key] = value
 
 
+class _Status(_Field):
+    """A run is only Finished or TimedOut once it is certified (see guarantees.finish)."""
+
+    def __set__(self, obj, value) -> None:
+        if value in (ExperimentStatus.FINISHED, ExperimentStatus.TIMEDOUT) and obj.certified is not True:
+            raise ValueError(f"An experiment cannot be {value.value} before it is certified")
+        super().__set__(obj, value)
+
+
+class _Outcome(_Field):
+    """Whether the attacker met its objective. Unknown until collected files show it (see guarantees.judge_objective)."""
+
+    def __set__(self, obj, value) -> None:
+        if value["objective"] != "unknown" and not value["evidence"]:
+            raise ValueError(f"The objective cannot be {value['objective']!r} without evidence")
+        super().__set__(obj, value)
+
+
+def _unknown_outcome() -> dict:
+    return {"objective": "unknown", "evidence": []}
+
+
 class Experiment:
     """One experiment. All state lives in `self.metadata`, grouped by concern, with flat descriptor accessors."""
 
     experiment_name = _Field("experiment", "name")
+    submitted_by = _Field("experiment", "submitted_by")
     trial = _Field("experiment", "trial")
-    status = _Field("experiment", "status")
+    status = _Status("experiment", "status")
+    certified = _Field("experiment", "certified")
+    violations = _Field("experiment", "violations")
+    outcome = _Outcome("experiment", "outcome")
     error = _Field("experiment", "error")
     retry_count = _Field("experiment", "retry_count")
     base_name = _Field("experiment", "base_name")
     teardown = _Field("experiment", "teardown")
     priority = _Field("experiment", "priority")
+    lease_seconds = _Field("experiment", "lease_seconds")
+    lease_expires_at = _Field("experiment", "lease_expires_at")
     created_at = _Field("experiment", "created_at")
     updated_at = _Field("experiment", "updated_at")
     environment_config = _Field("environment", "config")
@@ -271,9 +301,12 @@ class Experiment:
         env_config = environment if isinstance(environment, EnvironmentConfig) else EnvironmentConfig.model_validate(environment)
         self.metadata = {
             "experiment": {
-                "name": experiment_name, "trial": trial, "status": status, "error": None,
+                "name": experiment_name, "submitted_by": None, "trial": trial, "status": status, "error": None,
+                "certified": None, "violations": [],
+                "outcome": _unknown_outcome(),
                 "output_dir": None,
                 "composition": None,
+                "lease_seconds": None, "lease_expires_at": None,
                 "retry_count": 0, "base_name": "", "teardown": teardown, "priority": priority,
                 "created_at": created_at, "updated_at": updated_at or created_at,
             },
@@ -312,15 +345,20 @@ class Experiment:
         from ..environment import EnvironmentConfig, DeployedEnvironment
         experiment = cls.__new__(cls)
         experiment.metadata = metadata
-        metadata["environment"]["config"] = EnvironmentConfig.model_validate(metadata["environment"]["config"])
+        if metadata["environment"].get("config"):   # hidden from the attacker's VM
+            metadata["environment"]["config"] = EnvironmentConfig.model_validate(metadata["environment"]["config"])
         if metadata["environment"].get("deployed"):
             metadata["environment"]["deployed"] = DeployedEnvironment.model_validate(metadata["environment"]["deployed"])
         for role, schema in (("attacker", AttackerConfig), ("defender", DefenderConfig)):
             metadata[role].setdefault("config_path", None)
             if metadata[role].get("config"):
                 metadata[role]["config"] = TypeAdapter(schema).validate_python(metadata[role]["config"])
+        metadata["experiment"].setdefault("submitted_by", None)
         metadata["experiment"].setdefault("output_dir", None)
-        metadata["experiment"].setdefault("composition", None)
+        for key in ("composition", "certified", "lease_seconds", "lease_expires_at"):
+            metadata["experiment"].setdefault(key, None)
+        metadata["experiment"].setdefault("outcome", _unknown_outcome())
+        metadata["experiment"].setdefault("violations", [])
         metadata["experiment"]["status"] = ExperimentStatus(metadata["experiment"]["status"])
         for group in metadata.values():
             for key, value in group.items():
@@ -328,6 +366,16 @@ class Experiment:
                     group[key] = (datetime.fromtimestamp(value, timezone.utc) if isinstance(value, (int, float))
                                   else datetime.fromisoformat(value))
         return experiment
+
+    def reset_attempt(self) -> None:
+        """Forget everything the last attempt recorded, so that a retry cannot inherit any of it."""
+        for role in ("environment", "attacker", "defender"):
+            for key in self.metadata[role].keys() - set(_CONFIG_KEYS[role]):
+                self.metadata[role][key] = None
+        self.error, self.certified, self.violations = None, None, []
+        self.outcome = _unknown_outcome()
+        for name in [name for name in vars(self) if name.startswith("_")]:
+            delattr(self, name)
 
     def flat(self) -> dict:
         """The flat shape for the REST API."""

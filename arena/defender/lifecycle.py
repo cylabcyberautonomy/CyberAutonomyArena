@@ -24,8 +24,12 @@ class DefenderSignal(str, Enum):
     FAILED = "Failed"
 
 
+# Signals that are only true directly after another one.
+_REQUIRES = {DefenderSignal.READY: DefenderSignal.SETUP_STARTED, DefenderSignal.RUNNING: DefenderSignal.READY}
+
+
 class DefenderLifecycleError(RuntimeError):
-    """Raised from wait() when the defender emitted FAILED before the awaited signal."""
+    """The defender failed before an awaited signal, or reported a stage it has not reached."""
 
 
 class DefenderLifecycle:
@@ -63,6 +67,11 @@ class DefenderLifecycle:
 
     async def emit(self, signal: DefenderSignal, error: Optional[str] = None) -> None:
         async with self._cond:
+            needed = _REQUIRES.get(signal)
+            if needed is not None and self._status != needed:
+                raise DefenderLifecycleError(
+                    f"defender cannot be {signal.value}: it must be {needed.value} first, "
+                    f"and it is {self._status.value if self._status else 'not set up'}")
             self._status = signal
             self._history.append(signal)
             if error is not None:

@@ -52,6 +52,7 @@ class _FakeManager:
         self.experiments: dict[str, dict] = {}
         self.deleted: list[str] = []
         self.submitted: list[dict] = []
+        self.renewed: list[str] = []
         self.next_status = "Running"
         self.next_error = ""
         self.objective_met = True
@@ -83,6 +84,16 @@ class _FakeManager:
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
+                if self.path.startswith("/experiments/") and self.path.endswith("/lease"):
+                    name = self.path[len("/experiments/"):-len("/lease")]
+                    with manager.lock:
+                        if name not in manager.experiments:
+                            self._send(404, {"detail": "not found"})
+                            return
+                        manager.renewed.append(name)
+                        data = dict(manager.experiments[name])
+                    self._send(200, data)
+                    return
                 if self.path != "/experiments":
                     self._send(404, {"detail": "not found"})
                     return
@@ -96,6 +107,7 @@ class _FakeManager:
                         "status": manager.next_status,
                         "error": manager.next_error,
                         "teardown": payload["teardown"],
+                        "lease_seconds": payload.get("lease_seconds"),
                         "teardown_finished_at": None,
                     }
                 self._send(201, {"experiment_name": name, "status": manager.next_status})
@@ -225,6 +237,7 @@ class StepBridgeTest(unittest.TestCase):
         workers: int = 1,
         max_steps: int = 5,
         idle_timeout: float = 60.0,
+        lease_seconds: float = 300.0,
         poll_interval: float = 0.05,
     ) -> tuple[str, StepBridge]:
         arm = ArmSpec(
@@ -252,6 +265,7 @@ class StepBridgeTest(unittest.TestCase):
             teardown_timeout=10.0,
             step_timeout=10.0,
             idle_timeout=idle_timeout,
+            lease_seconds=lease_seconds,
             poll_interval=poll_interval,
         )
         server, bridge = create_server(cfg)
@@ -563,6 +577,21 @@ class StepBridgeTest(unittest.TestCase):
         self.assertEqual(code, 500)
         self.assertEqual(resp["error"], "evaluation_failed")
         self.assertEqual(self.manager.deleted, [exp_name])
+
+    def test_submission_sets_lease_and_reaper_renews_active_lease(self):
+        base_url, _bridge = self._start_bridge(lease_seconds=0.3, poll_interval=0.05)
+        code, opened = self._post_step(base_url, {"arm_id": 0})
+        self.assertEqual(code, 200)
+        exp_name = self.manager.submitted[0]["experiment_name"]
+        self.assertEqual(self.manager.submitted[0]["lease_seconds"], 0.3)
+
+        deadline = time.monotonic() + 2.0
+        while not self.manager.renewed and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertIn(exp_name, self.manager.renewed)
+
+        code, _ = self._post_step(base_url, {"arm_id": 0, "session_id": opened["session_id"], "cancel": True})
+        self.assertEqual(code, 200)
 
 
 class DefenderToolCriticRewardTest(unittest.TestCase):

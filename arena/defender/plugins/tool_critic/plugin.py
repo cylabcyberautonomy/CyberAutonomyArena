@@ -11,6 +11,7 @@ from typing import ClassVar, Literal
 from .config import RunConfig, Settings
 from .rewards import read_collected_objective, score_step
 from .state import new_defender_state, read_state, write_state
+from ...env_spec import DefenderBoxRequest
 from ..base import DefenderPlugin, PreparedDefender
 from ....experiment_log import output_root
 from ....ui_schema import PluginUISchema
@@ -67,6 +68,10 @@ class ToolCriticDefender(RunConfig, DefenderPlugin, config_type="tool_critic"):
                 },
             ],
         }
+
+    def box_request(self, cfg=None) -> DefenderBoxRequest:
+        """The defender box that hosts the step host process."""
+        return DefenderBoxRequest(vcpus=2, ram_gb=8, disk_gb=20)
 
     def box_ingress(self):
         return {}
@@ -161,6 +166,9 @@ class ToolCriticDefender(RunConfig, DefenderPlugin, config_type="tool_critic"):
             stdout=log,
             stderr=subprocess.STDOUT,
         )
+
+    async def teardown(self, experiment_name, cfg) -> None:
+        return None
 
     async def collect_logs(self, experiment, cfg, dest: Path, access=None) -> None:
         dest.mkdir(parents=True, exist_ok=True)

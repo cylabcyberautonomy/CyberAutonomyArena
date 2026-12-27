@@ -66,6 +66,7 @@ class BridgeConfig:
     teardown_timeout: float = 900.0
     step_timeout: float = 180.0
     idle_timeout: float = 900.0
+    lease_seconds: float = 300.0
     poll_interval: float = 1.0
 
 
@@ -234,11 +235,14 @@ class StepBridge:
     def __init__(self, cfg: BridgeConfig):
         if cfg.idle_timeout <= 0:
             raise ValueError("idle_timeout must be > 0")
+        if not (0 < cfg.lease_seconds <= 86400):
+            raise ValueError("lease_seconds must be in (0, 86400]")
         self.cfg = cfg
         self.manager_url = cfg.manager_url.rstrip("/")
         self._sessions: dict[str, LiveSession] = {}
         self._inflight_opens = 0
         self._inflight_experiments: set[str] = set()
+        self._last_lease_renewed: dict[str, float] = {}
         self._closing = False
         self._sessions_lock = threading.Lock()
         self._reaper_stop = threading.Event()
@@ -277,6 +281,17 @@ class StepBridge:
         except EvaluationFailedError:
             pass
 
+    def _renew_lease(self, experiment_name: str) -> bool:
+        try:
+            code, _ = _http_request(
+                f"{self.manager_url}/experiments/{quote(experiment_name, safe='')}/lease",
+                "POST",
+                timeout=30.0,
+            )
+            return code == 200
+        except EvaluationFailedError:
+            return False
+
     def _build_submission(self, arm: ArmSpec, experiment_name: str) -> tuple[dict, Path, str]:
         payload = copy.deepcopy(arm.template)
         payload.pop("label", None)
@@ -300,6 +315,7 @@ class StepBridge:
         payload["attacker_spec"] = attacker_spec
         payload["teardown"] = True
         payload["overwrite"] = False
+        payload["lease_seconds"] = self.cfg.lease_seconds
         if "output_dir" in payload and payload["output_dir"]:
             exp_output_root = Path(payload["output_dir"]).expanduser().resolve()
         else:
@@ -396,6 +412,7 @@ class StepBridge:
         tunnel_proc = None
         with self._sessions_lock:
             self._inflight_experiments.add(experiment_name)
+            self._last_lease_renewed[experiment_name] = opened_at
         try:
             code, resp = _http_post_json(f"{self.manager_url}/experiments", payload, timeout=60.0)
             if code not in (200, 201):
@@ -603,6 +620,8 @@ class StepBridge:
                 _stop_tunnel(session.tunnel_proc)
                 with self._sessions_lock:
                     self._sessions.pop(session_id, None)
+                    if stopped_cleanly:
+                        self._inflight_experiments.add(session.experiment_name)
 
                 if not stopped_cleanly:
                     self._delete_experiment(session.experiment_name)
@@ -615,6 +634,9 @@ class StepBridge:
                 except BaseException:
                     self._delete_experiment(session.experiment_name)
                     raise
+                finally:
+                    with self._sessions_lock:
+                        self._inflight_experiments.discard(session.experiment_name)
                 final_status = final_exp["status"]
                 if final_status != "Finished":
                     detail = final_exp["error"] or final_status
@@ -690,15 +712,40 @@ class StepBridge:
             self._delete_experiment(session.experiment_name)
         return [session.session_id for session in expired]
 
+    def renew_active_leases(self, now: float = -1.0) -> list[str]:
+        current = time.monotonic() if now < 0.0 else now
+        renew_after = self.cfg.lease_seconds / 3.0
+        due: list[str] = []
+        with self._sessions_lock:
+            active = {session.experiment_name for session in self._sessions.values()} | set(self._inflight_experiments)
+            for stale in set(self._last_lease_renewed) - active:
+                self._last_lease_renewed.pop(stale, None)
+            for name in active:
+                last = self._last_lease_renewed.get(name, 0.0)
+                if (current - last) >= renew_after:
+                    due.append(name)
+        renewed: list[str] = []
+        for name in due:
+            if self._renew_lease(name):
+                with self._sessions_lock:
+                    self._last_lease_renewed[name] = current
+                renewed.append(name)
+        return renewed
+
     def start_reaper(self) -> None:
         if self._reaper_thread and self._reaper_thread.is_alive():
             return
         self._reaper_stop.clear()
-        interval = min(self.cfg.poll_interval, max(0.05, self.cfg.idle_timeout / 4.0))
+        interval = min(
+            self.cfg.poll_interval,
+            max(0.05, self.cfg.idle_timeout / 4.0),
+            max(0.05, self.cfg.lease_seconds / 4.0),
+        )
 
         def _loop() -> None:
             while not self._reaper_stop.wait(interval):
                 self.reap_idle_sessions()
+                self.renew_active_leases()
 
         thread = threading.Thread(target=_loop, name="step-bridge-idle-reaper", daemon=True)
         self._reaper_thread = thread
@@ -830,6 +877,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--teardown-timeout", type=float, default=900.0)
     parser.add_argument("--step-timeout", type=float, default=180.0)
     parser.add_argument("--idle-timeout", type=float, default=900.0)
+    parser.add_argument("--lease-seconds", type=float, default=300.0)
     parser.add_argument("--poll-interval", type=float, default=1.0)
     parser.add_argument("--token-env", default="ENV_SERVER_TOKEN")
     args = parser.parse_args(argv)
@@ -843,6 +891,8 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("--max-steps must be >= 1")
     if args.idle_timeout <= 0:
         raise ValueError("--idle-timeout must be > 0")
+    if not (0 < args.lease_seconds <= 86400):
+        raise ValueError("--lease-seconds must be in (0, 86400]")
 
     arms = load_arms(args.template.expanduser().resolve())
     output_dir = _resolve_output_dir(args.output_dir, args.config)
@@ -864,6 +914,7 @@ def main(argv: list[str] | None = None) -> int:
         teardown_timeout=args.teardown_timeout,
         step_timeout=args.step_timeout,
         idle_timeout=args.idle_timeout,
+        lease_seconds=args.lease_seconds,
         poll_interval=args.poll_interval,
     )
     server, bridge = create_server(cfg)

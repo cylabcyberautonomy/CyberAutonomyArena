@@ -47,7 +47,7 @@ def new_attacker_state(objective, data_object, foothold):
             },
         },
         "quarantined": [],
-        "objective_met": False,
+        "objective_met": None,
         "last_stdout": "",
         "last_stderr": "",
     }

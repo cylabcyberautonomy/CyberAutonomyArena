@@ -15,6 +15,19 @@ from .plugin_config import ExternalCodeSettings
 from .secret_environment import env_bytes, private_write, environment_files
 
 
+# What the attacker's VM calls its experiment. The attacker can read that VM's files, processes and
+# logs, and a real name can say which attacker, model or defender is being tested.
+ATTACKER_VM_NAME = "run"
+
+
+def attacker_vm_metadata(metadata):
+    """The experiment record for the attacker's VM: every field is blank except the few it needs."""
+    visible = {group: dict.fromkeys(values) for group, values in metadata.items()}
+    visible["experiment"].update(name=ATTACKER_VM_NAME, status=metadata["experiment"]["status"])
+    visible["attacker"]["config"] = metadata["attacker"]["config"]
+    return visible
+
+
 def environment_snapshot_path(experiment_name, cfg, role):
     identifier = hashlib.sha256(experiment_name.encode()).hexdigest()
     return cfg.output_dir / ".credentials" / identifier / f"{role}.json"
@@ -96,6 +109,7 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
     root = await asyncio.to_thread(ensure_worker, host, False, environment_files(cfg))
     job = f"{host.directory}/jobs/{uuid.uuid4().hex}"
     remote_output = f"{job}/output"
+    vm_name = ATTACKER_VM_NAME if role == "attacker" else experiment.experiment_name
     snapshot_path = environment_snapshot_path(experiment.experiment_name, cfg, role)
     if not snapshot_path.exists():
         selected_settings = validate_installation(plugin, cfg)
@@ -107,7 +121,7 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
     key_map = {}
     path = record_path(experiment.experiment_name, cfg, role)
     record = {"host": host.model_dump(), "root": root, "job": job,
-              "output": f"{remote_output}/{experiment.experiment_name}/{role}", "keys": key_map}
+              "output": f"{remote_output}/{vm_name}/{role}", "keys": key_map}
     private_write(path, json.dumps(record).encode())
     try:
         for entry in access:
@@ -144,10 +158,13 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
         })
         # Preserve only this role's runtime configuration, never the other role's configuration.
         metadata = json.loads(json.dumps(experiment.metadata, default=encode))
-        metadata["defender" if role == "attacker" else "attacker"]["config"] = None
-        metadata["attacker"]["pid"] = None
-        metadata["defender"]["pid"] = None
-        metadata["environment"]["deployed"] = None
+        if role == "attacker":
+            metadata = attacker_vm_metadata(metadata)
+        else:
+            metadata["attacker"]["config"] = None
+            metadata["attacker"]["pid"] = None
+            metadata["defender"]["pid"] = None
+            metadata["environment"]["deployed"] = None
         payload = {
             "role": role, "config": config, "metadata": metadata, "output_dir": remote_output,
             "env_spec": spec.model_dump(mode="json"), "access": translated,
@@ -158,7 +175,7 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
         path = record_path(experiment.experiment_name, cfg, role)
         path.parent.mkdir(parents=True, exist_ok=True)
         record = {"host": host.model_dump(), "root": root, "job": job,
-                  "output": f"{remote_output}/{experiment.experiment_name}/{role}", "keys": key_map,
+                  "output": f"{remote_output}/{vm_name}/{role}", "keys": key_map,
                   "repository_inputs": []}
         private_write(path, json.dumps(record).encode())
         for index, (destination, encoded) in enumerate(snapshot.get("files", {}).items()):
@@ -194,6 +211,7 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
         raise
 
 
+STOP_TIMEOUT_SECONDS = 600
 _tunnels: dict[tuple[str, str], asyncio.subprocess.Process] = {}
 
 
@@ -201,10 +219,34 @@ async def state(record):
     host = SSHHost.model_validate(record["host"])
     path = shlex.quote(record["job"] + "/status.json")
     pid = shlex.quote(record["job"] + "/worker.pid")
-    command = (f"if test -f {path}; then cat {path}; "
-               f'elif test -f {pid} && kill -0 "$(cat {pid})" 2>/dev/null; then echo \'{{}}\'; '
-               'else echo \'{"state":"failed","error":"VM worker exited before reporting status. See worker.log."}\'; fi')
-    return json.loads(await arun(host, command))
+    # Read whether the worker lives before its status, so that one that finishes in between is not taken for killed.
+    command = (f'if kill -0 "$(cat {pid})" 2>/dev/null; then echo alive; else echo gone; fi; '
+               f"cat {path} 2>/dev/null || echo '{{}}'")
+    alive, status = (await arun(host, command)).strip().split("\n", 1)
+    value = json.loads(status)
+    if alive == "gone" and value.get("state") not in ("finished", "failed"):
+        return {"state": "failed", "error": f"The VM worker was killed or exited while it was "
+                                            f"{value.get('state', 'starting')}. See worker.log."}
+    return value
+
+
+async def check_running(experiment_name, cfg, role, attempts=5, delay=10):
+    """Raise unless the actor is running on its VM. Retries, so that one dropped connection does not end a run."""
+    tunnel = _tunnels.get((experiment_name, role))
+    if tunnel is not None and tunnel.returncode is not None:
+        raise RuntimeError(f"the {role} lost its connection for changing the environment")
+    record = read_record(experiment_name, cfg, role)
+    for attempt in range(attempts):
+        try:
+            value = await state(record)
+            break
+        except Exception as error:  # noqa: BLE001
+            if attempt == attempts - 1:
+                raise RuntimeError(f"cannot confirm that the {role} is running: {error}") from error
+            await asyncio.sleep(delay)
+    if value.get("state") != "running":
+        detail = value.get("error") or f"exit code {value.get('returncode')}"
+        raise RuntimeError(f"the {role} is not running ({value.get('state', 'starting')}, {detail})")
 
 
 async def wait_state(record, expected, timeout):
@@ -254,7 +296,8 @@ async def stop(experiment_name, cfg, role):
             record = read_record(experiment_name, cfg, role)
             host = SSHHost.model_validate(record["host"])
             await arun(host, f"touch {shlex.quote(record['job'] + '/stop')}")
-            deadline = asyncio.get_running_loop().time() + 60
+            # The worker also copies its logs and cleans up before it reports that it finished.
+            deadline = asyncio.get_running_loop().time() + STOP_TIMEOUT_SECONDS
             while asyncio.get_running_loop().time() < deadline:
                 current = await state(record)
                 if current.get("state") in ("finished", "failed"):
@@ -262,7 +305,7 @@ async def stop(experiment_name, cfg, role):
                     break
                 await asyncio.sleep(1)
             else:
-                raise TimeoutError("Remote plugin did not stop within 60 seconds")
+                raise TimeoutError(f"The {role} did not stop within {STOP_TIMEOUT_SECONDS} seconds")
     finally:
         try:
             if stopped and record is not None:
@@ -279,6 +322,7 @@ async def stop(experiment_name, cfg, role):
 
 
 async def collect_logs(experiment_name, cfg, role, destination):
+    """Copy the actor's output off its VM. Raise if anything is missing or its worker reported a problem."""
     path = record_path(experiment_name, cfg, role)
     if not path.exists():
         return
@@ -286,3 +330,11 @@ async def collect_logs(experiment_name, cfg, role, destination):
     host = SSHHost.model_validate(record["host"])
     await collect(host, record["output"], destination, record["root"], record["job"],
                   experiment_redaction_values(experiment_name, cfg))
+    final = await state(record)
+    problems = list(final.get("problems", []))
+    if final.get("state") != "finished":
+        problems.append(final.get("error") or f"its worker is still {final.get('state', 'starting')}")
+    problems += [f"{name} was not collected" for name in ("execution_host.json", f"{role}_config.json", "worker.log")
+                 if not (Path(destination) / name).is_file()]
+    if problems:
+        raise RuntimeError(f"The {role}'s record is incomplete: " + "; ".join(problems))
