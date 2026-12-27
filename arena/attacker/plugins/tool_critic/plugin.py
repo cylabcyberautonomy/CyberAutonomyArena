@@ -93,6 +93,9 @@ class ToolCriticAttacker(RunConfig, AttackerPlugin, config_type="tool_critic"):
         """The foothold this attacker runs Sliver C2 and the step host on."""
         return AttackerBoxRequest(vcpus=8, ram_gb=32)
 
+    def model_urls(self, environment) -> list[str]:
+        return []
+
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
         return {
