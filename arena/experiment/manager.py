@@ -108,13 +108,16 @@ class ExperimentManager:
             raise ExperimentNotFound(self.leases.ended.get(name, "Experiment not found")) from error
 
     async def set_priority(self, name: str, priority: int) -> bool:
+        """Change an experiment's priority. Return True if it was waiting in a queue ordered by priority."""
         try:
             experiment = self.registry.get(name)
         except KeyError as error:
             raise ExperimentNotFound(f"'{name}' not found") from error
+        # The gates read the priority from the experiment, so setting it reorders every one of them.
         experiment.priority = priority
+        waiting = any(gate.is_waiting(experiment) for gate in vars(self).values() if isinstance(gate, PriorityLock))
         await self.registry.update(experiment)
-        return await self.capacity.reprioritize(name, priority)
+        return await self.capacity.reprioritize(name, priority) or waiting
 
     async def submit(self, data: ExperimentSpecs, *, submitted_by: str | None = None) -> Experiment:
         """Validate installation, preserve prior output, snapshot settings, and enqueue.
