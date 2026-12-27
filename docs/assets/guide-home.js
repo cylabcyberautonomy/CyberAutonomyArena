@@ -1,18 +1,20 @@
 // The diagram on the home page. diagram.js draws it.
 {
-const zones=[[520,8,420,312,'One network, built for this run']];
+const zones=[[684,8,330,312,'One network, built for this run']];
 const N={
-file:[24,122,190,84,'Experiment',['Names the three','plugins to use']  ,'A short file or form. It names an environment, an attacker and, if you want one, a defender.',['config/experiments/']],
-arena:[272,122,190,84,'Arena',['Queues it, then','runs each stage'],'A program on your computer. It downloads each plugin to the right VM and tells it when to act.',['arena/experiment/execution.py']],
-env:[540,46,380,72,'Environment',['Builds this network and the hosts in it'],'A plugin. It creates every VM in the network, and deletes them at the end.',['arena/environment/plugins/']],
-atk:[540,220,170,84,'Attacker',['Attacks the hosts','from its own VM'],'A plugin. It gets one VM to start from and has to break into the rest.',['arena/attacker/plugins/']],
-def:[750,220,170,84,'Defender',['Protects the hosts','from its own VM'],'A plugin. It is optional, and it is always ready before the attack starts.',['arena/defender/plugins/']],
-res:[1000,122,176,84,'Results',['Status and logs'],'Copied to your computer before the network is deleted.',['output/<experiment_name>/']]
+file:[24,122,170,84,'Experiment',['Names the plugins','to use'],'A short file or form. It names an environment, an attacker and, if you want one, a defender.',['config/experiments/']],
+arena:[244,122,170,84,'Arena',['Queues the run and','starts each plugin'],'The Arena Manager, a program that you run on your computer.',['arena/experiment/execution.py']],
+env:[464,122,170,84,'Environment',['Builds the network,','deletes it at the end'],'A plugin. It runs outside the network that it builds.',['arena/environment/plugins/']],
+atk:[700,46,152,84,'Attacker',['Attacks the hosts','from its own VM'],'A plugin. It is given access to its own VM only.',['arena/attacker/plugins/']],
+def:[700,216,152,84,'Defender',['Optional. Defends','from its own VM'],'A plugin. It is running before the attack starts.',['arena/defender/plugins/']],
+hosts:[884,131,116,66,'Hosts',['The targets'],'The machines of the network that you chose.',['arena/environment/plugins/mhbench/']],
+res:[1050,122,126,84,'Results',['Status and logs'],'Copied to your computer before the network is deleted.',['output/<experiment_name>/']]
 };
 const E={
-a:['M214 164H272'],b:['M462 164H520'],c:['M625 220V118','attacks',635,174,'start'],d:['M835 220V118','protects',845,174,'start'],e:['M940 164H1000']
+a:['M194 164H244'],b:['M414 164H464'],c:['M634 164H684','builds',659,154,'middle'],
+d:['M852 88H942V131','attacks',897,78,'middle'],e:['M852 258H942V197','defends',897,278,'middle'],f:['M1014 164H1050']
 };
 const S=[];  // a plain picture, with no steps
 const more={};
-drawDiagram('guide-home',{height:328,label:'An experiment names three plugins. The Arena builds a network, where an attacker attacks the hosts and a defender protects them, and saves the results',zones,N,E,S,more});
+drawDiagram('guide-home',{height:328,label:'An experiment names its plugins. The Arena starts the environment plugin, which builds a network. In it, an attacker attacks the hosts and an optional defender defends them. The results are saved',zones,N,E,S,more});
 }

@@ -35,7 +35,7 @@ An environment, an attacker and a name are required. The environment's config al
 | --- | --- | --- |
 | `experiment_name` | Required | A name that no other run uses |
 | `trial` | `0` | A number to label repeats |
-| `priority` | `0` | From 0 to 1000. Higher goes first |
+| `priority` | `0` | From 0 to 1000. Higher goes first. Set it when you submit |
 | `teardown` | `true` | `false` keeps the VMs afterwards. They cost money until you delete the experiment |
 | `overwrite` | `false` | `true` cancels and replaces a run with the same name |
 | `lease_seconds` | None | Delete the experiment if whoever submitted it stops renewing it |
@@ -58,9 +58,10 @@ Set these in `config/config.yaml`.
 | Setting | Default | Limits |
 | --- | --- | --- |
 | `max_active_experiments` | `25` | Experiments in progress. Use `1` to run them one at a time |
-| `max_active_vms` | None | VMs across all experiments |
+| `max_active_vms` | None | VMs across all experiments. An experiment that needs more than this runs alone |
 | `max_active_cpus` | None | CPUs across all experiments, for Google Cloud's quota. An experiment that needs more than this never starts |
-| `max_deployed` | `10` | Experiments being built at once |
+| `max_concurrent_openstack_ops` | `3` | Experiments creating their VMs at the same time, on any cloud |
+| `max_deployed` | `10` | Experiments that are creating their VMs, about to, or waiting for them to be configured |
 
 **How long they run**
 
@@ -68,7 +69,7 @@ Set these in `config/config.yaml`.
 | --- | --- | --- |
 | `attacker_timeout_seconds` | None | The attack. The run then ends as `TimedOut` |
 | `experiment_timeout_seconds` | `21600` | One whole attempt: 6 hours from the start of the build. The run then ends as `ExperimentTimedOut` |
-| `max_retries` | `3` | New attempts after a failure, each on a new network |
+| `max_retries` | `3` | New attempts after a failure, each on a new network. Reaching a time limit is not retried |
 
 Time in the queue does not count toward either time limit.
 
@@ -79,7 +80,7 @@ Time in the queue does not count toward either time limit.
 | Dashboard | Every run and its status, refreshed every five seconds, and its files |
 | `curl localhost:8000/experiments/my_run` | Everything about one run, including why it failed |
 | [Range monitor](../monitor.md) | The VMs, on Google Cloud: `uv run python -m monitor --project <project>` |
-| `output/my_run/` | The logs of the attacker, defender and hosts |
+| `output/my_run/` | The logs of the attacker, defender and hosts. Failed attempts move to `output/failed/` |
 
 | Status | Meaning |
 | --- | --- |

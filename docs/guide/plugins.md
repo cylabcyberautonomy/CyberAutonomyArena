@@ -5,10 +5,10 @@ hide:
 
 # 1. Plugins
 
-A plugin connects one security tool to the Arena. It has two parts:
+A plugin connects an existing tool to the Arena. It has two parts:
 
-- **A reference to a GitHub repository**, pinned to one commit. This is the tool itself. The Arena downloads it onto the VM where it will run.
-- **A small adapter** in the Arena repository. This is the interface: a Python class whose methods the Arena calls.
+- **A reference to a GitHub repository**, pinned to one commit. This is the tool itself. It is downloaded onto the VM where it will run.
+- **A small adapter** in the Arena repository. This is the interface: a Python class whose methods the Arena calls. It is copied to the same VM.
 
 Pick a plugin to see where it is installed and what it does there.
 
@@ -18,10 +18,10 @@ Pick a plugin to see where it is installed and what it does there.
 
 | | Environment | Attacker | Defender |
 | --- | --- | --- | --- |
-| **Job** | Build the network | Attack it | Protect it |
+| **Job** | Build the network, and delete it | Attack the hosts | Defend the hosts |
 | **In an experiment** | Required | Required | Optional |
 | **Runs on** | Orchestration VM | Attacker VM | Defender VM |
-| **Must provide** | The VMs, a separate SSH key for each side, the hosts' logs, and a full cleanup | A program that attacks, and exits with code 0 when it is done | A program that keeps running until it is stopped |
+| **Must provide** | The VMs, a separate SSH key for each side, the hosts' logs, and a full cleanup | A program that attacks, and exits with code 0 when it is done. Its logs | A program that keeps running until it is stopped. Its logs |
 | **Is ready when** | The network is up and configured | `setup()` returns | `setup()` returns, with the defense really in place |
 
 ## The interface

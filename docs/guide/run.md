@@ -15,12 +15,12 @@ Read the timeline from left to right. Each row is one VM, and shows what its plu
 
 | | Stage | Where | What happens | Methods called |
 | --- | --- | --- | --- | --- |
-| 1 | Wait | Your computer | The environment plugin reports the size of the network, and the run waits until it fits | `capacity` |
-| 2 | Build | Orchestration VM | The environment plugin creates the VMs and issues the keys | `provision` `configure` |
+| 1 | Measure | Orchestration VM | The environment plugin counts the VMs and CPUs that the run needs. The run waits if that is over your limits | `capacity` |
+| 2 | Build | Orchestration VM | The environment plugin creates the VMs, sets them up and issues the keys | `provision` `configure` |
 | 3 | Install the attacker | Attacker VM | Its repository is downloaded and set up. It does not attack yet | `setup` |
 | 4 | Install the defender | Defender VM | Its repository is downloaded and set up, and the defense starts | `setup` `run` |
 | 5 | Attack | Attacker and defender VMs | The attacker starts. Both run at the same time | `run` |
-| 6 | Collect and delete | All of them | Logs are copied to your computer, then the VMs are deleted | `collect_logs` `collect` `teardown` |
+| 6 | Save and delete | All of them | The logs of the hosts, attacker and defender are copied to your computer. Then the VMs are deleted | `collect` `collect_logs` `teardown` |
 
 **The defender is always ready first.** If it cannot start, the attempt fails. The attack never runs against a network that was supposed to be defended.
 
@@ -29,8 +29,8 @@ Read the timeline from left to right. Each row is one VM, and shows what its plu
 | Machine | Who provides it | Lifetime |
 | --- | --- | --- |
 | Your computer | You. It runs the Arena Manager | Keep the Manager running until your experiments end |
-| Orchestration VM | You. One Linux VM with access to your cloud | Shared by all your runs |
-| Attacker VM, defender VM, hosts | The environment plugin | One run |
+| Orchestration VM | You. One Linux VM with access to your cloud | Shared by all your runs. It can be set to [delete itself when idle](../operate/index.md#when-the-orchestration-vm-is-idle) |
+| Attacker VM, defender VM, hosts, gateway VM | The environment plugin | One run |
 
 The attacker and defender plugins each choose the size of their own VM. Most attackers ask for 8 vCPUs and 32 GB of memory.
 

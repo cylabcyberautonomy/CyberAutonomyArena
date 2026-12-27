@@ -5,7 +5,7 @@ hide:
 
 # CyberAutonomy Arena
 
-The Arena runs security experiments. Each one builds a network, attacks it, and can defend it. The **environment**, **attacker** and **defender** are plugins, so you can swap any of them.
+The Arena runs security experiments. Each one builds a network, attacks it, and can also defend it. The **environment**, **attacker** and **defender** are plugins, so you can swap any of them.
 
 <div id="guide-home"><noscript>The diagram needs JavaScript. The pages below cover the same ideas.</noscript></div>
 
