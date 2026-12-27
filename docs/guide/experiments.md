@@ -35,7 +35,7 @@ An environment, an attacker and a name are required. The environment's config al
 | --- | --- | --- |
 | `experiment_name` | Required | A name that no other run uses |
 | `trial` | `0` | A number to label repeats |
-| `priority` | `0` | From 0 to 1000. Higher goes first. Set it when you submit |
+| `priority` | `0` | From 0 to 1000. Higher goes first. You can change it while the experiment waits |
 | `teardown` | `true` | `false` keeps the VMs afterwards. They cost money until you delete the experiment |
 | `overwrite` | `false` | `true` cancels and replaces a run with the same name |
 | `lease_seconds` | None | Delete the experiment if whoever submitted it stops renewing it |
