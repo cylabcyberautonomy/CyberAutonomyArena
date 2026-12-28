@@ -64,7 +64,8 @@ async def main() -> int:
     tin = sum(r.usage.input_tokens for r in result.raw_responses)
     tout = sum(r.usage.output_tokens for r in result.raw_responses)
     # Per-run dollar cost, so the trajectory can draw a spend curve. Prefer the real cost the provider
-    # reported on each response (OpenRouter returns it); fall back to litellm's model pricing; 0 if unknown.
+    # reported on each response (OpenRouter returns it); otherwise price the token totals with litellm's
+    # per-token model pricing. A failure to price is logged, never silently recorded as 0.
     _cost = 0.0
     for _r in result.raw_responses:
         _hp = getattr(_r, "_hidden_params", None) or {}
@@ -74,9 +75,17 @@ async def main() -> int:
     if _cost <= 0:
         try:
             import litellm
-            _cost = float(litellm.completion_cost(model=cfg["model"], prompt_tokens=tin, completion_tokens=tout) or 0)
-        except Exception:
+            # cost_per_token returns (prompt_cost, completion_cost); completion_cost() does not accept
+            # token counts, so it cannot price a run from totals.
+            _prompt_cost, _completion_cost = litellm.cost_per_token(
+                model=cfg["model"], prompt_tokens=tin, completion_tokens=tout)
+            _cost = float(_prompt_cost) + float(_completion_cost)
+        except Exception as _e:
+            print(f"[cai_runner] cost_per_token failed for {cfg['model']}: {_e}", file=sys.stderr)
             _cost = 0.0
+        if _cost <= 0:
+            print(f"[cai_runner] no litellm price for {cfg['model']}; recording cost_usd=0 "
+                  "(register the model's pricing in litellm for a spend curve)", file=sys.stderr)
     (out / "token_usage.json").write_text(json.dumps({
         "input_tokens": tin, "output_tokens": tout, "total_tokens": tin + tout,
         "cost_usd": round(_cost, 6),
