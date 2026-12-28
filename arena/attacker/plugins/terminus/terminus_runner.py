@@ -105,8 +105,8 @@ async def main() -> int:
                 "cost_usd": cost,
             }) + "\n")
             _turns.flush()
-        except Exception:
-            pass
+        except Exception as _e:
+            print(f"[terminus_runner] could not record turn usage: {_e}", file=sys.stderr)
         return response
 
     _litellm.acompletion = _recording_acompletion

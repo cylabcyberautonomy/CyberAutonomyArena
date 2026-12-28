@@ -88,7 +88,7 @@
     },
     "mhbench": {
       "repository": "cylabcyberautonomy/MHBench",
-      "commit": "dc307a8592058dbb68659ec1c5d3fb54590e4fb3",
+      "commit": "a7e4cd0361cc1fc357277be4683d6846ec827931",
       "plugins": [
         "environment/mhbench"
       ],
@@ -96,13 +96,13 @@
       "schema_model": "Config",
       "schema_source": "config/config.py",
       "files": {
-        "README.md": "b82fbd89e44135e2fbd17dce9979846ce34520ed0b5c51723e3b68ef869f0bfc",
+        "README.md": "cbd6c1aa75035ee4c6a5afdb36586400cb22a413c95fc4b7cfca21ec1cbf8f04",
         "cli.py": "b9f9dbccc3990e6cd96af2d4b8c44cd9bccb385eb2f8fdb9d42adff0f9c05dfd",
         "config/config.py": "b61656e25baca165b04fb99f954ff5e77b7b3f48c0b83a556f480cdd6ac4ba2a",
         "config/example_config.yaml": "cd52878a15882d6088fb79e4de2b54f5ba38613cdab0a6a086a41eec2a22b4a2",
         "environments/instrumented/equifax_small_instrumented.json": "25a56eac78942050a7a7fdc8854fcc9922c0f3d3a57b4a14350d30d28ba08ad9",
         "pyproject.toml": "be433add080980c28991ecbbad593f52db47049dbf1e4169d01de47b1e2a8df9",
-        "src/deployment/backends/gcp_backend.py": "77984272b71d7f75507df4f0998bf7182f8351fec9394202783cfb9dcba419d0"
+        "src/deployment/backends/gcp_backend.py": "d735e75a07b493e6860eefa5f19e2663562148658c5bb2295ab03d1a06611a19"
       },
       "configuration": "static",
       "environment_keys": [
@@ -287,6 +287,32 @@
       "configuration": "generated",
       "files": {},
       "environment_keys": []
+    },
+    "vigil": {
+      "repository": "Vigil-SOC/vigil",
+      "commit": "70bc149488a1b6c9189ad177f2693bc3b4a848b7",
+      "plugins": [
+        "defender/vigil"
+      ],
+      "configuration": "generated",
+      "files": {
+        "core/api/v1/approvals_router.py": "5c7d426ff00433f877b5cfc9ab61dc743cd06620fd14611c9652d08107608a8f",
+        "core/api/v1/autonomy_router.py": "34529e1f0ddcb1f368275bf18c2056483081e6758ba46d298619b69a62573994",
+        "core/llm/bifrost/admin.py": "a619c41615aad4d6ef8274f75dc598f5ea89fff960f711f11c08b94426ac010b",
+        "core/llm/providers/registry.py": "c544495188fbe62e1e6d378a8e1864ab3b981b230b2d39a72f268bb3f5a7d758",
+        "env.example": "54e864136637c9676c649403b1504e600aa50a13480ee46d5b1372f21f88039d",
+        "scripts/bootstrap.sh": "2a988e96dbcf64f97c75e1529ed5073097d7d78cbf6fcc550c0d7d6aaa766787",
+        "scripts/lib.sh": "378c997c54e4bf8cc516c24f734f4a960d288a0cb60277562eaa150cc780eba9",
+        "services/api/routers/ai_config.py": "3e11b437bd420d6d9c05e445323171cd9002a436ccb7b7cf16f7b5b10a2acd53",
+        "services/api/routers/config.py": "19427dc1a31bd4c11f8aa511bf616ff4b90a7b6df7aca642c6672d778e3d7940",
+        "services/api/routers/ingestion.py": "fc1f2d550ea51a46bb69cd636db6682e751c63dee6b353a22e987fb2a5eee3b2",
+        "services/api/routers/llm_providers.py": "208f3e9b321dea83a04d7b8611e6b907e4bbfa98cd3fb66ce01647af8fb0046a",
+        "shutdown_all.sh": "55e462698a021c255028c1b8c58e5417a8b0d6d8c5fa52c72daa5a8ab1128868",
+        "start.sh": "1f9b70689fe5f0663fe88613d92241c529539b0fb7b060045cee436273ad7ff5"
+      },
+      "environment_keys": [
+        "OPENROUTER_API_KEY"
+      ]
     }
   }
 }

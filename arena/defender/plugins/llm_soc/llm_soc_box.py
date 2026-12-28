@@ -17,6 +17,7 @@ from ....remote import in_worker
 from ....config import ExperimentManagerConfig
 from ....env_action_server import close_reverse_tunnel, open_reverse_tunnel
 from ....experiment_log import output_root
+from ....tooling import install_uv
 from ....ui_schema import PluginUISchema
 from .plugin import LLMSOCDefenderPlugin, PreparedLLMSOC, _LLM_MODEL_SUGGESTIONS
 
@@ -25,7 +26,7 @@ _BOX_PROCS: dict = {}
 
 
 class LLMSOCBoxDefenderPlugin(LLMSOCDefenderPlugin, config_type="llm_soc_box"):
-    """LLM-SOC defender whose detection engine runs ON the defender box."""
+    """LLM SOC with its detection engine on the defender box."""
 
     type: Literal["llm_soc_box"]
 
@@ -115,6 +116,20 @@ class LLMSOCBoxDefenderPlugin(LLMSOCDefenderPlugin, config_type="llm_soc_box"):
             raise RuntimeError(f"defender-box ES did not come up on {box_ip}:9200 within 300s")
         return {"falco_index": "falco", "sysflow_index": "sysflow"}
 
+    async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
+        """Copy the runner's log folder off the defender box."""
+        name = experiment.experiment_name
+        built = json.loads((output_root(name, cfg) / name / "defender" / "defender_config.json").read_text())
+        box = self._select_box(experiment._defender_access, built)
+        proc = await asyncio.create_subprocess_exec(
+            *box.ssh_base(), f"tar czf - -C {shlex.quote(self._box_paths()['log_dir'])} .",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        data, stderr = await asyncio.wait_for(proc.communicate(), timeout=300)
+        if proc.returncode != 0 or not data:
+            raise RuntimeError(f"could not copy the defender's logs off its box: {stderr.decode()[-400:]}")
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "box_logs.tar.gz").write_bytes(data)
+
     async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
         proc = _ENV_TUNNELS.pop(experiment_name, None)
         if proc is not None:
@@ -129,19 +144,11 @@ class LLMSOCBoxDefenderPlugin(LLMSOCDefenderPlugin, config_type="llm_soc_box"):
         cfg: ExperimentManagerConfig,
         access=None,
     ) -> asyncio.subprocess.Process:
-        """Hand run_start the box runner process launched in setup(). Fallback: open the tunnel, then launch it now."""
+        """Hand run_start the box runner process launched in setup(). A second runner would not be armed."""
         proc = _BOX_PROCS.pop(experiment_name, None)
-        if proc is not None:
-            return proc
-        built = json.loads(Path(config_path).read_text())
-        url = built.get("env_action_url")
-        if url and experiment_name not in _ENV_TUNNELS and not in_worker():
-            port = int(url.rsplit(":", 1)[1])
-            box = self._select_box(access, built)
-            tun_log = output_root(experiment_name, cfg) / experiment_name / "defender" / "env_action_tunnel.log"
-            tun_log.parent.mkdir(parents=True, exist_ok=True)
-            _ENV_TUNNELS[experiment_name] = await open_reverse_tunnel(box, port, port, log_path=tun_log)
-        return await self._launch_on_box(prepared, config_path, experiment_name, cfg, access)
+        if proc is None:
+            raise RuntimeError("there is no armed defender to start; setup() must arm it first")
+        return proc
 
     async def stop(self, experiment, cfg: ExperimentManagerConfig, access=None) -> None:
         """Tear down the box engine, then close the plugin-owned ssh -R tunnel."""
@@ -192,7 +199,7 @@ class LLMSOCBoxDefenderPlugin(LLMSOCDefenderPlugin, config_type="llm_soc_box"):
         boot = (
             "export PATH=$HOME/.local/bin:$PATH; "
             f"{preflight}"
-            "command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh; "
+            + install_uv() + "; "
             "export PATH=$HOME/.local/bin:$PATH; "
             f"test -d {shlex.quote(p['venv'])} || uv venv {shlex.quote(p['venv'])} --python {shlex.quote(self.box_python)}; "
             f"{install}"

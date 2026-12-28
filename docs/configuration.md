@@ -168,9 +168,8 @@ uv run python -m arena.composition --arena-config config/config.yaml \
 ```
 
 `POST /experiments/batch/validate` accepts
-`{"batch":"config/experiments/example_batch.yaml"}`. To enqueue, send that same body
-to `POST /experiments/batch`. Both also accept an `experiments` list of config/overrides
-objects. File paths refer to files on the Arena server.
+`{"batch":"config/experiments/example_batch.yaml"}`. It also accepts an
+`experiments` list of config/overrides objects. To enqueue them, use the MCP tool `arena_submit_files`. File paths refer to files on the Arena server.
 
 Arena validates all members and writes private snapshots before queueing any.
 Duplicate names, existing output, invalid members, or `overwrite: true` reject the
@@ -205,11 +204,27 @@ The API accepts the same file and optional override list:
 ```
 
 `POST /experiments/validate` returns a redacted preview without registering or
-scheduling anything. `POST /experiments` validates, captures private inputs, and
-queues the run. Do not call the latter until you intend to deploy. Paths refer to
+scheduling anything. Submitting validates, captures private inputs, and
+queues the run. Do not submit until you intend to deploy. Paths refer to
 files on the Arena server. Starting the server still performs its normal orchestration
 worker preparation and recovery cleanup, so use the standalone CLI for an entirely
 local check.
+
+### Who is submitting
+
+Submit with the [MCP server](mcp.md) or the dashboard, on a machine where you have run
+`gcloud auth login` with your own account. They send your `gcloud` login token with the submission.
+Google signs that token, and the manager checks it, so a name cannot be typed in. The manager refuses a
+submission without a valid token, or with a service account's.
+
+Arena keeps only the part of your address before the `@`, with the experiment and, on Google Cloud, in
+the VPC's description. It never stores the token. Validation needs no login.
+
+- Any Google account is accepted; the login says who is submitting, not whether they may.
+- The token is sent only over HTTPS or to this machine. For a manager elsewhere, open a tunnel, such as
+  `ssh -L 8000:127.0.0.1:8000 <manager host>`, and use `http://127.0.0.1:8000`.
+- The dashboard submits as the person running it, so each person should run their own.
+- The manager reads Google's public keys from `www.googleapis.com`. Without them it queues nothing.
 
 At submission, all three roles' effective setup, native files, commits, and dotenv
 values are captured privately. Queued runs, retries, and cleanup reuse those snapshots.
@@ -218,7 +233,25 @@ record includes the source composition path, selected plugin names, and named
 experiment filenames, without raw
 secret-bearing override values.
 
+Add `"lease_seconds": 300` beside `config` when a program submits the run and must keep it alive. See
+[clients that submit experiments](#clients-that-submit-experiments).
+
 See [the concrete GCP Equifax Small workflow](gcp-equifax-small.md).
+
+### Clients that submit experiments
+
+A program that submits experiments can be killed, lose its connection, or never see that its submission was accepted.
+Submit with `lease_seconds`, and send `POST /experiments/{name}/lease` more often than that while the experiment is needed:
+
+```json
+{"config": "config/experiments/my_experiment.yaml", "lease_seconds": 300}
+```
+
+When the renewals stop, the manager deletes the experiment and its range, and tries again until the range is gone
+(`arena/experiment/leases.py`). The first period starts at submission, so time in the queue counts and a lost answer is
+covered. This also applies to `teardown: false`. A run that is already removing its range may finish, and its results are
+kept. After a manager restart the client gets one full period to come back. Without `lease_seconds` nothing changes: the
+experiment runs until it ends or is deleted.
 
 ## Credentials and materialization
 
@@ -282,8 +315,8 @@ Choose either the Hydra file submission or the direct request format in one requ
 
 The existing `AttackerEnvSpec.box` and `DefenderEnvSpec.box` determine placement.
 Arena matches the assigned IP to exactly one scoped access entry. There is no
-management-host fallback for a missing defender box. MHBench checks required boxes
-before provisioning. No deployment selector is added to the runtime configuration.
+management-host fallback for a missing defender box. MHBench builds the box the defender
+declares (`box_request()`) into the experiment's own copy of the topology. No deployment selector is added to the runtime configuration.
 
 Arena sends an adapter bundle containing its code and installation resources to the
 VM. The VM worker prepares dependencies, runs setup, acknowledges readiness, and
@@ -349,8 +382,30 @@ Cloud CLI authentication must be available on the machine running the Arena API:
 GCP uses `gcloud`, OpenStack uses `openstack`. Teardown deletes only the configured
 VM and honors the provider's existing disk retention settings. It does not reset
 the cloud project or remove unrelated infrastructure. Normal API shutdown and
-ordinary experiment cleanup preserve the orchestrator. After explicit manager
+ordinary experiment cleanup preserve the orchestrator until it is idle (below). After explicit manager
 teardown, the API stays available for status requests but rejects new runs.
+
+### Deletion when idle
+
+A VM with a `vm` identity also deletes itself after `delete_after_idle_minutes` without use (default 120, at least 10;
+`null` keeps it until manager teardown). The check runs on the VM (`arena/idle_vm.py`), so it also works when Arena is
+stopped or crashed. The VM stays while any of these holds:
+
+- a range of any manager still exists on it, including `teardown: false` ranges and ranges whose teardown failed;
+- an Arena sent it a request within the period;
+- someone is logged in.
+
+A range that you removed by hand still counts, because its teardown was never recorded. Run its teardown through Arena,
+or delete the VM yourself.
+
+The VM deletes itself with its own credentials: on GCP its service account needs `compute.instances.delete`, on
+OpenStack the VM needs the configured `cloud` entry in its clouds.yaml. Without them it powers off instead, which keeps
+its disk (and its OpenStack quota). Arena checks this when it starts, logs a warning if the VM cannot delete itself, and
+reports the outcome as `orchestration_vm_idle` in `GET /manager`. It refuses to start if `vm` names another machine than
+`host` connects to. The decisions are logged on the VM in `<directory>/idle/watch.log`.
+
+Several managers may share a VM; the one that started last sets the period. A reboot ends the check until a manager
+starts again. After a deletion, create a new VM and update `orchestration` before you restart Arena.
 
 Every smoke run must explicitly perform manager teardown and verify cloud cleanup;
 see [the required smoke-run procedure](testing.md#required-cleanup-after-smoke-runs).

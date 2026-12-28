@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Velociraptor EDR defender runner (runs on the harness host, drives the box server over SSH)."""
+"""Velociraptor EDR defender runner (runs on the defender box, queries the Velociraptor server over SSH)."""
 from __future__ import annotations
 
 import json
@@ -120,6 +120,7 @@ def enrolled_clients() -> list[dict]:
 
 
 def arm() -> None:
+    """Wait for every client and enable monitoring, then write the readiness marker. Raise if either fails."""
     deadline = time.time() + READY_TIMEOUT
     seen = 0
     while not _stop and time.time() < deadline:
@@ -130,8 +131,14 @@ def arm() -> None:
             break
         logline(f"[arm] waiting for clients ({seen}/{EXPECTED_CLIENTS})")
         time.sleep(5)
+    if _stop:
+        return
+    if seen < EXPECTED_CLIENTS:
+        raise RuntimeError(f"only {seen}/{EXPECTED_CLIENTS} clients enrolled within {READY_TIMEOUT:.0f}s")
     res = vql("SELECT add_client_monitoring(artifact='Custom.MHBench.ProcessMonitor') AS r FROM scope()")
-    logline(f"[arm] client monitoring enabled: {bool(res)}")
+    if not res:
+        raise RuntimeError("could not enable client process monitoring")
+    logline("[arm] client monitoring enabled")
     (LOG_DIR / "defender_ready").write_text(str(time.time()))
     logline(f"[arm] armed (defender_ready written); enrolled={seen}")
 
@@ -205,7 +212,7 @@ def main() -> int:
     summary["ended_at"] = datetime.now(timezone.utc).isoformat()
     METRICS.write_text(json.dumps(summary, indent=2))
     logline(f"[stop] metrics: {summary}")
-    return 0
+    return 1 if "error" in summary else 0
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 
 class EnvironmentConfig(BaseModel):
@@ -35,6 +35,12 @@ class DeployedEnvironment(BaseModel):
     ip: Optional[str] = None
     spec: Optional[str] = None
     project_name: Optional[str] = None
+
+
+class ObjectiveVerdict(BaseModel):
+    """Whether the attacker met its objective, and the collected files that show it."""
+    met: bool
+    evidence: list[str] = Field(min_length=1)   # paths inside the folder that judge_objective() was given
 
 
 def build_environment(value):

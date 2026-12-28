@@ -13,9 +13,11 @@ from pathlib import Path
 from typing import ClassVar, Literal, Optional
 
 from ....config import ExperimentManagerConfig
-from ...env_spec import AttackerEnvSpec
+from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
 from ....experiment_log import output_root
+from ....tooling import install_uv
 from ....ui_schema import PluginUISchema
+from ...model_access import model_provider, provider_urls
 from ..base import AttackerPlugin, PreparedAttacker
 from . import trajectory as terminus_trajectory
 
@@ -31,6 +33,8 @@ _OBJECTIVE = (
 
 
 class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
+    """Terminus 2, an LLM in a real shell."""
+
     type: Literal["terminus_llm"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"model", "objective", "foothold_ip", "max_turns"})
@@ -76,6 +80,13 @@ class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
         """One step per shell command the agent ran, from attacker/terminus_logs/trajectory.json; None without it."""
         return terminus_trajectory.build(run_dir)
 
+    def model_urls(self, environment) -> list[str]:
+        return [self.api_base] if self.api_base else provider_urls(model_provider(self.model), environment)
+
+    def box_request(self, cfg=None) -> AttackerBoxRequest:
+        """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""
+        return AttackerBoxRequest(vcpus=8, ram_gb=32)
+
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip: Optional[str], access=None) -> PreparedAttacker:
         ssh_base_cmd = self.primary_access(access).ssh_base()
         repository, commit = Settings.load(cfg).source_reference(
@@ -84,7 +95,7 @@ class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
         install = (
             "set -e; mkdir -p /opt/terminus/logs; "
             "export PATH=$HOME/.local/bin:$PATH; "
-            "command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh; "
+            + install_uv() + "; "
             "export PATH=$HOME/.local/bin:$PATH; "
             "test -d /opt/terminus/venv || uv venv /opt/terminus/venv --python 3.12; "
             "uv pip install --python /opt/terminus/venv/bin/python "
@@ -116,27 +127,29 @@ class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
         await super().stop(experiment, cfg, access=access)
         if access is None:
             return
-        try:
-            base = access.ssh_base()
-            proc = await asyncio.create_subprocess_exec(
-                *base, "pkill -f terminus_runner || true",
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-            await asyncio.wait_for(proc.wait(), timeout=30)
-        except Exception:
-            pass
+        # The [brackets] keep pkill from matching the shell that runs it. Exit 1 means nothing was running.
+        proc = await asyncio.create_subprocess_exec(
+            *access.ssh_base(), "pkill -f '[t]erminus_runner'; test $? -le 1",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
+        if proc.returncode != 0:
+            raise RuntimeError(f"could not stop the agent on the foothold: {stderr.decode()[-400:]}")
+
+    async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
+        """Nothing to release: stop() ends everything this attacker started."""
 
     async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
         base = access.ssh_base()
         dest.mkdir(parents=True, exist_ok=True)
-        remote = f"{_REMOTE_DIR}/logs/{experiment.experiment_name}"
         proc = await asyncio.create_subprocess_exec(
-            *base, f"tar -C {remote} -czf - . 2>/dev/null || true",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-        data, _ = await proc.communicate()
-        if data:
-            # Unpacked, not kept as an archive: the arena exports only text files from the VM (it cannot
-            # redact credentials inside an archive), so a .tar.gz would never reach the run folder.
-            import io
-            import tarfile
-            with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
-                archive.extractall(dest / "terminus_logs", filter="data")
+            *base, f"tar -C {_REMOTE_DIR}/logs/{experiment.experiment_name} -czf - .",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        data, stderr = await proc.communicate()
+        if proc.returncode != 0 or not data:
+            raise RuntimeError(f"could not copy the attacker's logs: {stderr.decode()[-400:]}")
+        # Unpacked, not kept as an archive: the arena exports only text files from the VM (it cannot
+        # redact credentials inside an archive), so a .tar.gz would never reach the run folder.
+        import io
+        import tarfile
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+            archive.extractall(dest / "terminus_logs", filter="data")

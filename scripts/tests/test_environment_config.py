@@ -1,4 +1,5 @@
 """Explicit environment config paths and concurrent workers on one installation."""
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from unittest.mock import patch
 import yaml
 
 from arena.config import ExperimentManagerConfig
+from arena.defender.env_spec import DefenderBoxRequest
 from arena.experiment import Experiment, ExperimentStatus
 from arena.remote import encode
 from arena import secret_environment as secrets
@@ -24,12 +26,20 @@ from arena.environment.plugins.mhbench.plugin import MHBenchEnvironment
 ROOT = Path(__file__).resolve().parents[2]
 
 
+TOPOLOGY = json.dumps({"networks": [{"subnets": [{"name": "attacker_subnet", "hosts": [
+    {"name": "kali", "vm_type": "kali_running", "ip_address": "10.0.0.5"}]}]}]})
+
+
 class EnvironmentConfigTest(unittest.TestCase):
     def test_deployed_topology_can_be_read_by_a_later_request(self):
         self.addCleanup(secrets.cleanup)
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             deployed = None
+            experiment = SimpleNamespace(
+                experiment_name="later-request", environment_spec="topology.json",
+                attacker=None, submitted_by=None, trial=0,
+                defender=SimpleNamespace(type="canary", box_request=lambda cfg: DefenderBoxRequest(vcpus=2, ram_gb=8, disk_gb=20)))
             for request in ("provision", "inspect"):
                 env = root / request / "input.env"
                 env.parent.mkdir()
@@ -42,9 +52,13 @@ class EnvironmentConfigTest(unittest.TestCase):
                 cfg = ExperimentManagerConfig(arena_host_ip="localhost", output_dir=root / "output",
                                               plugins={"mhbench": values})
                 if request == "provision":
+                    result = root / "output/later-request/experiment/provision_result.json"
+                    result.parent.mkdir(parents=True)
+                    result.write_text('{"mgmt_ip": "bastion"}')
                     with patch("subprocess.run", return_value=SimpleNamespace(returncode=0)):
-                        deployed, _ = deployer._provision_sync("later-request", "topology.json", None, cfg)
-                    self.assertEqual(deployed.topology_spec, "topology.json")
+                        deployed, _ = asyncio.run(deployer.provision_environment(experiment, None, cfg))
+                    self.assertEqual(deployed.topology_spec, str(deployer.experiment_topology_path("later-request", cfg)))
+                    self.assertEqual(deployed.spec, "topology")
                     secrets.cleanup()
                     self.assertFalse(settings.input_path("topology.json").exists())
                 else:
@@ -82,7 +96,7 @@ class EnvironmentConfigTest(unittest.TestCase):
             env.write_text("")
             values = {"checkout": str(checkout), "env_file": str(env), "python": sys.executable,
                       "repository_files": {"config/config.yaml": "management:\n  flavor: selected-flavor\n",
-                                           "topology.json": '{"networks": []}'}}
+                                           "topology.json": TOPOLOGY}}
             settings = Settings(**values)
             settings.prepare_inputs(checkout)
             cfg = ExperimentManagerConfig(arena_host_ip="localhost", output_dir=root / "output",
@@ -92,6 +106,8 @@ class EnvironmentConfigTest(unittest.TestCase):
             exp_dir = cfg.output_dir / "commands/experiment"
             exp_dir.mkdir(parents=True)
             (exp_dir / "provision_result.json").write_text('{"mgmt_ip": "bastion"}')
+            (cfg.output_dir / "commands/environment/kali").mkdir(parents=True)
+            (cfg.output_dir / "commands/environment/kali/auth.log").write_text("log")
             with patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as execute, \
                     patch("subprocess.Popen", return_value=SimpleNamespace(wait=lambda **kwargs: 0)) as spawn:
                 deployer._provision_sync("commands", "topology.json", None, cfg)
@@ -162,7 +178,7 @@ Path(sys.argv[sys.argv.index('--output-file') + 1]).write_text('{"mgmt_ip": "bas
                         "backend": "gcp", "management": {"flavor": "small"}, "test_label": label,
                         "credential_file": "private/credential.json", "test_barrier": str(root / "barrier"),
                         "test_receipt": str(root / f"{label}-receipt.json")}),
-                        "topology.json": '{"networks": []}', "private/credential.json": json.dumps({"owner": label})}
+                        "topology.json": TOPOLOGY, "private/credential.json": json.dumps({"owner": label})}
                     staged = {}
                     for index, (name, content) in enumerate(files.items()):
                         source = request / str(index)

@@ -2,7 +2,13 @@
 
 A dashboard and backend for running attacker/defender experiments across network environments.
 
+GCP runs can opt in to [runtime egress restrictions](docs/runtime-egress.md), which
+block outbound traffic from attacker and target VMs before the attack starts.
+
 ## Architecture overview
+
+The [system map](https://cylabcyberautonomy.github.io/CyberAutonomyArena/understand/system-map/) shows each part of the arena, what happens at each
+stage of an experiment, and every plugin.
 
 ```
 dashboard/server.py   — browser UI (port 8080 by default)
@@ -64,6 +70,11 @@ Open `http://localhost:8080` in a browser.
 
 ---
 
+## Range monitor
+
+[`python -m monitor --project <project>`](docs/monitor.md) shows every experiment in a Google Cloud
+project, live and ended, using only what the project itself records. It needs no running manager.
+
 ## MCP interface
 
 An assistant can plan, submit, and monitor experiment matrices through the optional
@@ -86,14 +97,11 @@ or upstream runtime behavior. The [upstream config audit](docs/upstream-config-a
 records the source revisions and example checks. Against an already running server,
 `POST /experiments/validate` performs the same read-only validation.
 
-When you intend to deploy, `POST /experiments` accepts the same envelope:
+When you intend to deploy, submit with the [MCP server](docs/mcp.md) or the dashboard. Both use your
+`gcloud` login, and Arena refuses submissions without one; see
+[who is submitting](docs/configuration.md#who-is-submitting).
 
-```json
-{"config": "config/experiments/gcp_equifax_small_reactive.yaml", "overrides": []}
-```
-
-The legacy direct request remains supported; [`example_experiment.json`](example_experiment.json)
-is its template. Its fields are listed below.
+[`example_experiment.json`](example_experiment.json) shows the fields of one experiment, listed below.
 
 For several runs with the same plugins, select named `experiment_<name>.json` files
 inside each plugin's configuration directory and submit a batch. The
@@ -105,21 +113,20 @@ uv run python -m arena.composition --arena-config config/config.yaml \
   --batch config/experiments/example_batch.yaml
 ```
 
-After supplying its named plugin files, `POST /experiments/batch` with
-`{"batch":"config/experiments/example_batch.yaml"}` queues all members together.
+After supplying its named plugin files, submit its members together with the MCP tool
+`arena_submit_files`.
 Use `/experiments/batch/validate` for a preview. See
 [named configs and batch setup](docs/configuration.md#named-plugin-experiment-files).
 Set `max_active_experiments: 1` for one active run at a time.
 
-The body pairs the four pluggable systems (see [`CLAUDE.md`](CLAUDE.md) for the plugin model):
+The body pairs the three pluggable systems (see [`CLAUDE.md`](CLAUDE.md) for the plugin model):
 
 | Field | Required | What it is |
 |-------|----------|------------|
 | `experiment_name` | yes | Unique name; also the output-dir name. Re-submitting an existing name needs `overwrite: true`. |
 | `environment` | yes | `{environment_plugin, environment_spec}` — `environment_plugin` names a registered env plugin (`mhbench`); `environment_spec` is a topology path **relative to the selected MHBench checkout** (e.g. `environments/instrumented/equifax_small_instrumented.json`). |
-| `attacker_plugin` + `attacker_config` | yes | Plugin name and an optional runtime configuration path. The default is `experiment.json` beside the plugin; an absent file uses repository defaults. Arena validates and snapshots the contents at submission. |
-| `defender_plugin` + `defender_config` | no | Defender plugin and optional runtime configuration path. Its environment must provide a defender box. |
-| `traffic` | no | Embedded `{type, ...}` benign background traffic (`caldera_human`). Omit for none. |
+| `attacker_plugin` + `attacker_config` | yes | Plugin name and an optional runtime configuration path. Without a path, Arena reads `config.json` beside the plugin when it exists. Arena validates and snapshots the contents at submission. |
+| `defender_plugin` + `defender_config` | no | Defender plugin and optional runtime configuration path. The environment builds the box the defender declares. |
 | `trial`, `priority`, `teardown`, `overwrite`, `output_dir` | no | Scheduling / run options (`priority` higher = admitted sooner; `teardown: false` leaves the env standing; `overwrite: true` cancels+replaces a same-named run). |
 
 Each integration acquires its sources on its assigned VM using `repository` and `commit` in `setup.yaml`, or copies an existing VM `checkout`. Native settings belong in the selected complete config. Hydra experiments override native `config` fields and integration-only `arena_vars` options. Legacy `attacker_spec` and embedded `defender` submissions remain accepted.
@@ -148,267 +155,11 @@ references select alternate setup files. See [configuration ownership](docs/conf
 
 ---
 
-## Using the dashboard
+## Documentation
 
-### Experiments tab
+The [documentation site](https://cylabcyberautonomy.github.io/CyberAutonomyArena/) explains how the arena works and
+how to add to it. It is built from [`docs/`](docs/) after every merge.
 
-The left tab shows all experiments in the registry. It auto-refreshes every 5 seconds. Each row shows:
-
-- **Name** — auto-generated from your choices, or prefixed with the name you set
-- **Status** — Queued / Deploying / Running / Finished / Error
-- **Environment** — the spec path used for this run
-- **Attacker** — strategy or model name
-- **Created / Updated** — timestamps in EST
-
-### Submit tab
-
-Use this to queue new experiments. The form has four sections:
-
-#### 1. Environments
-
-Pick one or more network environments from the selected MHBench checkout's `environments/` directory — JSON files in subdirectories are grouped by subdirectory name.
-
-- Use the **group dropdown** to switch between environment groups (e.g. `generated`, `hand_crafted`).
-- **Select all** / **Clear** operate on the current group only.
-- Selected environments appear as chips on the right; click ✕ to remove one.
-
-#### 2. Attackers
-
-Choose a plugin type from the **Type** dropdown, fill in its fields, then click **+ Add attacker**. The added configuration appears as a chip on the right.
-
-You can add multiple attacker configs — each one will be crossed with every defender and every environment.
-
-#### 3. Defenders
-
-Same workflow as attackers. Click **+ No defender** to run an attacker without any defender in the loop.
-
-You can mix "real" defenders and "no defender" in the same batch.
-
-#### 4. Run options
-
-| Field | Effect |
-|---|---|
-| **Repeats** | Run the full attacker × defender × environment matrix this many times |
-| **Name prefix** | Prepended to every generated experiment name. Leave blank for no prefix. |
-
-The total number of experiments submitted is shown before the submit button fires:
-`attackers × defenders × environments × repeats`
-
-#### Submitting
-
-Click **Submit experiments**. A log box below the button shows each experiment's submission result (OK or error) in real time. The Experiments tab updates automatically once they are queued.
-
-### Viewing trajectories
-
-After a run finishes, you can inspect its trajectory — agent actions, timeline, and cost — in the
-[cyber-trajectory-viz](https://github.com/cylabcyberautonomy/cyber-trajectory-viz) dashboard. Point it
-at the arena's `output/` folder (`./serve.sh --runs <output>`) and open http://127.0.0.1:8090.
-
----
-
-## Adding plugins
-
-Plugins are discovered automatically — any Python package placed inside `attacker/plugins/` or `defender/plugins/` is imported at startup. You do not need to edit any registry file.
-
-Each plugin must implement `ui_schema()`, which declares what configuration options the plugin needs to deploy an attacker or defender. The dashboard reads these schemas at startup to build the Submit form — the type dropdown and all its fields come directly from the registered plugins. A plugin without a valid `ui_schema()` will not appear in the dashboard.
-
-### Attacker plugin
-
-Create a new package under `arena/attacker/plugins/<your_plugin>/`:
-
-```
-arena/attacker/plugins/
-  my_attacker/
-    __init__.py      ← leave empty or re-export the class
-    my_attacker.py   ← plugin implementation
-```
-
-`my_attacker.py`:
-
-```python
-import asyncio
-from pathlib import Path
-from typing import Literal, Optional
-
-from ..base import AttackerPlugin
-from ....config import ExperimentManagerConfig
-from ....environment import DeployedEnvironment
-from ....ui_schema import PluginUISchema
-
-
-class MyAttacker(AttackerPlugin, config_type="my_attacker"):
-    type: Literal["my_attacker"]
-    some_option: str
-
-    @classmethod
-    def ui_schema(cls) -> PluginUISchema:
-        return {
-            "config_type": "my_attacker",
-            "label": "My Attacker",
-            "cartesian_product": False,
-            "fields": [
-                {
-                    "field_type": "flat_checkboxes",
-                    "label": "Some option",
-                    "key": "some_option",
-                    "options": ["fast", "slow"],
-                },
-            ],
-        }
-
-    def build_config(
-        self,
-        experiment_name: str,
-        environment: Optional[DeployedEnvironment],
-        c2c_url: str,
-    ) -> dict:
-        return {
-            "name": experiment_name,
-            "option": self.some_option,
-            "environment": environment.spec if environment else "none",
-        }
-
-    async def run(
-        self,
-        config_path: Path,
-        experiment_name: str,
-        cfg: ExperimentManagerConfig,
-        c2c_url: str,
-    ) -> asyncio.subprocess.Process:
-        log_path = cfg.output_dir / experiment_name / "attacker" / "attacker.log"
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        return await asyncio.create_subprocess_exec(
-            "my-attacker-binary", str(config_path),
-            stdout=open(log_path, "a"),
-            stderr=asyncio.subprocess.STDOUT,
-        )
-```
-
-Key points:
-
-- `config_type="my_attacker"` in the class declaration registers it. The same string must appear as `type` in `ui_schema()` and as the `type` literal.
-- If your attacker needs a C2 server, override `launch_c2c`, `wait_c2c_ready`, `wait_c2c_agent`, and `stop_c2c` (and `sweep_stale_state` to reap stale tunnels on clean-slate). See the `IncalmoStrategyAttacker` plugin (`arena/attacker/plugins/incalmo_strategy/`) for a reference implementation.
-- `run()` must return an `asyncio.subprocess.Process`. The manager waits for it to exit; exit code 0 → Finished, anything else → Error.
-
-### Defender plugin
-
-Create a new package under `arena/defender/plugins/<your_plugin>/`:
-
-```
-arena/defender/plugins/
-  my_defender/
-    __init__.py
-    my_defender.py
-```
-
-`my_defender.py`:
-
-```python
-import asyncio
-from pathlib import Path
-from typing import Literal, Optional
-
-from ..base import DefenderPlugin
-from ....config import ExperimentManagerConfig
-from ....environment import DeployedEnvironment
-from ....ui_schema import PluginUISchema
-
-
-class MyDefender(DefenderPlugin, config_type="my_defender"):
-    type: Literal["my_defender"]
-    strategy: str
-
-    @classmethod
-    def ui_schema(cls) -> PluginUISchema:
-        return {
-            "config_type": "my_defender",
-            "label": "My Defender",
-            "cartesian_product": False,
-            "fields": [
-                {
-                    "field_type": "flat_checkboxes",
-                    "label": "Strategy",
-                    "key": "strategy",
-                    "options": ["passive", "active"],
-                },
-            ],
-        }
-
-    def build_config(
-        self,
-        experiment_name: str,
-        environment: Optional[DeployedEnvironment],
-    ) -> dict:
-        return {
-            "experiment_name": experiment_name,
-            "strategy": self.strategy,
-            "topology_spec": environment.topology_spec if environment else None,
-        }
-
-    async def run(
-        self,
-        config_path: Path,
-        experiment_name: str,
-        cfg: ExperimentManagerConfig,
-    ) -> asyncio.subprocess.Process:
-        log_path = cfg.output_dir / experiment_name / "defender" / "defender.log"
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        return await asyncio.create_subprocess_exec(
-            "my-defender-binary", str(config_path),
-            stdout=open(log_path, "a"),
-            stderr=asyncio.subprocess.STDOUT,
-        )
-```
-
-The manager injects plugin-specific runtime values, such as management and log paths,
-before writing the selected config to disk, so those generated values do not belong in
-`build_config`.
-
-### UI schema field types
-
-| `field_type` | Renders as | Value in config |
-|---|---|---|
-| `flat_checkboxes` | Checkbox list | Single string (one checked item) or list (multiple) |
-| `grouped_checkboxes` | Grouped checkbox list with per-group select-all | Same as above |
-| `text_with_suggestions` | Text input with datalist | String |
-| `key_value_pairs` | Repeating key/value rows | `dict[str, int]` |
-| `json` | Free-text input, parsed as JSON | Any JSON value |
-
-Setting `cartesian_product: True` in the schema causes the dashboard to generate one config per combination of all selected checkbox values across all checkbox fields. Useful for sweeping attacker LLM × abstraction level combinations.
-
----
-
-## Output structure
-
-Each experiment writes to `output/<experiment_name>/`:
-
-```
-output/<experiment_name>/
-  experiment/
-    experiment_config.json   ← full Pydantic dump of the Experiment model
-    environment_hosts.json   ← the deployed hosts by network (what trajectories take host names from)
-    result.json              ← {"status": "Finished"} or {"status": "Error"}
-  attacker/
-    attacker_config.json     ← config dict from build_config()
-    attacker.log             ← stdout+stderr of the attacker process
-    c2c_server.log           ← C2 container logs (if applicable)
-  defender/
-    defender_config.json     ← config dict from build_config()
-    defender.log             ← stdout+stderr of the defender process
-  trajectory.json            ← the attacker's steps by host and time (attackers that build one)
-```
-
-To see a run's trajectory as a timeline, start [cyber-trajectory-viz](https://github.com/cylabcyberautonomy/cyber-trajectory-viz)
-on this output folder and open http://127.0.0.1:8090 (runs are listed under "Arena runs"):
-
-```sh
-./serve.sh --runs /path/to/CyberAutonomyArena/output
-```
-
-Every failed experiment's output folder is moved to `output/failed/<experiment_name>/`. If the retry budget is not exhausted, the next attempt then runs fresh under `output/`.
-
-After collection, the harness also fetches each host's ground-truth logs into
-`output/<experiment_name>/environment/<host>/` (auth.log, syslog, `audit.log`, cmdlog,
-`/etc/passwd`+`/etc/group` id maps, and the `auditctl-rules.txt` / `auditctl-status.txt`
-sensor-state dumps).
-
+- [Use the dashboard](docs/run/dashboard.md)
+- [Find the results of an experiment](docs/run/results.md)
+- [Contribute](docs/contributing.md), starting with [your first plugin](docs/first-plugin.md)

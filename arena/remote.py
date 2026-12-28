@@ -19,6 +19,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from .orchestration import OrchestrationVM
+from .tooling import install_uv
 
 
 class SSHHost(BaseModel):
@@ -64,7 +65,13 @@ def run(host, command: str, content: bytes | None = None, timeout: float = 3600)
         [*host.ssh_base(), command], input=content, capture_output=True, timeout=timeout,
     )
     if result.returncode:
-        raise RuntimeError(f"Remote command failed on {host.host}: {result.stderr.decode(errors='replace')[-2000:]}")
+        hint = ""
+        vm = getattr(host, "vm", None)
+        if result.returncode == 255 and vm is not None and vm.delete_after_idle_minutes is not None:
+            hint = (f"\nThe orchestration VM may be gone: it deletes itself after {vm.delete_after_idle_minutes:g} minutes "
+                    "without use. Create or start one, update orchestration in config.yaml, and restart Arena. "
+                    "Set orchestration.vm.delete_after_idle_minutes to change the time, or to null to keep the VM.")
+        raise RuntimeError(f"Remote command failed on {host.host}: {result.stderr.decode(errors='replace')[-2000:]}{hint}")
     return result.stdout
 
 
@@ -125,7 +132,7 @@ flock 9
 if test -f {quoted}/{marker}; then cat >/dev/null; exit 0; fi
 if test -f {quoted}/.ready-environment; then cat >/dev/null; exit 0; fi
 tar xzf - -C {quoted}
-command -v uv >/dev/null || {{ curl -LsSf https://astral.sh/uv/install.sh | sh >&2; }}
+{install_uv()}
 cd {quoted}
 # A range image may only have Python 3.8. An unconstrained download can select a
 # newer Python than the locked dependencies have wheels for (e.g. 3.15).

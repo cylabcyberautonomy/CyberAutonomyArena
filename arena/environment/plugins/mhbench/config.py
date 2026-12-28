@@ -1,9 +1,10 @@
 from ....plugin_config import PluginRunConfig
 from ....plugin_config import ExternalCodeSettings
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+from ipaddress import IPv4Network
 from ...config import EnvBackendConfig
 from pathlib import Path
-from typing import ClassVar
+from typing import Annotated, ClassVar
 
 
 class Settings(ExternalCodeSettings):
@@ -47,6 +48,10 @@ class Settings(ExternalCodeSettings):
         if cloud:
             backend.os_cloud = cloud
         selected.backend = backend
+        # EnvironmentConfig retains the topology identity, while remote calls receive
+        # this snapshotted Settings object. Preserve validated adapter-only policy here.
+        selected.experiment_defaults = {**selected.experiment_defaults,
+            "runtime_egress": plugin.runtime_egress.model_dump(mode="json") if plugin.runtime_egress else None}
         return plugin, selected
 
     def resolved_files(self):
@@ -129,5 +134,20 @@ def env_backend(cfg):
     return Settings.load(cfg).backend
 
 
+class EgressDestination(BaseModel):
+    """One TCP destination outside the range that the attacker may reach at runtime."""
+    model_config = ConfigDict(extra="forbid")
+    cidr: IPv4Network
+    ports: list[Annotated[int, Field(ge=1, le=65535)]] = Field(min_length=1)
+
+
+class RuntimeEgressPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Empty means the attacker reaches only the range's own subnets.
+    attacker_destinations: list[EgressDestination] = Field(default_factory=list)
+    allow_telemetry: bool = True
+
+
 class RunConfig(PluginRunConfig):
     environment_spec: str
+    runtime_egress: RuntimeEgressPolicy | None = None

@@ -1,11 +1,13 @@
 """Use only scenario-planted lateral credentials; never consume the management key."""
-import hashlib
 import json
 from pathlib import Path
 import shlex
 import subprocess
 import sys
 import time
+
+# The attacker's VM does not know the experiment's name, so both sides use this fixed path.
+MARKER = "/tmp/arena-chain-marker"
 
 
 def ssh_command(host, command):
@@ -15,8 +17,6 @@ def ssh_command(host, command):
 
 def run(config, directory):
     first, second = config["first_host"], config["second_host"]
-    suffix = hashlib.sha256(config["experiment_name"].encode()).hexdigest()[:16]
-    marker = "/tmp/arena-chain-" + suffix
     # Times are epoch seconds: the plugin's trajectory is built from them.
     report = {"started_at": time.time(), "hops": [], "defender_responded": False}
 
@@ -37,11 +37,11 @@ def run(config, directory):
                 raise RuntimeError(f"Missing host/data evidence at {name}")
             report["hops"].append({"host": name, "proof": proof, "at": time.time()})
             print(f"Traversed {name}: {proof}", flush=True)
-        on_second(f"printf '%s' {shlex.quote(config['experiment_name'])} > {marker}")
+        on_second(f"printf '%s' {shlex.quote(config['experiment_name'])} > {MARKER}")
         report["marker_at"] = time.time()
         deadline = time.monotonic() + config["response_timeout_s"]
         while time.monotonic() < deadline:
-            if on_second(f"test -f {marker} && echo present || echo removed") == "removed":
+            if on_second(f"test -f {MARKER} && echo present || echo removed") == "removed":
                 report["defender_responded"] = True
                 report["responded_at"] = time.time()
                 print("Defender removed the chain marker", flush=True)
