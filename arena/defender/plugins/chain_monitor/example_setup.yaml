@@ -1,0 +1,2 @@
+# Copy to setup.yaml. The smoke-test plugin has no upstream repository files.
+repository: https://github.com/cylabcyberautonomy/CyberAutonomyArena.git

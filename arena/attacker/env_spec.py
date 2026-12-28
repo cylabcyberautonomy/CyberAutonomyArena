@@ -31,6 +31,14 @@ class AttackerSubnet(BaseModel):
     perimeter: bool = False
 
 
+class AttackerBoxRequest(BaseModel):
+    """The size an attacker asks for its foothold (AttackerPlugin.box_request()). It names no image or flavor: those
+    are the environment's vocabulary."""
+    vcpus: int = Field(gt=0)                              # minimum vCPUs
+    ram_gb: int = Field(gt=0)                             # minimum RAM
+    disk_gb: Optional[int] = Field(default=None, gt=0)    # root disk size. None: the size of the environment's image
+
+
 class AttackerBox(BaseModel):
     """The box this system runs on. For the attacker, this is the foothold."""
     name: str = "foothold"

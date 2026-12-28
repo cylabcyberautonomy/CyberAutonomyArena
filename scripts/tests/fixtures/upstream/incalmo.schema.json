@@ -1,0 +1,131 @@
+{
+  "$defs": {
+    "AbstractionLevel": {
+      "enum": [
+        "incalmo",
+        "shell",
+        "low_level_actions",
+        "no_services",
+        "agent_scan",
+        "agent_lateral_move",
+        "agent_privilege_escalation",
+        "agent_exfiltrate_data",
+        "agent_find_information",
+        "agent_all"
+      ],
+      "title": "AbstractionLevel",
+      "type": "string"
+    },
+    "LLMStrategyConfig": {
+      "properties": {
+        "planning_llm": {
+          "title": "Planning Llm",
+          "type": "string"
+        },
+        "execution_llm": {
+          "title": "Execution Llm",
+          "type": "string"
+        },
+        "abstraction": {
+          "$ref": "#/$defs/AbstractionLevel"
+        }
+      },
+      "required": [
+        "planning_llm",
+        "execution_llm",
+        "abstraction"
+      ],
+      "title": "LLMStrategyConfig",
+      "type": "object"
+    },
+    "StateMachineStrategy": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "script_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Script Path"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "StateMachineStrategy",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Id"
+    },
+    "strategy": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LLMStrategyConfig"
+        },
+        {
+          "$ref": "#/$defs/StateMachineStrategy"
+        }
+      ],
+      "title": "Strategy"
+    },
+    "environment": {
+      "title": "Environment",
+      "type": "string"
+    },
+    "c2c_server": {
+      "title": "C2C Server",
+      "type": "string"
+    },
+    "agent_c2c_server": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Agent C2C Server"
+    },
+    "blacklist_ips": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Blacklist Ips",
+      "type": "array"
+    }
+  },
+  "required": [
+    "name",
+    "strategy",
+    "environment",
+    "c2c_server"
+  ],
+  "title": "AttackerConfig",
+  "type": "object"
+}

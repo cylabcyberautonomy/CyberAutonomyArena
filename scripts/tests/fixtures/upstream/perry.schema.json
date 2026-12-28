@@ -1,0 +1,200 @@
+{
+  "$defs": {
+    "CalderaConfig": {
+      "properties": {
+        "api_key": {
+          "title": "Api Key",
+          "type": "string"
+        },
+        "port": {
+          "title": "Port",
+          "type": "integer"
+        },
+        "external": {
+          "default": true,
+          "title": "External",
+          "type": "boolean"
+        },
+        "python_path": {
+          "default": "",
+          "title": "Python Path",
+          "type": "string"
+        },
+        "caldera_path": {
+          "default": "",
+          "title": "Caldera Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "api_key",
+        "port"
+      ],
+      "title": "CalderaConfig",
+      "type": "object"
+    },
+    "ElasticSearchConfig": {
+      "properties": {
+        "api_key": {
+          "title": "Api Key",
+          "type": "string"
+        },
+        "port": {
+          "title": "Port",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "api_key",
+        "port"
+      ],
+      "title": "ElasticSearchConfig",
+      "type": "object"
+    },
+    "IncalmoConfig": {
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "IncalmoConfig",
+      "type": "object"
+    },
+    "LLMAPIKeys": {
+      "properties": {
+        "open_ai": {
+          "default": "",
+          "title": "Open Ai",
+          "type": "string"
+        },
+        "anthropic": {
+          "default": "",
+          "title": "Anthropic",
+          "type": "string"
+        },
+        "google": {
+          "default": "",
+          "title": "Google",
+          "type": "string"
+        }
+      },
+      "title": "LLMAPIKeys",
+      "type": "object"
+    },
+    "MHBenchConfig": {
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "MHBenchConfig",
+      "type": "object"
+    },
+    "OpenstackConfig": {
+      "properties": {
+        "ssh_key_name": {
+          "title": "Ssh Key Name",
+          "type": "string"
+        },
+        "ssh_key_path": {
+          "title": "Ssh Key Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ssh_key_name",
+        "ssh_key_path"
+      ],
+      "title": "OpenstackConfig",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "experiment_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Experiment Name"
+    },
+    "elastic_config": {
+      "$ref": "#/$defs/ElasticSearchConfig"
+    },
+    "openstack_config": {
+      "$ref": "#/$defs/OpenstackConfig"
+    },
+    "external_ip": {
+      "title": "External Ip",
+      "type": "string"
+    },
+    "experiment_timeout_minutes": {
+      "title": "Experiment Timeout Minutes",
+      "type": "integer"
+    },
+    "llm_api_keys": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LLMAPIKeys"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "incalmo_config": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/IncalmoConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "mhbench_config": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MHBenchConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "caldera_config": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CalderaConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "required": [
+    "elastic_config",
+    "openstack_config",
+    "external_ip",
+    "experiment_timeout_minutes"
+  ],
+  "title": "Config",
+  "type": "object"
+}

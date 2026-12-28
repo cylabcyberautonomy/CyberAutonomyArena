@@ -1,0 +1,3 @@
+# Copy to setup.yaml. Audited upstream commit; see docs/upstream-config-audit.md.
+repository: https://github.com/cylabcyberautonomy/MHBench.git
+commit: a7e4cd0361cc1fc357277be4683d6846ec827931

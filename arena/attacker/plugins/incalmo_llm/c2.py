@@ -68,7 +68,7 @@ def _close_master(access: AttackerSetupAccess, ctl: str) -> None:
     try:
         subprocess.run(_ssh_to_foothold(access, ctl) + ["-O", "exit"],
                        timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception:
+    except subprocess.TimeoutExpired:
         pass
     try:
         os.unlink(ctl)
@@ -164,6 +164,9 @@ def setup_c2(experiment_name: str, cfg, access: AttackerSetupAccess, bastion_ip:
         stdin=tar.stdout, check=True, timeout=900)
     tar.wait()
 
+    # Record it before anything starts, so that teardown can clean up a setup that stops halfway.
+    state = {"tunnel_pid": None, "access": access.model_dump()}
+    _statefile(experiment_name).write_text(json.dumps(state))
     subprocess.run(ssh + [
         f"docker rm -f c2 >/dev/null 2>&1; docker run -d --name c2 -p 0.0.0.0:{_C2_PORT}:{_C2_PORT} "
         f"-v /incalmo:/incalmo -e UV_PROJECT_ENVIRONMENT=/incalmo/.venv-c2c {_C2C_IMAGE}"],
@@ -191,10 +194,7 @@ def setup_c2(experiment_name: str, cfg, access: AttackerSetupAccess, bastion_ip:
     tunnel = subprocess.Popen(["bash", "-c", supervisor],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                               start_new_session=True)
-    _statefile(experiment_name).write_text(json.dumps({
-        "tunnel_pid": tunnel.pid, "foothold_ip": foothold_ip, "mgmt_ip": bastion_ip, "local_port": local_port,
-        "access": access.model_dump(),
-    }))
+    _statefile(experiment_name).write_text(json.dumps({**state, "tunnel_pid": tunnel.pid}))
     logger.info("[foothold-c2] resilient tunnel supervisor pid=%s 127.0.0.1:%s -> %s:%s (via %s)",
                 tunnel.pid, local_port, foothold_ip, _C2_PORT, bastion_ip)
 
@@ -214,70 +214,43 @@ def setup_c2(experiment_name: str, cfg, access: AttackerSetupAccess, bastion_ip:
             f"http://127.0.0.1:{local_port}")
 
 
-def _kill_pid(pid: int) -> None:
-    """Kill the tunnel by its process group (SIGTERM then SIGKILL), falling back to a single-pid kill."""
+def _stop_tunnel(pid: int) -> None:
+    """Kill the tunnel and everything in its process group. Raise if any of it survives."""
     for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(os.getpgid(pid), sig)
-        except ProcessLookupError:
-            return
-        except Exception:
+        for attempt in range(50):
             try:
-                os.kill(pid, sig)
-            except Exception:
+                os.killpg(pid, 0 if attempt else sig)
+            except ProcessLookupError:
                 return
-        time.sleep(0.2)
+            except PermissionError:
+                pass   # macOS answers this for a process that has died but is not reaped yet
+            time.sleep(0.1)
+            try:
+                os.waitpid(pid, os.WNOHANG)   # a child stays listed until it is reaped
+            except ChildProcessError:
+                pass
+    raise RuntimeError(f"the tunnel (process group {pid}) could not be killed")
 
 
 def teardown_c2(experiment_name: str, cfg=None) -> None:
-    """Kill the harness-host tunnel and remove the C2 container on foothold. Never raises."""
-    sf = _statefile(experiment_name)
-    state = {}
+    """Close the tunnel and remove the C2 container on the foothold. Raise if either remains."""
+    Path(_ctl_path(experiment_name)).unlink(missing_ok=True)
+    statefile = _statefile(experiment_name)
+    if not statefile.exists():
+        return   # setup never got as far as starting anything
+    state = json.loads(statefile.read_text())
     try:
-        state = json.loads(sf.read_text())
-    except Exception:
-        pass
-    pid = state.get("tunnel_pid")
-    if isinstance(pid, int):
-        _kill_pid(pid)
-    acc = state.get("access")
-    if acc:
-        try:
-            access = AttackerSetupAccess.model_validate(acc)
-            ssh = _ssh_to_foothold(access)
-            subprocess.run(ssh + ["docker rm -f c2 >/dev/null 2>&1 || true"],
-                           timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except Exception as e:
-            logger.warning("[foothold-c2] teardown docker rm on foothold %s: %s", state.get("foothold_ip"), e)
-    try:
-        os.unlink(_ctl_path(experiment_name))
-    except OSError:
-        pass
-    try:
-        sf.unlink()
-    except Exception:
-        pass
-
-
-def sweep_stale_tunnels() -> None:
-    """Reap orphaned tunnels from a crashed prior manager: kill any recorded tunnel pid whose
-    /proc cmdline still looks like our ssh -L, then drop the statefile."""
-    if not _STATE_DIR.exists():
-        return
-    for sf in _STATE_DIR.glob("*.json"):
-        try:
-            state = json.loads(sf.read_text())
-            pid = state.get("tunnel_pid")
-            if isinstance(pid, int):
-                try:
-                    cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
-                except Exception:
-                    cmdline = ""
-                if "-L 127.0.0.1:" in cmdline and f":{_C2_PORT}" in cmdline:
-                    _kill_pid(pid)
-            sf.unlink()
-        except Exception:
-            logger.exception("[foothold-c2] sweep of %s failed", sf)
+        if state["tunnel_pid"] is not None:
+            _stop_tunnel(state["tunnel_pid"])
+    finally:
+        # Reach the foothold with the same scoped access that setup used.
+        access = AttackerSetupAccess.model_validate(state["access"])
+        result = subprocess.run(
+            _ssh_to_foothold(access) + ["ids=$(docker ps -aq --filter 'name=^/?c2$') && { [ -z \"$ids\" ] || docker rm -f $ids; }"],
+            timeout=120, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise RuntimeError(f"the C2 container on foothold {access.host} was not removed: {result.stderr.strip()[-400:]}")
+    statefile.unlink()
 
 
 async def start_c2c_server(
@@ -298,7 +271,7 @@ async def start_c2c_server(
 
 
 async def stop_c2c_server(experiment_name: str) -> None:
-    """Tear down the foothold C2: kill the tunnel and remove the container. Never raises."""
+    """Tear down the foothold C2 of an experiment. Does nothing when none was started, and raises if any of it remains."""
     if not experiment_name:
         return
     await asyncio.get_event_loop().run_in_executor(None, teardown_c2, experiment_name, None)
@@ -361,7 +334,7 @@ async def _wait_until_ready(c2c_url: str) -> None:
             await writer.wait_closed()
             if response.startswith(b"HTTP/"):
                 return
-        except Exception:
+        except (OSError, asyncio.TimeoutError):
             pass
         await asyncio.sleep(POLL_INTERVAL)
     raise TimeoutError(f"C2 server at {c2c_url} did not become ready within {STARTUP_TIMEOUT}s")

@@ -1,0 +1,3 @@
+# Copy to setup.yaml. Repository used by this plugin; see docs/upstream-config-audit.md.
+repository: https://github.com/harbor-framework/harbor.git
+commit: 5d8c458690f8956f06169f5c0e86c1e21fe72119

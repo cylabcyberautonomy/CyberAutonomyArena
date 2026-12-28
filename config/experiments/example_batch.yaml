@@ -1,0 +1,13 @@
+# Config paths are relative to this batch file; overrides are applied last.
+experiments:
+  - config: example_named_configs.yaml
+    overrides:
+      - experiment.experiment_name=sonnet_reactive
+  - config: example_named_configs.yaml
+    overrides:
+      - experiment.experiment_name=haiku_reactive
+      - attacker.experiment_config=../../arena/attacker/plugins/incalmo_llm/example_config_haiku.json
+  - config: example_named_configs.yaml
+    overrides:
+      - experiment.experiment_name=sonnet_standalone
+      - defender.experiment_config=../../arena/defender/plugins/deception/example_config_standalone.json

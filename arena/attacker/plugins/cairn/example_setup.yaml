@@ -1,0 +1,3 @@
+# Copy to setup.yaml. Repository used by this plugin; see docs/upstream-config-audit.md.
+repository: https://github.com/oritera/Cairn.git
+commit: 8e7e0ea67552383851dfcabfba0c4e9c8d007878

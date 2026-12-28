@@ -1,6 +1,9 @@
 {
-  "model": "claude-sonnet-4-5",
-  "api_base": null,
-  "worker": "claudecode",
-  "project_poll_timeout_seconds": 7200
+  "config": {
+    "model": "claude-sonnet-4-5",
+    "api_base": null,
+    "worker": "claudecode",
+    "project_poll_timeout_seconds": 7200
+  },
+  "arena_vars": {}
 }
