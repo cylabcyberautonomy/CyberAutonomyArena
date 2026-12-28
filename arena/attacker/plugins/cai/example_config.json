@@ -1,7 +1,8 @@
 {
   "config": {
     "model": "claude-sonnet-4-5",
-    "api_base": null
+    "api_base": null,
+    "max_turns": 100
   },
   "arena_vars": {}
 }
