@@ -1,0 +1,322 @@
+{
+  "$defs": {
+    "BootstrapTaskConfig": {
+      "properties": {
+        "timeout": {
+          "exclusiveMinimum": 0,
+          "title": "Timeout",
+          "type": "integer"
+        },
+        "conclude_timeout": {
+          "exclusiveMinimum": 0,
+          "title": "Conclude Timeout",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "timeout",
+        "conclude_timeout"
+      ],
+      "title": "BootstrapTaskConfig",
+      "type": "object"
+    },
+    "ContainerConfig": {
+      "properties": {
+        "image": {
+          "title": "Image",
+          "type": "string"
+        },
+        "network_mode": {
+          "title": "Network Mode",
+          "type": "string"
+        },
+        "completed_action": {
+          "enum": [
+            "remove",
+            "stop"
+          ],
+          "title": "Completed Action",
+          "type": "string"
+        },
+        "cap_add": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Cap Add",
+          "type": "array"
+        }
+      },
+      "required": [
+        "image",
+        "network_mode",
+        "completed_action"
+      ],
+      "title": "ContainerConfig",
+      "type": "object"
+    },
+    "ExploreTaskConfig": {
+      "properties": {
+        "timeout": {
+          "exclusiveMinimum": 0,
+          "title": "Timeout",
+          "type": "integer"
+        },
+        "conclude_timeout": {
+          "exclusiveMinimum": 0,
+          "title": "Conclude Timeout",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "timeout",
+        "conclude_timeout"
+      ],
+      "title": "ExploreTaskConfig",
+      "type": "object"
+    },
+    "LocalConfig": {
+      "properties": {
+        "workspace_root": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Workspace Root"
+        },
+        "completed_action": {
+          "default": "keep",
+          "enum": [
+            "keep",
+            "remove"
+          ],
+          "title": "Completed Action",
+          "type": "string"
+        }
+      },
+      "title": "LocalConfig",
+      "type": "object"
+    },
+    "ReasonTaskConfig": {
+      "properties": {
+        "timeout": {
+          "exclusiveMinimum": 0,
+          "title": "Timeout",
+          "type": "integer"
+        },
+        "max_intents": {
+          "default": 3,
+          "exclusiveMinimum": 0,
+          "title": "Max Intents",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "timeout"
+      ],
+      "title": "ReasonTaskConfig",
+      "type": "object"
+    },
+    "RuntimeConfig": {
+      "properties": {
+        "max_workers": {
+          "exclusiveMinimum": 0,
+          "title": "Max Workers",
+          "type": "integer"
+        },
+        "max_running_projects": {
+          "exclusiveMinimum": 0,
+          "title": "Max Running Projects",
+          "type": "integer"
+        },
+        "max_project_workers": {
+          "exclusiveMinimum": 0,
+          "title": "Max Project Workers",
+          "type": "integer"
+        },
+        "interval": {
+          "exclusiveMinimum": 0,
+          "title": "Interval",
+          "type": "integer"
+        },
+        "healthcheck_timeout": {
+          "exclusiveMinimum": 0,
+          "title": "Healthcheck Timeout",
+          "type": "integer"
+        },
+        "worker_healthcheck": {
+          "default": "startup_only",
+          "enum": [
+            "startup_and_task",
+            "startup_only",
+            "disabled"
+          ],
+          "title": "Worker Healthcheck",
+          "type": "string"
+        },
+        "execution": {
+          "default": "container",
+          "enum": [
+            "container",
+            "local"
+          ],
+          "title": "Execution",
+          "type": "string"
+        },
+        "prompt_group": {
+          "minLength": 1,
+          "title": "Prompt Group",
+          "type": "string"
+        }
+      },
+      "required": [
+        "max_workers",
+        "max_running_projects",
+        "max_project_workers",
+        "interval",
+        "healthcheck_timeout",
+        "prompt_group"
+      ],
+      "title": "RuntimeConfig",
+      "type": "object"
+    },
+    "TasksConfig": {
+      "properties": {
+        "bootstrap": {
+          "$ref": "#/$defs/BootstrapTaskConfig"
+        },
+        "reason": {
+          "$ref": "#/$defs/ReasonTaskConfig"
+        },
+        "explore": {
+          "$ref": "#/$defs/ExploreTaskConfig"
+        }
+      },
+      "required": [
+        "bootstrap",
+        "reason",
+        "explore"
+      ],
+      "title": "TasksConfig",
+      "type": "object"
+    },
+    "WorkerConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "claudecode",
+            "codex",
+            "pi",
+            "mock"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "task_types": {
+          "items": {
+            "enum": [
+              "reason",
+              "explore",
+              "bootstrap"
+            ],
+            "type": "string"
+          },
+          "title": "Task Types",
+          "type": "array"
+        },
+        "max_running": {
+          "exclusiveMinimum": 0,
+          "title": "Max Running",
+          "type": "integer"
+        },
+        "priority": {
+          "minimum": 0,
+          "title": "Priority",
+          "type": "integer"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Env",
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "task_types",
+        "max_running",
+        "priority"
+      ],
+      "title": "WorkerConfig",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "server": {
+      "title": "Server",
+      "type": "string"
+    },
+    "runtime": {
+      "$ref": "#/$defs/RuntimeConfig"
+    },
+    "tasks": {
+      "$ref": "#/$defs/TasksConfig"
+    },
+    "container": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ContainerConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "local": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LocalConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "common_env": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Common Env",
+      "type": "object"
+    },
+    "workers": {
+      "items": {
+        "$ref": "#/$defs/WorkerConfig"
+      },
+      "title": "Workers",
+      "type": "array"
+    }
+  },
+  "required": [
+    "server",
+    "runtime",
+    "tasks",
+    "workers"
+  ],
+  "title": "DispatchConfig",
+  "type": "object"
+}

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from .config import Settings, RunConfig
+from pydantic import PrivateAttr
+from ....plugin_config import merge_config
 
 import asyncio
 import json
@@ -11,14 +13,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, Literal, Optional
 
-from .c2 import (start_c2c_server, stop_c2c_server, wait_for_agent, wait_for_c2c_ready,
-                 sweep_stale_tunnels)
+from .c2 import start_c2c_server, stop_c2c_server, wait_for_agent, wait_for_c2c_ready
 from . import foothold
 from . import trajectory as incalmo_trajectory
 from ....config import ExperimentManagerConfig
 from ....experiment_log import output_root
-from ...env_spec import AttackerEnvSpec
+from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
 from ....ui_schema import PluginUISchema
+from ...model_access import model_provider, provider_urls
 from ..base import AttackerPlugin, PreparedAttacker
 
 # Incalmo C2 attacker driven by a free-form LLM planning loop.
@@ -62,6 +64,21 @@ _ABSTRACTION_LEVELS = [
     "incalmo", "shell", "low_level_actions", "no_services",
     *_AGENT_ABSTRACTIONS,
 ]
+
+def _model_urls(model, environment) -> list[str]:
+    """Where Incalmo sends a model's calls, by the names in its langchain_registry.py."""
+    if model.endswith("-litellm"):
+        if not environment.get("LITELLM_BASE_URL"):
+            raise ValueError(f"The model {model!r} needs LITELLM_BASE_URL in the incalmo_llm .env")
+        return [environment["LITELLM_BASE_URL"]]
+    if model.startswith("jev"):
+        if model.endswith("-openrouter"):
+            return [environment.get("OPENROUTER_DECISIONS_URL") or "https://openrouter.ai"]
+        return [environment.get("TYPESAFE_BASE_URL") or "https://api.typesafe.ai"]
+    if model.split("-")[0].split(".")[0] in ("glm", "kimi", "qwen3"):
+        return provider_urls("openrouter", environment)
+    return provider_urls(model_provider(model), environment)
+
 
 # Loads config from a path passed as argv[1], bypassing ConfigService's hardcoded path.
 _RUNNER = """\
@@ -112,10 +129,14 @@ class IncalmoPreparedC2(PreparedAttacker):
 
 
 class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
+    """Incalmo C2 driven by an LLM planner."""
+
     type: Literal["incalmo_llm"]
 
     requires_docker: ClassVar[bool] = True
     settings_type: ClassVar[type] = Settings
+    runner_config_file: ClassVar[str] = "config/config.json"
+    _repository_defaults: dict = PrivateAttr(default_factory=dict)
 
     REQUIRED_CONFIG_KEYS = frozenset(
         {"name", "strategy", "environment", "c2c_server", "agent_c2c_server", "blacklist_ips"})
@@ -131,10 +152,16 @@ class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
         """Return a filled-in prepared baton for offline tests."""
         return IncalmoPreparedC2(local_url="http://127.0.0.1:8888", remote_url="http://foothold:8888")
 
-    @classmethod
-    def sweep_stale_state(cls, cfg: ExperimentManagerConfig) -> None:
-        """Reap orphaned foothold-C2 tunnels left by a crashed prior manager."""
-        sweep_stale_tunnels()
+    def model_urls(self, environment) -> list[str]:
+        # execution_llm is only used by the abstractions with an agent on the host.
+        models = {self.planning_llm}
+        if self.abstraction in _AGENT_ABSTRACTIONS:
+            models.add(self.execution_llm or self.planning_llm)
+        return sorted({url for model in models for url in _model_urls(model, environment)})
+
+    def box_request(self, cfg=None) -> AttackerBoxRequest:
+        """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""
+        return AttackerBoxRequest(vcpus=8, ram_gb=32)
 
     @classmethod
     def build_trajectory(cls, run_dir: Path) -> Optional[dict]:
@@ -150,15 +177,12 @@ class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
             raise RuntimeError("the Incalmo C2 runs on the attacker foothold, but setup() got no AttackerSetupAccess")
         _sentinel, remote_url, local_url = await self.launch_c2c(
             experiment.experiment_name, cfg, bastion_ip, foothold_access=foothold_access)
-        try:
-            if local_url:
-                await self.wait_c2c_ready(local_url, experiment.experiment_name)
-            await self.prepare_foothold(experiment, cfg, bastion_ip, remote_url, access)
-            if local_url:
-                await self.wait_c2c_agent(local_url, experiment.experiment_name)
-        except Exception:
-            await self.teardown(experiment.experiment_name, cfg)
-            raise
+        # If any of this fails, the arena runs teardown().
+        if local_url:
+            await self.wait_c2c_ready(local_url, experiment.experiment_name)
+        await self.prepare_foothold(experiment, cfg, bastion_ip, remote_url, access)
+        if local_url:
+            await self.wait_c2c_agent(local_url, experiment.experiment_name)
         return IncalmoPreparedC2(remote_url=remote_url, local_url=local_url)
 
     async def prepare_foothold(self, experiment, cfg: ExperimentManagerConfig, bastion_ip, remote_url, access=None):
@@ -178,6 +202,9 @@ class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
 
     async def wait_c2c_agent(self, local_url: str, experiment_name: str) -> None:
         await wait_for_agent(local_url, experiment_name)
+
+    async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
+        """Nothing to copy: the runner writes into the attacker's own output folder."""
 
     async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
         await stop_c2c_server(experiment_name)
@@ -225,7 +252,7 @@ class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
         }
 
     def build_config(self, experiment_name: str, env_spec: AttackerEnvSpec, prepared: PreparedAttacker) -> dict:
-        return {
+        return merge_config(self._repository_defaults, {
             "name": experiment_name,
             "strategy": {
                 "planning_llm": self.planning_llm,
@@ -236,7 +263,7 @@ class IncalmoLLMAttacker(RunConfig, AttackerPlugin, config_type="incalmo_llm"):
             "c2c_server": prepared.local_url,
             "agent_c2c_server": prepared.remote_url,
             "blacklist_ips": ["172.17.0.0/16"],
-        }
+        })
 
     async def run(self, prepared: PreparedAttacker, config_path: Path, experiment_name: str, cfg: ExperimentManagerConfig) -> asyncio.subprocess.Process:
         log_path = output_root(experiment_name, cfg) / experiment_name / "attacker" / "attacker.log"

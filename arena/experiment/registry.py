@@ -50,6 +50,20 @@ class Registry:
             self._store[experiment.experiment_name] = experiment
             self._persist()
 
+    async def add_many(self, experiments: List[Experiment]) -> None:
+        """Persist a new batch together, restoring memory if persistence fails."""
+        async with self._lock:
+            names = [experiment.experiment_name for experiment in experiments]
+            if len(set(names)) != len(names) or any(name in self._store for name in names):
+                raise ValueError("Batch experiment names must be unique and must not already exist")
+            previous = dict(self._store)
+            self._store.update((experiment.experiment_name, experiment) for experiment in experiments)
+            try:
+                self._persist()
+            except BaseException:
+                self._store = previous
+                raise
+
     async def update(self, experiment: Experiment) -> None:
         async with self._lock:
             if experiment.experiment_name not in self._store:

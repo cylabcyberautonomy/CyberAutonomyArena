@@ -17,7 +17,7 @@ class PluginLayoutTest(unittest.TestCase):
                 if module.name == "base":
                     continue
                 package = plugins / module.name
-                for filename in ("plugin.py", "config.py", "example_config.json"):
+                for filename in ("plugin.py", "config.py", "example_config.json", "example_setup.yaml", ".example.env"):
                     entry = package / filename
                     if not module.ispkg or not entry.is_file():
                         missing.append(entry.relative_to(repo_root).as_posix())
@@ -35,11 +35,9 @@ class PluginLayoutTest(unittest.TestCase):
                                        if isinstance(node, ast.ClassDef)}
                             self.assertIn("Settings", classes, f"{config} must expose Settings")
                             self.assertIn("RunConfig", classes, f"{config} must expose RunConfig")
-                            required = {node.target.id for node in classes["RunConfig"].body
-                                        if isinstance(node, ast.AnnAssign)
-                                        and isinstance(node.target, ast.Name) and node.value is None}
-                            self.assertFalse(required - values.keys(),
-                                             f"{example} omits required runtime settings {required - values.keys()}")
+                            for key in ("config", "arena_vars"):
+                                self.assertIsInstance(values.get(key), dict, f"{example} must expose {key}")
+
 
         self.assertFalse(missing, "Plugin packages must provide these entry files:\n" + "\n".join(missing))
 

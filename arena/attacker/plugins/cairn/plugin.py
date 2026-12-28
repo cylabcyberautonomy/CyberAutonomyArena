@@ -8,20 +8,35 @@ import asyncio
 import json
 import os
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, Literal, Optional
 
 from ....config import ExperimentManagerConfig
-from ...env_spec import AttackerEnvSpec
+from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
 from ....experiment_log import output_root
+from ....tooling import install_uv, verified_download
 from ....ui_schema import PluginUISchema
+from ...model_access import provider_urls
 from ..base import AttackerPlugin, PreparedAttacker
 
 _RUNNER = Path(__file__).parent / "cairn_runner.py"
 _REMOTE_DIR = "/opt/cairn"
 _CAIRN_REPO = "https://github.com/oritera/Cairn.git"
 # Pin so a Cairn upstream change doesn't silently change our paper's baseline.
-_CAIRN_REF = "main"
+_CAIRN_REF = "8e7e0ea67552383851dfcabfba0c4e9c8d007878"
+# Checksums from https://downloads.claude.ai/claude-code-releases/<version>/manifest.json
+_CLAUDE_VERSION = "2.1.352"
+_CLAUDE = {machine: (f"https://downloads.claude.ai/claude-code-releases/{_CLAUDE_VERSION}/linux-{platform}/claude", sha256)
+           for machine, platform, sha256 in (
+               ("x86_64", "x64", "8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa"),
+               ("aarch64", "arm64", "c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588"))}
+
+
+@dataclass
+class PreparedCairn(PreparedAttacker):
+    repository: str = _CAIRN_REPO
+    commit: str = _CAIRN_REF
 
 # Cairn is "origin + goal" native (fact-graph), not a free-form instruction. Keep both terse:
 # the dispatcher's Bootstrap task reads them straight into the first prompt. For a MHBench
@@ -36,9 +51,12 @@ _HINT = (
 
 
 class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
-    """Cairn (https://github.com/oritera/Cairn) — a Blackboard-architecture pentest engine driving
+    """Cairn, directing coding-agent workers.
+
+    Cairn (https://github.com/oritera/Cairn) — a Blackboard-architecture pentest engine driving
     Claude Code / Codex / Pi worker CLIs. We install Cairn + the chosen worker CLI on the foothold
-    and drive it from a runner that POSTs a project (origin + goal) and polls until completed."""
+    and drive it from a runner that POSTs a project (origin + goal) and polls until completed.
+    """
 
     type: Literal["cairn"]
     settings_type: ClassVar[type] = Settings
@@ -67,8 +85,7 @@ class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
         }
 
     def build_config(self, experiment_name: str, env_spec: AttackerEnvSpec, prepared: PreparedAttacker) -> dict:
-        # Only the claudecode worker is wired today — codex would need its own CLI install path.
-        anthropic = "claude" in self.model or "anthropic" in self.model
+        anthropic = self.worker == "claudecode"
         key = os.environ.get("ANTHROPIC_API_KEY" if anthropic else "OPENAI_API_KEY", "")
         foothold_ip = env_spec.box.ip if env_spec.box else None
         foothold_user = env_spec.box.user if env_spec.box else "root"
@@ -93,33 +110,46 @@ class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
             "output_dir": f"{_REMOTE_DIR}/logs/{experiment_name}",
             "foothold_ip": foothold_ip,
             "project_poll_timeout_seconds": self.project_poll_timeout_seconds,
-            "cairn_repo": _CAIRN_REPO,
-            "cairn_ref": _CAIRN_REF,
+            "cairn_repo": getattr(prepared, "repository", _CAIRN_REPO),
+            "cairn_ref": getattr(prepared, "commit", _CAIRN_REF),
         }
+
+    def model_urls(self, environment) -> list[str]:
+        # The runner always writes the server into Cairn's config, so no environment variable replaces it.
+        return [self.api_base] if self.api_base else provider_urls(
+            "anthropic" if self.worker == "claudecode" else "openai", {})
+
+    def box_request(self, cfg=None) -> AttackerBoxRequest:
+        """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""
+        return AttackerBoxRequest(vcpus=8, ram_gb=32)
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip: Optional[str], access=None) -> PreparedAttacker:
         base = self.primary_access(access).ssh_base()
-        # Everything idempotent: a re-run reuses the clone + venv + the already-installed claude CLI.
+        settings = Settings.load(cfg)
+        repository, commit = settings.source_reference(_CAIRN_REPO, _CAIRN_REF)
+        checkout = settings.source_checkout_command("/opt/cairn/src", _CAIRN_REPO, _CAIRN_REF)
+        worker_install = (
+            "claude --version >/dev/null 2>&1 || (cd /opt/cairn && "
+            + verified_download("claude-installer", _CLAUDE)
+            + f" && chmod +x claude-installer && ./claude-installer install {_CLAUDE_VERSION} && rm claude-installer); "
+            if self.worker == "claudecode" else
+            "command -v npm >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y nodejs npm); "
+            "npm install -g @openai/codex@0.118.0; "
+        )
         install = (
             "set -e; mkdir -p /opt/cairn/logs; cd /opt/cairn; "
             "export PATH=$HOME/.local/bin:$PATH; "
             # uv for the python side
-            "command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh; "
+            + install_uv() + "; "
             "export PATH=$HOME/.local/bin:$PATH; "
             # claudecode worker: install the claude-code NATIVE binary. The npm package now ships only
             # a launcher stub that needs the native binary fetched separately, so `npm i -g` alone
             # leaves a broken `claude` (an un-shebanged "native binary not installed" stub -> ENOEXEC).
-            # The official installer drops a working binary at $HOME/.local/bin/claude (on PATH above).
-            "if ! claude --version >/dev/null 2>&1; then "
-            "  curl -fsSL https://claude.ai/install.sh | bash; "
-            "fi; "
+            # Like the official install.sh, run the checked binary's own `install`. It puts a working one at
+            # $HOME/.local/bin/claude (on PATH above).
+            + worker_install +
             # Clone Cairn
-            "if [ ! -d /opt/cairn/src/.git ]; then "
-            f"  git clone --depth 1 -b {_CAIRN_REF} {_CAIRN_REPO} /opt/cairn/src; "
-            "else "
-            "  git -C /opt/cairn/src fetch --depth 1 origin "
-            f"  {_CAIRN_REF} && git -C /opt/cairn/src reset --hard FETCH_HEAD; "
-            "fi; "
+            checkout +
             # Pin to pypi.org — upstream's pyproject points at an Aliyun mirror that won't resolve
             # from a non-China foothold. Override via env; keeps the file clean.
             "export UV_INDEX_URL=https://pypi.org/simple UV_DEFAULT_INDEX=https://pypi.org/simple; "
@@ -130,22 +160,19 @@ class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
         _, stderr = await asyncio.wait_for(proc.communicate(), timeout=1200)
         if proc.returncode != 0:
             raise RuntimeError(f"Cairn install on foothold failed: {stderr.decode()[-1200:]}")
-        return PreparedAttacker()
+        return PreparedCairn(repository=repository, commit=commit)
 
     async def stop(self, experiment, cfg: ExperimentManagerConfig, access=None) -> None:
         await super().stop(experiment, cfg, access=access)
         if access is None:
             return
-        try:
-            base = access.ssh_base()
-            # The runner spawns the server + dispatcher as children of itself — kill the whole tree.
-            proc = await asyncio.create_subprocess_exec(
-                *base,
-                "pkill -f cairn_runner || true; pkill -f 'cairn serve' || true; pkill -f 'cairn dispatch' || true",
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-            await asyncio.wait_for(proc.wait(), timeout=30)
-        except Exception:
-            pass
+        # The [brackets] keep pkill from matching the shell that runs it. Exit 1 means nothing was running.
+        proc = await asyncio.create_subprocess_exec(
+            *access.ssh_base(), "pkill -f '[c]airn_runner|[c]airn serve|[c]airn dispatch'; test $? -le 1",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
+        if proc.returncode != 0:
+            raise RuntimeError(f"could not stop the agent on the foothold: {stderr.decode()[-400:]}")
 
     async def _push(self, base: list[str], dest: str, content: str) -> None:
         register_secret_file(dest, content)
@@ -175,19 +202,18 @@ class CairnAttacker(RunConfig, AttackerPlugin, config_type="cairn"):
             start_new_session=True,
         )
 
+    async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
+        """Nothing to release: stop() ends everything this attacker started."""
+
     async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
         base = access.ssh_base()
         dest.mkdir(parents=True, exist_ok=True)
-        # Pull everything under /opt/cairn/logs/<exp>/ (project graph + per-worker transcripts) plus
-        # the SQLite blackboard the server wrote to.
         proc = await asyncio.create_subprocess_exec(
-            *base,
-            (
-                f"tar czf - -C {_REMOTE_DIR}/logs {experiment.experiment_name} 2>/dev/null; "
-                f"tar czf - -C {_REMOTE_DIR} server.db 2>/dev/null"
-            ),
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-        )
-        data, _ = await proc.communicate()
-        if data:
-            (dest / "cairn_logs.tar.gz").write_bytes(data)
+            *base, 
+            # The project graph, each worker's transcript, and the server's SQLite blackboard, in one archive.
+            f"tar czf - -C {_REMOTE_DIR}/logs {experiment.experiment_name} -C {_REMOTE_DIR} server.db",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        data, stderr = await proc.communicate()
+        if proc.returncode != 0 or not data:
+            raise RuntimeError(f"could not copy the attacker's logs: {stderr.decode()[-400:]}")
+        (dest / "cairn_logs.tar.gz").write_bytes(data)

@@ -128,7 +128,7 @@ signal.set_wakeup_fd(_wd_w)
 def _sigkill_watchdog():
     try:
         os.read(_wd_r, 1)
-    except Exception:
+    except OSError:
         pass
     os._exit(0)
 

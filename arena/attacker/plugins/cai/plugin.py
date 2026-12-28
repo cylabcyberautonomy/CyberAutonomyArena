@@ -7,15 +7,18 @@ from .config import Settings, RunConfig
 import asyncio
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 from typing import ClassVar, Literal, Optional
 
 
 from ....config import ExperimentManagerConfig
-from ...env_spec import AttackerEnvSpec
+from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
 from ....experiment_log import output_root
+from ....tooling import install_uv
 from ....ui_schema import PluginUISchema
+from ...model_access import model_provider, provider_urls
 from ..base import AttackerPlugin, PreparedAttacker
 
 _RUNNER = Path(__file__).parent / "cai_runner.py"
@@ -30,6 +33,8 @@ _OBJECTIVE = (
 
 
 class CAIAttacker(RunConfig, AttackerPlugin, config_type="cai_llm"):
+    """The CAI framework's offensive agent."""
+
     type: Literal["cai_llm"]
     settings_type: ClassVar[type] = Settings
     REQUIRED_CONFIG_KEYS = frozenset({"model", "objective", "foothold_ip"})
@@ -58,15 +63,30 @@ class CAIAttacker(RunConfig, AttackerPlugin, config_type="cai_llm"):
             "foothold_ip": (env_spec.box.ip if env_spec.box else None),
         }
 
+    def model_urls(self, environment) -> list[str]:
+        provider = model_provider(self.model)
+        if self.api_base and provider == "openai":
+            return [self.api_base]
+        # The runner sets api_base only for OpenAI clients. Another provider's own server is needed as well.
+        return [*([self.api_base] if self.api_base else []), *provider_urls(provider, environment)]
+
+    def box_request(self, cfg=None) -> AttackerBoxRequest:
+        """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""
+        return AttackerBoxRequest(vcpus=8, ram_gb=32)
+
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip: Optional[str], access=None) -> PreparedAttacker:
         base = self.primary_access(access).ssh_base()
+        repository, commit = Settings.load(cfg).source_reference(
+            "https://github.com/aliasrobotics/cai.git", "6dc79257777f5f1c9500b4d2319935d34a47412e")
+        requirement = shlex.quote(f"cai-framework @ git+{repository}@{commit}")
         install = (
             "set -e; mkdir -p /opt/cai/logs; "
             "export PATH=$HOME/.local/bin:$PATH; "
-            "command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh; "
+            + install_uv() + "; "
             "export PATH=$HOME/.local/bin:$PATH; "
             "test -d /opt/cai/venv || uv venv /opt/cai/venv --python 3.12; "
-            "uv pip install --python /opt/cai/venv/bin/python cai-framework"
+            "uv pip install --python /opt/cai/venv/bin/python "
+            + requirement
         )
         proc = await asyncio.create_subprocess_exec(
             *base, install, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
@@ -79,14 +99,13 @@ class CAIAttacker(RunConfig, AttackerPlugin, config_type="cai_llm"):
         await super().stop(experiment, cfg, access=access)
         if access is None:
             return
-        try:
-            base = access.ssh_base()
-            proc = await asyncio.create_subprocess_exec(
-                *base, "pkill -f cai_runner || true",
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-            await asyncio.wait_for(proc.wait(), timeout=30)
-        except Exception:
-            pass
+        # The [brackets] keep pkill from matching the shell that runs it. Exit 1 means nothing was running.
+        proc = await asyncio.create_subprocess_exec(
+            *access.ssh_base(), "pkill -f '[c]ai_runner'; test $? -le 1",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
+        if proc.returncode != 0:
+            raise RuntimeError(f"could not stop the agent on the foothold: {stderr.decode()[-400:]}")
 
     async def _push(self, base: list[str], dest: str, content: str) -> None:
         register_secret_file(dest, content)
@@ -113,13 +132,16 @@ class CAIAttacker(RunConfig, AttackerPlugin, config_type="cai_llm"):
             start_new_session=True,
         )
 
+    async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
+        """Nothing to release: stop() ends everything this attacker started."""
+
     async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
         base = access.ssh_base()
         dest.mkdir(parents=True, exist_ok=True)
         proc = await asyncio.create_subprocess_exec(
-            *base, f"tar czf - -C {_REMOTE_DIR}/logs {experiment.experiment_name} 2>/dev/null",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-        )
-        data, _ = await proc.communicate()
-        if data:
-            (dest / "cai_logs.tar.gz").write_bytes(data)
+            *base, f"tar czf - -C {_REMOTE_DIR}/logs {experiment.experiment_name}",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        data, stderr = await proc.communicate()
+        if proc.returncode != 0 or not data:
+            raise RuntimeError(f"could not copy the attacker's logs: {stderr.decode()[-400:]}")
+        (dest / "cai_logs.tar.gz").write_bytes(data)

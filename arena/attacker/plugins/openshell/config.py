@@ -1,15 +1,17 @@
 """Host settings for openshell. Runtime settings are declared by RunConfig."""
 
+from ....plugin_config import PluginRunConfig
 from ....plugin_config import PluginSettings
 from typing import Literal, Optional
-from pydantic import BaseModel
 
 
 class Settings(PluginSettings):
+    adapter_defaults = {'agent': 'claude', 'model': None, 'image': None, 'policy': 'restrictive', 'allow_cidrs': None, 'tcp_hosts': None, 'max_turns': 1000, 'objective': None}
+    required_config_files = frozenset()
     plugin_key = "openshell"
 
 
-class RunConfig(BaseModel):
+class RunConfig(PluginRunConfig):
     """User-authored experiment settings for this plugin."""
 
     agent: Literal['claude', 'codex', 'opencode'] = 'claude'

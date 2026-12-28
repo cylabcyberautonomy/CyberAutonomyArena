@@ -69,7 +69,7 @@ def _es_get(path: str, timeout: int = 15):
 def _es_count(index: str) -> int | None:
     try:
         return int(_es_get(f"/{index}/_count").get("count", 0))
-    except Exception:
+    except (OSError, ValueError):
         return None
 
 

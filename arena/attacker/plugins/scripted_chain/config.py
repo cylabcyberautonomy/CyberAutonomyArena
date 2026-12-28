@@ -4,6 +4,7 @@ from ....plugin_config import PluginSettings
 
 class Settings(PluginSettings):
     plugin_key = "scripted_chain"
+    required_config_files = frozenset()
 
 
 class RunConfig(BaseModel):

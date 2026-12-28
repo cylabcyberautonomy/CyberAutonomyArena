@@ -30,10 +30,10 @@ class ChainSmokeTest(unittest.TestCase):
                 verify_environment_operations(root)
 
     def test_mhbench_exposes_its_installed_ansible_to_subprocesses(self):
-        settings = Settings(checkout=Path("/opt/test-mhbench"))
-        with patch.object(ExternalCodeSettings, "prepare"), patch.dict(os.environ, {"PATH": "/usr/bin"}):
-            settings.prepare()
-            self.assertEqual(os.environ["PATH"], "/opt/test-mhbench/.venv/bin:/usr/bin")
+        settings = Settings(checkout=Path("/opt/test-mhbench"),
+                            python=Path("/opt/test-mhbench/.venv/bin/python"))
+        with patch.dict(os.environ, {"PATH": "/usr/bin"}):
+            self.assertEqual(settings.runtime_environment()["PATH"], "/opt/test-mhbench/.venv/bin:/usr/bin")
 
     def test_validation_requires_both_lateral_movement_and_defender_response(self):
         with TemporaryDirectory() as directory:

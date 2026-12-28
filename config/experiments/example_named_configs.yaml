@@ -1,0 +1,17 @@
+# Each path selects one complete plugin config, relative to this experiment YAML.
+defaults:
+  - environment: mhbench
+  - attacker: incalmo_llm
+  - defender: deception
+  - _self_
+
+experiment:
+  experiment_name: named_config_example
+  teardown: true
+
+environment:
+  experiment_config: ../../arena/environment/plugins/mhbench/example_config_gcp.json
+attacker:
+  experiment_config: ../../arena/attacker/plugins/incalmo_llm/example_config_sonnet.json
+defender:
+  experiment_config: ../../arena/defender/plugins/deception/example_config_reactive.json
