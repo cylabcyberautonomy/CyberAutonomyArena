@@ -227,17 +227,18 @@ class MHBenchEnvironment(RunConfig, EnvironmentPlugin, config_type="mhbench"):
 
         def _sync() -> None:
             conn = openstack.connect(cloud=env_backend(cfg).os_cloud)
-            prefix = f"{experiment.experiment_name}-"
+            from .egress import range_id
+            range_name = range_id(experiment.experiment_name)
             for server in conn.compute.servers(details=True):
                 name = server.name or ""
                 md = server.metadata or {}
-                # A decoy has the arena_dynamic_host tag or no name prefix. A real topology host has the prefix and no tag.
-                is_decoy = md.get("arena_dynamic_host") == "true" or not name.startswith(prefix)
+                # A decoy has the arena_dynamic_host tag or no range suffix. A real topology host has the suffix and no tag.
+                is_decoy = md.get("arena_dynamic_host") == "true" or not name.endswith(f"-{range_name}")
                 if not is_decoy:
                     continue
                 network_ids = {port.network_id for port in conn.network.ports(device_id=server.id)}
                 network_names = {conn.network.get_network(nid).name for nid in network_ids}
-                if not any(nm.startswith(prefix) for nm in network_names):
+                if not any(nm.startswith(f"{range_name}-") for nm in network_names):
                     continue
                 conn.compute.delete_server(server, ignore_missing=True)
                 conn.compute.wait_for_delete(server, wait=120)

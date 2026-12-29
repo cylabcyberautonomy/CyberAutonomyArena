@@ -6,17 +6,21 @@ from pathlib import Path
 import re
 import sys
 
-try:
-    from .cli_runner import range_id, vm_name
-except ImportError:   # run as a script, beside cli_runner.py
-    from cli_runner import range_id, vm_name
-
 
 def gcp_name(name):
     value = re.sub(r"-+", "-", re.sub(r"[^a-z0-9-]", "-", name.lower())).strip("-")
     if not value or not value[0].isalpha():
         value = "m-" + value
     return value[:63].rstrip("-")
+
+
+def range_id(experiment_name):
+    return "r" + hashlib.sha256(experiment_name.encode()).hexdigest()[:12]
+
+
+def vm_name(plain_name, experiment_name):
+    suffix = f"-{range_id(experiment_name)}"
+    return plain_name[:63 - len(suffix)].rstrip("-") + suffix
 
 
 def plan(topology, native, experiment_name, policy):
@@ -43,7 +47,7 @@ def plan(topology, native, experiment_name, policy):
             raise ValueError("Attacker destination requires valid TCP ports")
         destinations.append((str(cidr), [str(port) for port in ports]))
     target_cidrs = [str(s["cidr"]) for s in [*attacker, *victims]]
-    # The names cli_runner.py gives this range's network, VMs and tags.
+    # The names MHBench's GCP backend gives this range's network, VMs and tags.
     range_name = range_id(experiment_name)
     tags = lambda group: [gcp_name(f"{range_name}-{s['name']}") for s in group]
     attacker_tags, victim_tags = tags(attacker), tags(victims)

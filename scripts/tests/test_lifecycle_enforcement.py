@@ -334,7 +334,9 @@ class MHBenchTest(unittest.IsolatedAsyncioTestCase):
         topology = SimpleNamespace(get_all_subnets=lambda: [subnet], get_all_hosts=lambda: [item("web0")])
         network = Mock(networks=Mock(return_value=[item("run-1-web"), item("run-10-web")]), routers=Mock(return_value=[]),
                        security_groups=Mock(return_value=[item("run-1-web_sg"), item("default")]))
-        openstack = SimpleNamespace(name="openstack", conn=SimpleNamespace(current_project_id="p", network=network,
+        names = SimpleNamespace(_n=lambda name: f"run-1-{name}", _vm=lambda name: f"run-1-{name}")
+        openstack = SimpleNamespace(name="openstack", _host_deployer=lambda: names,
+                                    conn=SimpleNamespace(current_project_id="p", network=network,
             compute=Mock(servers=Mock(return_value=[item("run-1-web0"), item("run-10-web0")]))))
         self.assertEqual(leftovers.remaining(openstack, topology, "run-1"),
                          ["machine run-1-web0", "network run-1-web", "security group run-1-web_sg"])

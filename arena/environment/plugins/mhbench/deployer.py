@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from .config import Settings
 from .config import env_backend
-from .cli_runner import RANGE_DETAILS_ENV, range_id
+from .egress import range_id
 
 import asyncio
 import json
@@ -260,7 +260,7 @@ def _defender_subnets(topology_path: Path, project_name: Optional[str]):
     network_data = nets[0]
 
     def _n(name: str) -> str:
-        return f"{project_name}-{name}" if project_name else name
+        return f"{range_id(project_name)}-{name}" if project_name else name
 
     subnets = []
     for sd in network_data["subnets"]:
@@ -418,6 +418,8 @@ def defender_setup_access(deployed: Optional[DeployedEnvironment], bastion_ip: O
                                ssh_key=key, ssh_common_args=proxy))
     return out
 
+
+RANGE_DETAILS_ENV = "ARENA_RANGE_DETAILS"
 
 # What to record about each system. A list, so that a new plugin field such as a key stays out until added here.
 _DETAIL_FIELDS = ("model", "planning_llm", "execution_llm", "llm_model", "agent", "abstraction", "strategy",

@@ -9,8 +9,7 @@ from unittest.mock import patch
 
 from arena.defender.env_spec import DefenderBoxRequest
 from arena.environment.plugins.mhbench import deployer
-from arena.environment.plugins.mhbench.cli_runner import range_id
-from arena.environment.plugins.mhbench.egress import plan
+from arena.environment.plugins.mhbench.egress import plan, range_id
 from arena.environment.plugins.mhbench.plugin import MHBenchEnvironment
 from arena.environment.plugins.mhbench.config import RuntimeEgressPolicy, Settings
 
