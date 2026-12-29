@@ -12,7 +12,8 @@ from arena import main
 from arena.config import ExperimentManagerConfig
 from arena.experiment import Experiment, ExperimentStatus, Registry
 from arena.experiment.manager import ExperimentManager
-from arena.orchestration import GCPOrchestrationVM, OpenStackOrchestrationVM, delete_orchestration_vm
+from arena.orchestration import GCPOrchestrationVM, OpenStackOrchestrationVM, create_orchestration_vm, delete_orchestration_vm
+from arena.remote import SSHHost
 from test_experiment_orchestration import request
 
 
@@ -147,8 +148,43 @@ class ManagerTeardownTest(unittest.IsolatedAsyncioTestCase):
         cleanup.assert_awaited_once()
         deletion.assert_not_called()
 
+    async def test_shutdown_deletes_a_vm_arena_created_after_cleaning_its_ranges(self):
+        await self.add("active")
+        self.manager._created_vm = True
+        async def clean(name, force):
+            await self.registry.remove(name)
+        with patch.object(self.manager, "cancel", side_effect=clean) as cleanup, \
+                patch("arena.orchestration.delete_orchestration_vm") as deletion:
+            await self.manager.close()
+        cleanup.assert_awaited_once()
+        deletion.assert_called_once()
+
 
 class OrchestrationDeletionTest(unittest.TestCase):
+    def test_gcp_vm_is_created_and_reached_as_root_with_its_own_key(self):
+        import subprocess
+        real = subprocess.run
+        def run(command, **kwargs):
+            if command[0] == "ssh-keygen":
+                return real(command, **kwargs)
+            if command[0] == "gcloud":
+                return SimpleNamespace(returncode=0, stdout="203.0.113.5\n")
+            return SimpleNamespace(returncode=0)
+        vm = {**GCP_VM, "name": None, "service_account": "deploy@arena-tests.iam.gserviceaccount.com"}
+        with patch("arena.orchestration.subprocess.run", side_effect=run) as calls:
+            host = create_orchestration_vm(SSHHost(vm=vm))
+        create = next(c.args[0] for c in calls.call_args_list if c.args[0][0] == "gcloud")
+        self.assertEqual(create[:4], ["gcloud", "compute", "instances", "create"])
+        self.assertRegex(host.vm.name, r"^arena-orch-[a-z0-9]+-[0-9a-f]{6}$")
+        self.assertIn("deploy@arena-tests.iam.gserviceaccount.com", create)
+        self.assertEqual((host.host, host.user, host.host_key_checking), ("203.0.113.5", "root", "accept-new"))
+        self.assertTrue(Path(host.ssh_key).exists())
+        self.assertIn(Path(host.ssh_key + ".pub").read_text().strip(), Path(host.ssh_key).with_name("startup.sh").read_text())
+
+    def test_creation_needs_a_gcp_vm(self):
+        with self.assertRaisesRegex(ValueError, "provider: gcp"):
+            create_orchestration_vm(SSHHost())
+
     def test_gcp_commands_are_scoped_and_absence_is_idempotent(self):
         vm = GCPOrchestrationVM(**GCP_VM)
         results = [SimpleNamespace(returncode=0, stdout="test-orchestrator\n"),
