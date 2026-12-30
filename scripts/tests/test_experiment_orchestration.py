@@ -22,6 +22,7 @@ from arena.environment import DeployedEnvironment, ObjectiveVerdict
 from arena.environment.capacity import CapacityTracker
 from arena.remote import SSHHost
 from arena.remote_agents import environment_snapshot_path
+from arena.experiment.gates import PriorityLock
 from arena.experiment.manager import ExperimentManager
 from arena.experiment import manager as manager_module
 from scripts.tests.logins import SIGNING_KEY, login_token
@@ -400,6 +401,108 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(0.1):
             async with self.manager.inflight_gate.acquire():
                 pass
+
+    async def wait_at_experiment_limit(self, *names):
+        """Fill the only experiment slot, then queue `names` behind it in submission order.
+
+        Returns the list of runs in the order they start, and the event that frees the slot.
+        """
+        self.cfg.max_active_experiments = 1
+        self.manager = ExperimentManager(self.cfg, self.registry)
+        self.manager.capacity = self.capacity
+        self.capacity.reprioritize.return_value = False   # none of them has reached the capacity tracker
+        self.app.state.manager = self.manager
+        self.tasks = self.manager.tasks
+        started, free_slot = [], asyncio.Event()
+
+        async def run(manager, experiment, on_deploy=None):
+            started.append(experiment.experiment_name)
+            await free_slot.wait()
+
+        for replacement in (patch.object(scheduling, "run_experiment", side_effect=run),
+                            patch("arena.remote_agents.cleanup_environment_snapshots")):
+            replacement.start()
+            self.addCleanup(replacement.stop)
+        for name in ("active", *names):
+            experiment = self.experiment(name)
+            await self.registry.add(experiment)
+            self.manager.schedule(experiment)
+            await asyncio.sleep(0)
+        self.assertEqual(started, ["active"])
+        return started, free_slot
+
+    async def prioritize(self, name, priority):
+        status, data = await request(self.app, "POST", f"/experiments/{name}/priority", {"priority": priority})
+        self.assertEqual(status, 200)
+        return data["requeued"]
+
+    async def test_new_priority_reorders_experiments_waiting_at_the_experiment_limit(self):
+        started, free_slot = await self.wait_at_experiment_limit("first", "second", "third", "fourth")
+        self.assertIs(await self.prioritize("third", 5), True)
+        self.assertIs(await self.prioritize("fourth", 5), True)
+        self.assertIs(await self.prioritize("active", 5), False)
+        free_slot.set()
+        await asyncio.gather(*self.tasks.values())
+        self.assertEqual(started, ["active", "third", "fourth", "first", "second"])
+
+    async def test_lowered_priority_moves_a_waiting_experiment_back(self):
+        started, free_slot = await self.wait_at_experiment_limit("first", "second")
+        for name, priority in (("first", 5), ("second", 5), ("first", 1)):
+            self.assertIs(await self.prioritize(name, priority), True)
+        free_slot.set()
+        await asyncio.gather(*self.tasks.values())
+        self.assertEqual(started, ["active", "second", "first"])
+
+    async def test_cancelled_waiter_is_skipped_after_its_priority_changes(self):
+        started, free_slot = await self.wait_at_experiment_limit("first", "second")
+        await self.prioritize("second", 5)
+        self.tasks["second"].cancel()
+        await asyncio.gather(self.tasks["second"], return_exceptions=True)
+        self.assertIs(await self.prioritize("second", 6), False)
+        free_slot.set()
+        await asyncio.gather(*self.tasks.values(), return_exceptions=True)
+        self.assertEqual(started, ["active", "first"])
+
+    async def test_cancellation_just_after_a_slot_is_granted_gives_the_slot_to_the_next(self):
+        gate, order = PriorityLock(1), []
+
+        async def enter(name):
+            async with gate.acquire():
+                order.append(name)
+
+        async with gate.acquire():
+            cancelled, following = (asyncio.create_task(enter(name)) for name in ("cancelled", "following"))
+            await asyncio.sleep(0)
+        # Leaving granted the slot to the first waiter, which has not resumed yet.
+        cancelled.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await cancelled
+        async with asyncio.timeout(1):
+            await following
+            await enter("later")
+        self.assertEqual(order, ["following", "later"])
+
+    async def test_new_priority_reorders_every_stage_gate(self):
+        first, second = self.experiment("first"), self.experiment("second")
+        for experiment in (first, second):
+            await self.registry.add(experiment)
+        self.capacity.reprioritize.return_value = False
+        for name in ("provision_gate", "configure_gate", "attacker_setup_gate"):
+            with self.subTest(gate=name):
+                first.priority = second.priority = 0
+                gate, order = PriorityLock(1), []
+                setattr(self.manager, name, gate)
+
+                async def enter(experiment):
+                    async with gate.acquire(experiment):
+                        order.append(experiment.experiment_name)
+
+                async with gate.acquire():
+                    waiting = [asyncio.create_task(enter(experiment)) for experiment in (first, second)]
+                    await asyncio.sleep(0)
+                    self.assertIs(await self.prioritize("second", 5), True)
+                await asyncio.gather(*waiting)
+                self.assertEqual(order, ["second", "first"])
 
     async def test_shutdown_preserves_opted_out_ranges(self):
         experiment = self.experiment(teardown=False)
