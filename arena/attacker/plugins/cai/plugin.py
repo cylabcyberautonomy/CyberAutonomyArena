@@ -61,6 +61,7 @@ class CAIAttacker(RunConfig, AttackerPlugin, config_type="cai_llm"):
             "objective": _OBJECTIVE,
             "output_dir": f"{_REMOTE_DIR}/logs/{experiment_name}",
             "foothold_ip": (env_spec.box.ip if env_spec.box else None),
+            "max_turns": self.max_turns,
         }
 
     def model_urls(self, environment) -> list[str]:
