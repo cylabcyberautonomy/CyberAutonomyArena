@@ -68,19 +68,29 @@ Set these in `config/config.yaml`.
 | Setting | Default | Limits |
 | --- | --- | --- |
 | `attacker_timeout_seconds` | None | The attack. The run then ends as `TimedOut` |
-| `experiment_timeout_seconds` | `21600` | One whole attempt: 6 hours from the start of the build. The run then ends as `ExperimentTimedOut` |
+| `experiment_timeout_seconds` | `21600` | One whole attempt, from the start of the build. The default is 6 hours; `null` means no limit. The run then ends as `ExperimentTimedOut` |
 | `max_retries` | `3` | New attempts after a failure, each on a new network. Reaching a time limit is not retried |
 
 Time in the queue does not count toward either time limit.
 
 ## Monitor it
 
-| Use | To see |
-| --- | --- |
-| Dashboard | Every run and its status, refreshed every five seconds, and its files |
-| `curl localhost:8000/experiments/my_run` | Everything about one run, including why it failed |
-| [Range monitor](../monitor.md) | The VMs, on Google Cloud: `uv run python -m monitor --project <project>` |
-| `output/my_run/` | The logs of the attacker, defender and hosts. Failed attempts move to `output/failed/` |
+| | Manager | Monitor |
+| --- | --- | --- |
+| **Whose experiments** | Yours: the ones submitted to your Manager | Everyone's, in one shared Google Cloud project |
+| **Progress and status** | Yes, and why a run failed | No. It only shows whether the VMs are up |
+| **Logs** | Yes | No |
+| **Resources** | VMs, CPUs and memory that each run reserved | VMs, their machine types and how busy their CPUs are |
+
+**Open the Manager** in one of these ways:
+
+- [Dashboard](../run/dashboard.md): every run with its status and files, refreshed every five seconds.
+- `curl localhost:8000/experiments/my_run`: everything about one run, including the resources it reserved.
+- `output/my_run/`: the logs of the attacker, defender and hosts. Failed attempts move to `output/failed/`.
+
+**Open the [Monitor](../monitor.md)** with `uv run python -m monitor --project <project>`. It does not cover OpenStack.
+
+The Manager shows one of these statuses:
 
 | Status | Meaning |
 | --- | --- |
