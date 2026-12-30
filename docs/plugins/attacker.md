@@ -1,6 +1,6 @@
 # Attacker plugin
 
-An attacker plugin installs an attacking tool on the foothold, starts it, and brings back its logs. All its methods run on the foothold, in one process that lives until the run is over.
+An attacker plugin installs an attacking tool on the foothold, starts it, and brings back its logs. Almost all its methods run on the foothold, in one process that lives until the run is over.
 
 **Base class:** `AttackerPlugin` in [`arena/attacker/plugins/base.py`](../../arena/attacker/plugins/base.py)
 
@@ -10,25 +10,40 @@ An attacker plugin installs an attacking tool on the foothold, starts it, and br
 
 | | Call | What you do | If it raises |
 | --- | --- | --- | --- |
-| 1 | `box_request()` | State the size of the foothold | Nothing is built |
-| 2 | *Installation* | Nothing. The Arena installs what `Settings` names | The attempt fails |
-| 3 | `setup()` | Prepare the tool and wait until it works | The attempt fails |
-| 4 | `build_config()` | Return your program's settings. The Arena saves them as JSON | The attempt fails |
+| 1 | `model_urls()`, only if Internet access is cut off | Name your AI model's servers | Nothing is built |
+| 2 | `box_request()` | State the size of the foothold | Nothing is built |
+| 3 | *Installation* | Nothing. The Arena installs what `Settings` names | The attempt fails |
+| 4 | `setup()` | Prepare the tool and wait until it works | The attempt fails |
+| 5 | `build_config()` | Return your program's settings. The Arena saves them as JSON | The attempt fails |
 | | *Wait* | The defender is prepared and started | |
-| 5 | `run()` | Start your program and return its process at once | The attempt fails |
-| 6 | `stop()` | End your program. Called after every run, also when it already ended | The run is not valid |
-| 7 | `collect_logs()` | Copy your logs into `dest` | The run is not valid |
-| 8 | `teardown()` | Release anything that is left | The run is not valid |
+| 6 | `run()` | Start your program and return its process at once | The attempt fails |
+| 7 | `stop()` | End your program. Called after every run, also when it already ended | The run is not valid |
+| 8 | `collect_logs()` | Copy your logs into `dest` | The run is not valid |
+| 9 | `teardown()` | Release anything that is left | The run is not valid |
 
 A failed attempt is deleted and tried again. A run that is not valid ends as `Error`, with its logs kept.
 
-Your program's exit code matters: **0 means that it ended normally**, and anything else fails the attempt.
+Your program's exit code matters: **0 means that it ended normally**, and anything else fails the attempt. If the AI provider refused to help, the run ends as `Blocked` whatever the code, and is not tried again.
 
 ## Methods
 
 <!-- methods: attacker -->
 
-`box_request()` runs on the orchestration VM, and `build_trajectory()` on the Manager's computer. Neither can use the foothold.
+| Method | Required? | What it does |
+| --- | --- | --- |
+| `build_config(experiment_name, env_spec, prepared)` | **Yes** | The run config the agent reads. Ignore prepared unless setup() produced state the config needs. |
+| `classmethod ui_schema()` | **Yes** | The dashboard form for this plugin. |
+| `async run(prepared, config_path, experiment_name, cfg)` | **Yes** | Unless you override start(). Launch the agent process and return it. |
+| `async setup(experiment, cfg, bastion_ip, access=None)` | **Yes** | Prepare the foothold and block until the attacker is ready to run. Returning reports it ready. |
+| `async start(prepared, config_path, experiment_name, cfg, access=None)` | No | Launch the attacker process. setup() established readiness. Default: call run(). |
+| `async stop(experiment, cfg, access=None)` | No | Stop the attacker process. Local pid here. Override to also kill remote processes. |
+| `async teardown(experiment_name, cfg)` | **Yes** | Release what this attacker created outside its process. Safe to call twice. Raise if something is left. |
+| `async collect_logs(experiment, cfg, dest, access=None)` | **Yes** | Copy the attacker's logs into dest. Raise if they cannot be copied: the run is then not certified. |
+| `classmethod build_trajectory(run_dir)` | No | Turn this attacker's collected logs into a trajectory (format: arena/trajectory.py). |
+| `classmethod example_prepared()` | No | A representative PreparedAttacker to exercise build_config() offline, without setup() or a cloud or C2. |
+| `box_request(cfg=None)` | **Yes** | The vCPUs and RAM of the foothold this attacker needs, and its disk if the image's own is too small. |
+
+`box_request()` runs on the orchestration VM. `model_urls()`, `ui_schema()` and `build_trajectory()` run on the Manager's computer. None of them can use the foothold.
 
 ## A complete example
 
@@ -134,12 +149,18 @@ for step in range(config["steps"]):
     print(f"step {step + 1}: working on {config['objective']}", flush=True)
 ```
 
+## How your program is stopped
+
+This happens after every attack, also when your program already ended. Your `stop()` runs, the Arena waits up to 20 seconds for the program, and kills it if it is still there. Then `collect_logs()` and `teardown()` run. All of this also happens after a failed `setup()`.
+
+If you do not write `stop()`, the default sends SIGTERM to the one process that you returned. Programs that it started, such as `ssh`, then keep running. The example starts a new session and ends the whole group instead.
+
 ## What you are given
 
 - **`env_spec`** in `build_config()`: the `objective`, and your own machine as `box`. It does not describe the rest of the network. Finding that is the attacker's job.
 - **`access`**: SSH access to the foothold. In `setup()` it is a list, so use `self.primary_access(access)`. In later methods it is that one record. `access.ssh_base()` returns the start of an `ssh` command, as a list. You rarely need it, because you are already on the foothold.
 - **`experiment.experiment_name`**: always `run` on the foothold. The attacker must not learn the real name, which can say what is being tested.
-- **Your `.env`**: already loaded as environment variables, on the foothold only.
+- **Your `.env`**: already loaded as environment variables on the foothold. On the Manager, `model_urls(environment)` receives the same values, but no other method does.
 
 ## Common needs
 
@@ -147,7 +168,10 @@ for step in range(config["steps"]):
 
 **A command-and-control server.** Start it in `setup()`, and wait there until an agent has connected. Record what you are about to start *before* you start it, so that `teardown()` can clean up after a crash. Copy the shape of [`incalmo_strategy`](../../arena/attacker/plugins/incalmo_strategy). If it is a heavy Docker build, set `requires_docker = True`: only a few such setups then run at once.
 
-**Logs somewhere else.** Copy them into `dest` in `collect_logs()`. A `.tar.gz` there is unpacked for you, and your credentials are removed from every file.
+**Logs somewhere else.** Copy them into `dest` in `collect_logs()`. A `.tar.gz` there is unpacked for you, and your credentials are removed from text files.
+
+!!! warning "Only text logs arrive"
+    A binary file, such as a `.pcap` or a database, cannot be searched for credentials, so it is left out without an error. Convert what you need to text first.
 
 **A trajectory.** `build_trajectory()` turns your logs into a list of steps for the viewer. The format is in [`arena/trajectory.py`](../../arena/trajectory.py).
 

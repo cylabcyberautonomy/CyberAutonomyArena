@@ -74,15 +74,22 @@ There is no list of plugins to edit. The class registers under its `config_type`
 
 If your plugin wraps another project, make `Settings` inherit `ExternalCodeSettings`. The Arena then clones that commit and installs it before it calls `setup()`. Otherwise inherit `PluginSettings` and set `required_config_files = frozenset()`. The [configuration reference](../configuration.md) covers projects that bring their own config files.
 
-`ui_schema()` describes the plugin's form on the dashboard. The field types are in [`arena/ui_schema.py`](../../arena/ui_schema.py).
+`ui_schema()` describes the plugin's form on the dashboard. It may have no fields, and options that it leaves out can still be set in a file. A field looks like this:
+
+```python
+{"field_type": "text_with_suggestions", "key": "model", "label": "Model",
+ "suggestions": ["claude-opus-5-6"], "default": "claude-opus-5-6"}
+```
+
+`key` is the name of the option in `RunConfig`. There is no type for numbers. The other types are in [`arena/ui_schema.py`](../../arena/ui_schema.py).
 
 ## Work in this order
 
 1. **Set up:** `uv sync --locked --extra mcp`
-2. **Read** your section, then the smallest plugin that it names.
-3. **Copy** the example from your section. The tests run that code, so it works as written.
+2. **Read** your section.
+3. **Copy** the example from it. The tests run that code, so it works as written.
 4. **Register the source.** Add `<role>/<name>` to `scripts/tests/fixtures/upstream/sources.json`. Use the `canary` group if you wrap no other project.
-5. **Write** `scripts/tests/test_<name>.py`. Make installation fail in it, and check that `setup()` raises.
+5. **Write** `scripts/tests/test_<name>.py`. Make `setup()` fail in it, and check that it raises. [Example](#a-test-for-your-plugin).
 6. **Run the checks** below until they pass.
 7. **Run it once on real machines,** if you have access. Otherwise say in the pull request that nobody has.
 
@@ -96,10 +103,38 @@ uv run --no-sync python -m unittest discover -s scripts/tests
 
 These need no cloud, SSH or AI model. While you work, run one file with `-p test_<name>.py`. [Testing](../testing.md) says what each file checks.
 
+## A test for your plugin
+
+A test calls the plugin's methods directly, without a VM. This one belongs to the example attacker:
+
+```python title="tests/test_my_attacker.py"
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from arena.attacker.plugins.my_attacker import MyAttacker
+from arena.config import ExperimentManagerConfig
+
+
+class MyAttackerTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_tool_that_does_not_start_fails_the_setup(self):
+        with TemporaryDirectory() as folder, patch("sys.executable", "/usr/bin/false"):
+            cfg = ExperimentManagerConfig(arena_host_ip="localhost", output_dir=folder)
+            with self.assertRaisesRegex(RuntimeError, "does not start"):
+                await MyAttacker().setup(SimpleNamespace(experiment_name="demo"), cfg, None)
+
+
+if __name__ == "__main__":
+    unittest.main()
+```
+
+To replace `ssh`, put a script with that name in a folder at the start of `PATH`. A defender's `setup()` also reads `experiment._defender_env_spec`. [`test_velociraptor_defender.py`](../../scripts/tests/test_velociraptor_defender.py) shows how to test a whole `run_setup()`.
+
 ## When you are done
 
 - Both commands above pass.
-- A failing install makes `setup()` raise, and a test shows it.
+- A test shows that `setup()` raises when the tool cannot be installed, started or armed.
 - Nothing you start outlives the run.
 - No key or password appears in code, logs or `build_config()`.
 - Every new option is in `example_config.json`.

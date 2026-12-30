@@ -23,7 +23,7 @@ class GuideTest(unittest.TestCase):
         for column, role in enumerate(ROLES, start=1):
             with self.subTest(role=role):
                 listed = [name for row in cells for name in re.findall(r"`(\w+)`", row[column])]
-                self.assertCountEqual(listed, [name for name, _, required, _ in plugin_methods(role) if required])
+                self.assertCountEqual(listed, [name for name, _, required, *_ in plugin_methods(role) if required])
 
     def test_limits_and_parameters_match_the_code(self):
         page = (GUIDE / "experiments.md").read_text()

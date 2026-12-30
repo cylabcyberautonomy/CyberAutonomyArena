@@ -11,7 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from docs_hooks import REDIRECTS, expand, plugin_methods, write_redirects  # noqa: E402
+from docs_hooks import REDIRECTS, expand, plugin_methods, with_methods, write_redirects  # noqa: E402
 
 TUTORIAL = ROOT / "docs" / "first-plugin.md"
 PACKAGE_FILES = {"__init__.py", "config.py", "plugin.py", "runner.py", "example_setup.yaml", "example_config.json",
@@ -59,7 +59,7 @@ class DocsSiteTest(unittest.TestCase):
             self.assertIn("it-works", result.stdout)
 
     def test_method_tables_mark_what_is_required(self):
-        required = {role: {name for name, _, needed, _ in plugin_methods(role) if needed}
+        required = {role: {name for name, _, needed, *_ in plugin_methods(role) if needed}
                     for role in ("attacker", "defender", "environment")}
         self.assertEqual(required["attacker"], {"build_config", "ui_schema", "run", "setup", "teardown", "collect_logs",
                                                 "box_request"})
@@ -67,6 +67,13 @@ class DocsSiteTest(unittest.TestCase):
                                                 "collect_logs", "box_ingress", "box_request"})
         self.assertLessEqual({"provision", "configure", "teardown", "attacker_credential"}, required["environment"])
         self.assertNotIn("add_host", required["environment"])
+
+    def test_the_files_hold_the_current_method_tables(self):
+        for role in ("attacker", "defender", "environment"):
+            page = (ROOT / "docs" / "plugins" / f"{role}.md").read_text()
+            self.assertIn(f"<!-- methods: {role} -->\n\n| Method |", page)
+            self.assertTrue(page == with_methods(page), f"The table of methods in docs/plugins/{role}.md is out of date. "
+                            "Run: python scripts/docs_hooks.py")
 
     def test_undocumented_method_says_where_to_add_it(self):
         with TemporaryDirectory() as directory:

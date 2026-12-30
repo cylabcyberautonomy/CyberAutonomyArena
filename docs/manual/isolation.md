@@ -23,9 +23,10 @@ Pick a key or a path to light up what it reaches, or select any box for details.
 | Each key really opens its own machines, and is refused by the others and by the gateway's shell | `verify_scoped_keys()` in MHBench, which tries them | Configuring fails |
 | Only the ports that the defender declared are opened to its box | The environment's `program_ingress()` | The attack never starts |
 | If requested, Internet access is cut off before the attack | The environment's `seal()` | The attack never starts |
-| An attacker's VM does not learn the experiment's name, or what it is tested against | `attacker_vm_metadata()` | A test fails |
-| A plugin's VM gets only its own configuration and credentials | `prepare()` in `remote_agents.py` | A test fails |
-| Credentials are removed from collected logs | `secret_environment.py` | The run is not valid |
+| The files on an attacker's VM do not say the experiment's name, or what it is tested against | `attacker_vm_metadata()` | A test fails |
+| On Google Cloud, the names of cloud resources do not say it either | `hide_experiment()` in MHBench | A test fails |
+| An attacker's or defender's VM gets only its own configuration and credentials | `prepare()` in `remote_agents.py` | Nothing detects it. Review changes to it with care |
+| Credentials are removed from collected logs. A binary file is left out instead | `secret_environment.py` | The run is not valid, or the attempt fails |
 
 `check_isolation()` is in [`guarantees.py`](../../arena/experiment/guarantees.py). It compares what the environment plugin *returned*. It does not connect to anything. Only the environment can prove what a key opens, so every environment plugin has to try its keys, as MHBench does.
 
@@ -67,6 +68,8 @@ A VM can read its own name, tags and network name without any credentials. On Go
 
 On the foothold, every experiment is called `run`, in all folders, files and logs. The defender's VM keeps the real name, because the attacker cannot reach it.
 
+The orchestration VM receives the configuration of both sides, but not their credentials.
+
 ## Cutting off Internet access
 
 By default, machines in a network can connect to any Internet address. An experiment on Google Cloud can block this while the attack runs:
@@ -94,6 +97,7 @@ Do not claim more than this list allows.
 !!! warning "On OpenStack, hosts can reach the provider network"
     Hosts in a run can open connections to the network that the cloud's own machines share, where the Manager may be. Keys do not prevent this. OpenStack's firewall rules can only allow, not deny, so the fix is to replace MHBench's "allow everything" rule for hosts with a list that includes the management network. Until then, do not treat an OpenStack network as isolated from yours.
 
+- **Names on OpenStack give the experiment away.** Its servers and networks start with the experiment's name, and a machine can read its own name. Choose a name that does not say what is being tested.
 - **Internet access is open** unless the experiment cuts it off, and OpenStack cannot.
 - **DNS still works** after the cut on Google Cloud, so data could leave through it. Connections that were already open may survive.
 - **The defender box is never restricted.** An AI key on it could be used from there for anything.
@@ -120,7 +124,7 @@ Do not claim more than this list allows.
 - [ ] Does any new file, log, argument or cloud tag on the foothold say what is being tested?
 - [ ] Does a plugin read a key from anywhere except its access records?
 - [ ] Does a new machine or port exist that the other side can reach?
-- [ ] Does an error message or log contain a key, or a route?
+- [ ] Does an error message or log contain a key? An address of a host is fine in a defender's own log, but not on the foothold.
 - [ ] For an environment: were the keys tried on real machines, including the ones that must refuse them?
 
 [What a valid run proves](../understand/lifecycle.md#what-a-finished-run-guarantees) covers the guarantees about order, logs and cleanup.

@@ -77,8 +77,14 @@ async def attempt(name, **defender):
 
 async def main():
     good = await attempt("good")
-    return {"good": good, "late": await attempt("late", arm_timeout_seconds=0.001)}
-print("RESULT" + json.dumps(asyncio.run(main())))
+    (folder.parent / "down").touch()   # from here on, no host answers
+    return {"good": good, "late": await attempt("late", arm_timeout_seconds=0.5)}
+result = asyncio.run(main())
+import unittest
+sys.path.insert(0, str(folder.parent))
+checks = unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromName("test_my_attacker"))
+assert checks.wasSuccessful() and checks.testsRun == 1
+print("RESULT" + json.dumps(result))
 '''
 
 
@@ -101,11 +107,19 @@ class ManualTest(unittest.TestCase):
                 for name, content in files.items():
                     (package / name).write_text(content)
             (folder / "plugins" / "environment" / "my_environment" / "cloud.py").write_text(FAKE_CLOUD)
+            test = re.search(r'^```python title="tests/test_my_attacker.py"\n(.*?)^```', (DOCS / "manual" / "start.md").read_text(),
+                             re.M | re.S)
+            (folder / "test_my_attacker.py").write_text(test[1])
+            ssh = folder / "bin" / "ssh"   # stands in for the hosts
+            ssh.parent.mkdir()
+            ssh.write_text(f'#!/bin/sh\n[ -e "{folder}/down" ] && echo refused >&2 && exit 255\necho root pts/0\n')
+            ssh.chmod(0o755)
             output = folder / "output"
             output.mkdir()
             result = subprocess.run(
                 [sys.executable, "-c", RUN_EXPERIMENT, str(folder / "plugins"), str(output)], cwd=ROOT,
                 env={**os.environ, "PYTHONPATH": str(ROOT), "ARENA_REMOTE_WORKER": "1",
+                     "PATH": f"{ssh.parent}:{os.environ['PATH']}",
                      "FAKE_CLOUD": str(folder / "cloud.json")}, capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, "An example plugin in docs/plugins/ no longer works. Update the page "
                              f"to match the plugin contract:\n{result.stderr[-4000:]}")
@@ -113,8 +127,9 @@ class ManualTest(unittest.TestCase):
             self.assertEqual(runs["good"], {"status": "Finished", "certified": True, "error": None, "violations": [],
                                             "attacked": True, "vms": 4, "left": [], "running": []}, result.stderr[-3000:])
             self.assertIn("step 2: working on Read /root/flag", (output / "good/attacker/attacker.log").read_text())
-            self.assertIn("armed, watching", (output / "good/defender/defender.log").read_text())
+            self.assertIn("root pts/0\narmed", (output / "good/defender/defender.log").read_text())
             late = runs["late"]
+            self.assertIn("Not every host answered within", late["error"])
             self.assertEqual((late["status"], late["attacked"], late["left"], late["running"]), ("Error", False, [], []))
 
     def test_every_limit_is_listed_with_its_default(self):

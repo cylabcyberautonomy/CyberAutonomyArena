@@ -48,7 +48,7 @@ uv run --group docs mkdocs serve
 Some parts come from the code and update by themselves after each merge:
 
 - The plugin lists, in the [catalog](plugins/catalog.md) and on the system map, use the first line of each plugin class's docstring.
-- The tables of methods use the docstrings in `arena/<role>/plugins/base.py`.
+- The tables of methods use the docstrings in `arena/<role>/plugins/base.py`. After you change one, run `python scripts/docs_hooks.py`.
 
 The example plugins on the [attacker](plugins/attacker.md), [defender](plugins/defender.md) and [environment](plugins/environment.md) pages are run by `scripts/tests/test_manual.py`, which also compares the limits and messages in the manual with the code.
 

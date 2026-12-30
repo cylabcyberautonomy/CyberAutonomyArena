@@ -111,7 +111,7 @@ class DefenderPlugin(BaseModel):
     @abstractmethod
     async def setup(self, experiment, cfg: ExperimentManagerConfig,
                     bastion_ip: Optional[str] = None, access=None) -> "PreparedDefender":
-        """REQUIRED. Arm the defender and block until it is actually armed, then return the baton. There is no default: returning reports the defender ready."""
+        """REQUIRED. Arm the defender and block until it is actually armed, then return a PreparedDefender. There is no default: returning reports the defender ready."""
         ...
 
     async def start(

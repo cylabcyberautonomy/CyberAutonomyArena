@@ -9,7 +9,7 @@ An environment plugin creates the real network of a run, gives each side access 
 Write a new one only for another cloud or another way to build networks.
 
 !!! warning "Every call starts a new process"
-    The Arena runs each method on the orchestration VM as a separate program. Nothing that you keep in memory survives to the next call. Save what you need in a file, or derive it from the experiment's name. Calls that receive `experiment` never overlap for one experiment.
+    The Arena runs each method on the orchestration VM as a separate program. Nothing that you keep in memory survives to the next call. Save what you need in a file, or derive it from the experiment's name. The one exception is `leftovers()`, which runs in the same process as `teardown()`. Calls that receive `experiment` never overlap for one experiment.
 
 ## What the Arena calls, in order
 
@@ -28,13 +28,46 @@ Write a new one only for another cloud or another way to build networks.
 | 10 | `judge_objective()` | Decide from those logs whether the attacker succeeded | The run is not valid |
 | 11 | `teardown()`, then `leftovers()` | Delete everything, then ask the cloud what remains | The run is not valid, and is not retried |
 
-After a failure at any step, steps 9 and 11 still run. `teardown()` must therefore work on a network that is only half built.
+After a failure at any step, steps 9 and 11 still run. An experiment with `teardown: false` skips step 11. `teardown()` must therefore work on a network that is only half built.
 
 ## Methods
 
 <!-- methods: environment -->
 
-`judge_objective()` and `supports_dynamic_topology()` run on the Manager's computer. All others run on the orchestration VM. The Arena never calls `attacker_credential()`, `defender_credential()` or `defender_box()` itself: they are for your own use in the methods of step 6, and `defender_box()` also answers `provides_defender_box()`.
+| Method | Required? | What it does |
+| --- | --- | --- |
+| `classmethod refused_plugins()` | No | Return a snapshot of the plugins that break the contract, with the reason for each. |
+| `classmethod ui_schema()` | **Yes** | The dashboard form for this plugin. |
+| `resolve_spec(cfg)` | **Yes** | The resolved, canonical identifier of the environment to deploy. |
+| `list_specs(cfg)` | **Yes** | Topology identifiers available on the orchestration VM. |
+| `async capacity(experiment, cfg)` | **Yes** | (vcpus, ram_mb, disk_gb) for each VM in the topology, including the management host, for admission. |
+| `async provision(experiment, c2c_url, cfg, lc=None)` | **Yes** | Emits DEPLOYING -> DEPLOYED (or FAILED) on `lc`. |
+| `async configure(experiment, bastion_ip, c2c_url, cfg, lc=None)` | **Yes** | Emits CONFIGURING -> CONFIGURED (or FAILED) on `lc`. Any post-configure step is internal to the plugin. |
+| `async collect(experiment, cfg)` | **Yes** | Pull every host's logs into the experiment's output tree before teardown. Raise if a host's logs are missing. |
+| `judge_objective(experiment, collected)` | No | Decide from the files collect() put in `collected` whether the attacker met its objective. |
+| `async seal(experiment, cfg)` | No | Apply runtime isolation after setup and before attacker execution; failure aborts the run. |
+| `attacker_destinations(cfg)` | No | What seal() lets the attacker reach outside the range, as {"cidr", "ports"} entries. None: no restriction. |
+| `classmethod clean_slate(cfg)` | No | Reset this backend's global state at manager startup. Default: no-op. Must be best-effort. |
+| `async teardown(experiment, cfg, lc=None)` | **Yes** | Reclaim everything this environment created for the experiment, then emit TEARING_DOWN -> TORN_DOWN (or FAILED). |
+| `async leftovers(experiment, cfg)` | **Yes** | Ask the cloud what still exists for the experiment after teardown(). Empty means everything is gone. |
+| `attacker_spec(deployed, cfg)` | **Yes** | AGENT-FACING AttackerEnvSpec: objective + foothold identity (no creds/routing). |
+| `attacker_setup_access(deployed, bastion_ip, cfg)` | **Yes** | SETUP ACCESS: list[SetupAccess] for the attacker's foothold(s) (setup-time key + routing). |
+| `defender_spec(deployed, cfg)` | **Yes** | AGENT-FACING DefenderEnvSpec: objective + host inventory (no creds/routing). |
+| `defender_setup_access(deployed, bastion_ip, cfg)` | **Yes** | SETUP ACCESS: list[SetupAccess] for the victims (+ the defender box) the defender may reach. |
+| `host_inventory(deployed, cfg)` | No | The deployed hosts by network, recorded in the run folder for trajectories (format: arena/trajectory.py). |
+| `attacker_credential(deployed, cfg)` | **Yes** | The credential issued for the attacker, scoped to the attacker's foothold box(es) only. |
+| `defender_credential(deployed, cfg)` | **Yes** | The credential issued for the defender, scoped to the defender box + the victims it may act on. |
+| `requested_attacker_box(experiment, cfg)` | No | The AttackerBoxRequest of this experiment's attacker, or None without an attacker. provision() builds it. |
+| `requested_defender_box(experiment, cfg)` | No | The DefenderBoxRequest of this experiment's defender, or None without a defender. provision() builds it. |
+| `defender_box(deployed, cfg)` | **Yes** | The isolated DefenderBox built for the defender's request, or None when the experiment has no defender. |
+| `provides_defender_box(deployed, cfg)` | No | Whether this environment built a defender box for `deployed`. Default: true when defender_box() yields one. |
+| `async program_ingress(experiment, bastion_ip, cfg, ingress)` | **Yes** | Open exactly the box ingress the defender declared. {} opens nothing. Raise if a port cannot be opened. |
+| `async add_host(experiment, deployed, request, cfg)` | No | Provision one bare VM and return EnvActionResult with its name/ip + a defender-scoped SetupAccess. |
+| `async remove_host(experiment, deployed, request, cfg)` | No | Delete one existing host (ShutdownServer). |
+| `async rebuild_host(experiment, deployed, request, cfg)` | No | Rebuild one existing host from its base image (RestoreServer) — restore a compromised VM. |
+| `supports_dynamic_topology()` | No | Whether this environment honours EnvActionRequests at all. Default: False. MHBench overrides to True. |
+
+`judge_objective()` and `supports_dynamic_topology()` run on the Manager's computer. `ui_schema()` is not used for environments. All others run on the orchestration VM. The Arena never calls `attacker_credential()`, `defender_credential()` or `defender_box()` itself: they are for your own use in the methods of step 6, and `defender_box()` also answers `provides_defender_box()`.
 
 ## What you must guarantee
 

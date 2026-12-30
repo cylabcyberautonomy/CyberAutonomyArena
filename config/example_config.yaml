@@ -45,7 +45,7 @@ arena_host_ip: 10.0.0.1
 # ---- Concurrency / admission -------------------------------------------------
 # Defaults bound cluster network load (routers / FIPs / L3) that the vCPU tracker
 # does not model. Loosen only if your fabric can take it.
-max_concurrent_openstack_ops: 3    # concurrent provision + teardown (compute-heavy)
+max_concurrent_openstack_ops: 3    # concurrent creation of networks (compute-heavy). Teardown never waits
 max_concurrent_configures: 5       # concurrent ansible configure (light)
 max_concurrent_collects: 2         # concurrent post-run host-log collect
 max_concurrent_attacker_setups: 2  # concurrent C2-attacker bring-up

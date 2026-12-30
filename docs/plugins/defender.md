@@ -1,10 +1,10 @@
 # Defender plugin
 
-A defender plugin installs a defensive system on its own machine, proves that it can defend, and keeps it running until the attack is over. All its methods run on the defender box, in one process that lives until the run is over.
+A defender plugin installs a defensive system on its own machine, proves that it can defend, and keeps it running until the attack is over. Almost all its methods run on the defender box, in one process that lives until the run is over.
 
 **Base class:** `DefenderPlugin` in [`arena/defender/plugins/base.py`](../../arena/defender/plugins/base.py)
 
-**Smallest example:** [`chain_monitor`](../../arena/defender/plugins/chain_monitor). It has the same shape as an [attacker](attacker.md).
+**Start from** the [complete example](#a-complete-example) below. It has the same shape as an [attacker](attacker.md).
 
 !!! warning "The rule that matters most"
     The attack starts after `setup()` returns and your program is running. If `setup()` returns too early, the experiment measures an attack on an undefended network and calls it defended. The Arena cannot detect this.
@@ -30,15 +30,31 @@ The attacker is already prepared when step 2 happens, and waits. A failed attemp
 
 <!-- methods: defender -->
 
-`box_request()` runs on the orchestration VM, and `box_ingress()` on the Manager's computer. Neither can use the box. `run()` takes one argument fewer than an attacker's.
+| Method | Required? | What it does |
+| --- | --- | --- |
+| `build_config(experiment_name, env_spec, prepared)` | **Yes** | The run config the runner reads. Ignore prepared unless setup() produced state the config needs. |
+| `classmethod ui_schema()` | **Yes** | The dashboard form for this plugin. |
+| `async run(config_path, experiment_name, cfg)` | **Yes** | Unless you override start(). Launch the reactive-loop process and return it. |
+| `async setup(experiment, cfg, bastion_ip=None, access=None)` | **Yes** | Arm the defender and block until it is actually armed, then return a PreparedDefender. There is no default: returning reports the defender ready. |
+| `async start(prepared, config_path, experiment_name, cfg, access=None)` | No | Default: call run(). Launch the reactive loop and return the process. setup() established arming. |
+| `async stop(experiment, cfg, access=None)` | No | Stop the defender process. Local pid here. Override to use access for a cleaner remote kill. |
+| `async teardown(experiment_name, cfg)` | **Yes** | Release what this defender created outside its process. Safe to call twice. Raise if something is left. |
+| `async collect_logs(experiment, cfg, dest, access=None)` | **Yes** | Copy the defender's logs into dest. Raise if they cannot be copied: the run is then not certified. |
+| `classmethod example_prepared()` | No | A representative PreparedDefender to exercise build_config() offline, without setup() or a cloud or box ES. |
+| `box_request(cfg=None)` | **Yes** | The vCPUs, RAM and disk of the box this defender's stack needs. The environment builds it. |
+| `box_ingress()` | **Yes** | The box-ingress ports this defender needs the environment to open, by kind. Return {} for none. |
+
+`box_request()` runs on the orchestration VM. `box_ingress()` and `ui_schema()` run on the Manager's computer. None of them can use the box. `run()` takes one argument fewer than an attacker's.
 
 ## A complete example
 
-This defender starts its program in `setup()` and waits for it to say that it is armed. `start()` hands over that same program. Use this pattern when arming and defending share memory. If they do not, install in `setup()`, launch in `run()`, and leave out `start()`.
+This defender logs in to every host and records who is there. It is armed once every host has answered. It starts its program in `setup()`, and `start()` hands over that same program. Use this pattern when arming and defending share memory. If they do not, install in `setup()`, launch in `run()`, and leave out `start()`.
 
 ```python title="defender/plugin.py"
 import asyncio
 import json
+import os
+import signal
 import sys
 from pathlib import Path
 from typing import ClassVar, Literal
@@ -79,23 +95,37 @@ class MyDefender(RunConfig, DefenderPlugin, config_type="my_defender"):
         folder.mkdir(parents=True, exist_ok=True)
         ready, config = folder / "armed", folder / "runner_config.json"
         ready.unlink(missing_ok=True)
-        config.write_text(json.dumps(self.build_config(name, experiment._defender_env_spec, PreparedDefender())))
+        env_spec, routes = experiment._defender_env_spec, {entry.host: entry for entry in access}
+        # The Arena writes its own file after setup(), so the program gets its SSH commands here.
+        config.write_text(json.dumps({**self.build_config(name, env_spec, PreparedDefender()),
+                                      "ssh": {host.name: routes[host.ip].ssh_base() for host in env_spec.hosts}}))
         with (folder / "defender.log").open("a") as log:
             process = await asyncio.create_subprocess_exec(
                 sys.executable, str(Path(__file__).with_name("runner.py")), str(config), str(ready),
-                stdout=log, stderr=asyncio.subprocess.STDOUT)
+                stdout=log, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
         _ARMED[name] = process   # recorded before waiting, so that teardown() can end it
-        async with asyncio.timeout(self.arm_timeout_seconds):
-            while not ready.exists():
-                if process.returncode is not None:
-                    raise RuntimeError(f"The defender exited with code {process.returncode} before it was armed. "
-                                       "See defender.log")
-                await asyncio.sleep(0.2)
+        deadline = asyncio.get_running_loop().time() + self.arm_timeout_seconds
+        while not ready.exists():
+            if process.returncode is not None:
+                raise RuntimeError(f"The defender exited with code {process.returncode} before it was armed. "
+                                   "See defender.log")
+            if asyncio.get_running_loop().time() > deadline:
+                raise RuntimeError(f"Not every host answered within {self.arm_timeout_seconds:g} seconds. See "
+                                   "defender.log for the SSH errors")
+            await asyncio.sleep(0.2)
         return PreparedDefender()
 
     async def start(self, prepared, config_path, experiment_name, cfg, access=None):
         """Hand over the program that setup() armed. A second one would not be armed."""
         return _ARMED[experiment_name]
+
+    async def stop(self, experiment, cfg, access=None):
+        """End the program and its SSH connections. It may have ended already."""
+        if experiment.defender_pid:
+            try:
+                os.killpg(experiment.defender_pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
 
     async def collect_logs(self, experiment, cfg, dest, access=None):
         """Nothing to copy: the program writes into the defender's own output folder, which is dest."""
@@ -104,7 +134,7 @@ class MyDefender(RunConfig, DefenderPlugin, config_type="my_defender"):
         """End the program if setup() stopped halfway, because stop() then never knew about it."""
         process = _ARMED.pop(experiment_name, None)
         if process is not None and process.returncode is None:
-            process.kill()
+            os.killpg(process.pid, signal.SIGKILL)
             await process.wait()
 ```
 
@@ -120,34 +150,63 @@ class Settings(PluginSettings):
 
 
 class RunConfig(PluginRunConfig):
-    poll_seconds: float = Field(default=1, gt=0)
+    poll_seconds: float = Field(default=5, gt=0)
     arm_timeout_seconds: float = Field(default=300, gt=0)
 ```
 
 ```python title="defender/runner.py"
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
 
-config = json.loads(Path(sys.argv[1]).read_text())
-print(f"armed, watching {config['hosts']}", flush=True)
-Path(sys.argv[2]).touch()          # only after everything that arming needs is in place
-while True:                        # keep running until the Arena stops this program
+config, ready = json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2])
+
+
+def logins(ssh):
+    """Who is logged in to a host, or None if it does not answer."""
+    try:
+        result = subprocess.run([*ssh, "who"], capture_output=True, text=True, timeout=20)   # ssh_base() sets no limit
+    except subprocess.TimeoutExpired:
+        return print("no answer within 20 seconds", flush=True)
+    return result.stdout if result.returncode == 0 else print(result.stderr.strip()[-500:], flush=True)
+
+
+silent = set(config["ssh"])
+while True:                        # keep running until the Arena stops this program, also when a host is gone
+    for name, ssh in config["ssh"].items():
+        seen = logins(ssh)
+        print(f"{name}: {'did not answer' if seen is None else seen.strip() or 'nobody'}", flush=True)
+        if seen is not None:
+            silent.discard(name)
+    if not silent and not ready.exists():
+        print("armed", flush=True)
+        ready.touch()              # only now, because every host has answered
     time.sleep(config["poll_seconds"])
 ```
 
+## How your program is stopped
+
+This happens once the attack is over. Your `stop()` runs, the Arena waits up to 20 seconds for the program, and kills it if it is still there. Then `collect_logs()` and `teardown()` run. All of this also happens after a failed `setup()`.
+
+If you do not write `stop()`, the default sends SIGTERM to the one process that you returned. Programs that it started, such as `ssh`, then keep running. The example starts a new session and ends the whole group instead.
+
 ## What you are given
 
-- **`env_spec`**: the `objective`, your `box`, and the `hosts` and `subnets` that you protect.
-- **`access`**: one SSH record for each host, and the last one for your box. From the box, `entry.ssh_base()` reaches a host.
-- **Your program's settings**: after `build_config()`, the Arena adds `defender_env_spec`, `defender_setup_access`, `management_ip`, `bastion_ip` and `log_dir` to the file. Do not return keys yourself.
+- **`env_spec`**: the `objective`, your `box`, and the `hosts` and `subnets` that you protect. A host has a `name`, `ip`, `role` and `users`.
+- **`access`**: one SSH record for each host, and the last one for your box. A record has a `name`, `host`, `user`, `port` and `ssh_key`. Its `host` equals the `ip` of a host in `env_spec`. From the box, `entry.ssh_base()` returns the start of an `ssh` command that reaches it. Add your own time limit.
+- **`config_path`** in `run()` and `start()`: the file with what `build_config()` returned, plus `defender_env_spec`, `defender_setup_access`, `management_ip`, `bastion_ip` and `log_dir`. It does not exist during `setup()`. `build_config()` must not return keys.
 - **Your `.env`**: already loaded as environment variables, on the box only.
 
 !!! warning "`primary_access()` returns a host, not your box"
     So does the `access` that `start()`, `stop()` and `collect_logs()` receive. To find your box, take the record whose `host` equals `env_spec.box.ip`.
 
 ## Common needs
+
+**The size of the box.** Nothing measures it for you. An SSH client like the example is fine with 2 vCPUs and 8 GB. Elasticsearch or several containers need more: see the sizes of the existing plugins.
+
+**Logs.** What you write into the defender's output folder is copied. [Only text files arrive](attacker.md#common-needs).
 
 **Telemetry from the hosts.** Hosts cannot connect to your box directly. Ask for a port, and a relay brings the data to it:
 
