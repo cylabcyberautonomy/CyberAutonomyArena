@@ -27,7 +27,7 @@ orchestration:
 arena_host_ip: 10.0.0.1
 ```
 
-`orchestration` describes the Linux VM that runs the environment plugin. Connect to it once with `ssh` first, because the Arena only accepts hosts that your computer already knows. `arena_host_ip` is your computer's address as the machines in an experiment see it. The template explains the optional limits and timeouts.
+`orchestration` describes the Linux VM that runs the environment plugin. Connect to it once with `ssh` first, because the Arena only accepts hosts that your computer already knows. `arena_host_ip` is your computer's address as the machines in an experiment see it. The template explains the optional limits and timeouts, and `vm`, which lets the Arena delete the orchestration VM on request or [when it is idle](../operate/index.md#when-the-orchestration-vm-is-idle).
 
 To run a second Manager with another file, set the `EXPERIMENT_MANAGER_CONFIG` environment variable to its path. Give it its own `registry_path` and `output_dir`: by default both Managers would use the same ones, and each cleans up the experiments in its registry when it starts and stops.
 

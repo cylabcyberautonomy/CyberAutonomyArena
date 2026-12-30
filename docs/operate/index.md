@@ -7,13 +7,19 @@ The Arena Manager is a service with effects beyond its own process. Know what st
 | Action | Experiments in the registry | Orchestration VM |
 | --- | --- | --- |
 | Start the Manager | Leftover experiments are cancelled and their machines deleted | Prepared for use |
-| Stop the Manager normally | Same as at start, including experiments that are still running | Kept |
+| Stop the Manager normally | Same as at start, including experiments that are still running | Kept, unless it is set to delete itself when idle |
 | `DELETE /experiments/{experiment_name}` | That one experiment is cancelled and its machines deleted, even with `teardown: false` | Kept |
 | `POST /manager/teardown` | All are cancelled and deleted, including those with `teardown: false` | **Deleted** |
 
 Starting and stopping keep the machines of experiments submitted with `teardown: false`. Those machines continue to cost money until you delete the experiment.
 
 Cleanup covers only the experiments in this Manager's registry. It never resets the whole cloud project.
+
+## When the orchestration VM is idle
+
+If `orchestration.vm` is set, the VM also deletes itself after two hours without use, even if your computer is off. Change the time with `delete_after_idle_minutes`, or set it to `null` to keep the VM. It stays while any experiment's machines exist, while a Manager is using it, or while someone is logged in. After a deletion, create a new VM and update `orchestration` before you start the Manager again.
+
+`GET /manager` reports the setting as `orchestration_vm_idle`. The [configuration reference](../configuration.md#deletion-when-idle) lists the permissions that the VM needs.
 
 ## Remove everything
 

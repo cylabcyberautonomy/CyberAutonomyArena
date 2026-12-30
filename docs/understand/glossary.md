@@ -23,6 +23,6 @@ These terms are used consistently across the documentation. Names of code fields
 | **Violation** | A broken guarantee, recorded in the runtime result. |
 | **Goal outcome** | A study-specific assessment based on authoritative evidence and an explicit scoring rule. |
 | **Readiness** | Reported when a plugin's `setup()` returns. The attack starts only after both sides are ready and the defender is running. |
-| **Orchestration VM** | Linux VM that you provide, where the environment plugin runs. It serves many runs and outlives them. |
+| **Orchestration VM** | Linux VM that you provide, where the environment plugin runs. It serves many runs and outlives them, but can be set to delete itself when idle. |
 
 Avoid alternate names for credentials that imply unrestricted reach. Distinguish an experiment's submitted configuration, its running instance, its logs, its runtime result and its scored outcome; they answer different questions.

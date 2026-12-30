@@ -1,18 +1,27 @@
+---
+hide:
+  - toc
+---
+
 # Experiment lifecycle
 
-An experiment passes through provisioning, agent preparation, engagement and cleanup. The critical ordering rule is simple: **when a defender is selected, it must be armed and running before the attacker starts**. Starting a defender process alone does not mean it is ready to defend.
+**When does each part act, and what must be true before the attack starts?** One rule matters most: a defender must be armed and running before the attacker starts. Starting its program is not enough.
 
-| Stage | Owner and action | What can go wrong |
-| --- | --- | --- |
-| Admit | Manager asks the environment for the size of every machine and waits for room within its limits. If the run will cut off Internet access, it first checks that the attacker can still reach its AI model | The capacity estimate fails; a model server is not allowed; the run waits in the queue |
-| Provision | Environment creates the machines and network, including the foothold and defender box at the sizes their plugins declare | Backend provisioning fails |
-| Configure | Environment configures hosts and issues a separate key for each side. MHBench tries each key on every machine | A host cannot be configured, or a key opens a machine that it should not |
-| Prepare attacker | Attacker plugin prepares its foothold and reports ready. The attack does not start yet | Setup fails |
-| Arm defender | If selected: the environment opens the ports that the defender declared, defender setup completes, and its program starts | Arming fails; the attempt fails instead of becoming an undefended run |
-| Seal | If the experiment asks for it, the environment [cuts off Internet access](security.md#cutting-off-internet-access) | The restriction cannot be applied; the attack never starts |
-| Engage | Arena starts the attacker; the defender runs until the attack is over | The attacker exits with an error, reaches its time limit or is refused by its model provider; the defender stops early |
-| Collect | Environment and plugins copy their logs while the machines still exist | Some logs are missing. Cleanup continues, but the run is not certified |
-| Tear down | Environment removes the machines and network, then asks the cloud whether anything is left | Resources remain. The run is not certified |
+Pick a stage to follow a run from left to right, or select any box for details. Each row is one participant.
+
+<div id="lifecycle-diagram"><noscript>The diagram needs JavaScript. The text below covers the same ideas.</noscript></div>
+
+## What can go wrong at each stage
+
+| Stage | What can go wrong |
+| --- | --- |
+| Wait for room | The environment cannot report its size; a model server is not allowed; the run waits in the queue |
+| Build and configure | The cloud refuses a machine, a host cannot be configured, or a key opens a machine that it should not |
+| Prepare attacker | Setup fails |
+| Prepare defender | Arming fails. The attempt fails instead of becoming an undefended run |
+| Pass the last gate | [Internet access](security.md#cutting-off-internet-access) cannot be cut off as requested, or a side is no longer ready. The attack never starts |
+| Run the experiment | The attacker exits with an error, reaches its time limit or is refused by its model provider; the defender stops early |
+| Collect and tear down | Some logs are missing, or machines remain in the cloud. The run is not certified |
 
 A run moves through the statuses `Queued`, `Deploying`, `Deployed`, `Configuring`, `Configured` and `Running`. Both sides are prepared while the status is `Configured`. It ends as `Finished`, `TimedOut`, `Blocked`, `ExperimentTimedOut` or `Error`; [Inspect evidence and results](../run/results.md#what-each-status-means) explains each one.
 
@@ -60,4 +69,4 @@ Two time limits apply. `attacker_timeout_seconds` limits the attack and ends it 
 
 An experiment submitted with `lease_seconds` is also deleted, machines included, when its client [stops renewing the lease](../configuration.md#clients-that-submit-experiments). This applies with `teardown: false` too.
 
-See [Inspect evidence and results](../run/results.md) for a practical inspection procedure and [Results and evidence](results.md) for interpretation.
+Next: [Isolation and access](security.md) shows what each participant can reach while this happens.
