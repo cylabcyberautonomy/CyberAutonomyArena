@@ -4,6 +4,7 @@
 //   E: {id:[path,label,x,y,anchor]}                      S: [title,text,status,box ids,arrow ids]
 //   more: {box id:'Page title in the menu#section'}, the page that explains that box
 // A step lights up the ids it lists. An id with a minus in front, such as '-box', is crossed out: access is refused.
+// Without steps it is a plain picture, with nothing to select.
 function drawDiagram(id,{height,label,steps,status:prefix='',zones,N,E,S,more={},start=0}){
 const root=document.getElementById(id);
 if(!root)return;
@@ -17,12 +18,18 @@ root.innerHTML=`
 <defs><marker id="sm-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke" stroke="none"/></marker></defs>
 <g class="sm-zones"></g><g class="sm-edges"></g><g class="sm-nodes"></g></svg></div>
 <div class="sm-detail" aria-live="polite"><strong>Details</strong><p>Select any box above to see what it does and where to find it.</p></div>`;
+if(!S.length)root.querySelectorAll('.sm-steps,.sm-now,.sm-detail').forEach(part=>part.remove());
 const $=name=>root.querySelector('.sm-'+name);
 const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
 $('zones').innerHTML=zones.map(([x,y,w,h,t,c='z',i=16])=>`<rect class="${c}" x="${x}" y="${y}" width="${w}" height="${h}"/><text class="zt" x="${x+i}" y="${y+25}">${t}</text>`).join('');
 $('edges').innerHTML=Object.entries(E).map(([k,[d,t,x,y,a]])=>`<g class="e" data-id="${k}"><path d="${d}" marker-end="url(#sm-arrow)"/>${t?`<text x="${x}" y="${y}" text-anchor="${a}">${t}</text>`:''}<text class="x" text-anchor="middle">✕</text></g>`).join('');
 for(const g of $('edges').children){const path=g.querySelector('path'),at=path.getPointAtLength(path.getTotalLength()/2),x=g.querySelector('.x');x.setAttribute('x',at.x);x.setAttribute('y',at.y+7)}
 $('nodes').innerHTML=Object.entries(N).map(([k,[x,y,w,h,t,l]])=>`<g class="n" data-id="${k}" tabindex="0" role="button" aria-label="${t}"><rect x="${x}" y="${y}" width="${w}" height="${h}"/><text class="t" x="${x+12}" y="${y+25}">${t}</text>${l.map((s,i)=>`<text x="${x+12}" y="${y+47+i*20}">${s}</text>`).join('')}<text class="x" x="${x+w-10}" y="${y+22}" text-anchor="end">✕</text></g>`).join('');
+if(!S.length){
+  root.classList.add('plain');root.querySelector('svg').setAttribute('role','img');
+  for(const g of $('nodes').children)for(const name of ['tabindex','role'])g.removeAttribute(name);
+  return;
+}
 $('steps').innerHTML=S.map((s,i)=>`<button type="button" data-i="${i}">${i+1}. ${s[0]}</button>`).join('');
 let current=0;
 const show=(i,move)=>{
