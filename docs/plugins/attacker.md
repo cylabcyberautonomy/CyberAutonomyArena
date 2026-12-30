@@ -166,7 +166,7 @@ for step in range(config["steps"]):
 
 ## Before you open a pull request
 
-Follow [the steps for every plugin](../manual/index.md#work-in-this-order). For an attacker, also check that:
+Follow [the steps for every plugin](../manual/start.md#work-in-this-order). For an attacker, also check that:
 
 - [ ] `run()` returns at once, and your program exits with 0 when it ends normally.
 - [ ] `stop()` ends child processes too, and works when the program is already gone.

@@ -12,7 +12,7 @@ The arena (`arena/experiment/execution.py`) drives each system through a fixed l
 inside a plugin**; no plugin reaches into the arena. Swapping any system is choosing a different plugin —
 no arena change. The conceptual reference lives in `docs/` (`understand/architecture.md`,
 `understand/lifecycle.md`). The manual for changing the arena is `docs/manual/` and `docs/plugins/`: start with
-`docs/manual/index.md`. This file is the practical "how to extend" guide.
+`docs/manual/start.md`. This file is the practical "how to extend" guide.
 
 ---
 

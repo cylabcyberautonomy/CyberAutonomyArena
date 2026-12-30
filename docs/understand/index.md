@@ -14,4 +14,4 @@ Read them in order, or go straight to your question:
 
 The [glossary](glossary.md) defines the terms that they share.
 
-If you already know the system and want to run it, follow [Run experiments](../run/index.md). If you want to change the Arena or add a plugin, start with [Work on the Arena](../manual/index.md).
+If you already know the system and want to run it, follow [Run experiments](../run/index.md). If you want to change the Arena or add a plugin, start with [Work on the Arena](../manual/start.md).

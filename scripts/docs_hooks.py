@@ -24,7 +24,7 @@ REDIRECTS = {
     "defenders": "plugins/defender", "environments": "plugins/environment", "getting-started": "run/index",
     "lifecycle": "understand/lifecycle", "results": "run/results", "system-map": "understand/architecture",
     "understand/system-map": "understand/architecture",
-    "plugins/index": "manual/index", "plugins/conventions": "manual/index", "plugins/testing": "manual/index",
+    "plugins/index": "manual/start", "plugins/conventions": "manual/start", "plugins/testing": "manual/start",
     "plugins/first-plugin": "plugins/defender", "understand/security": "manual/isolation",
     "security-model": "manual/isolation",
 }

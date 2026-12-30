@@ -54,7 +54,7 @@ nav:
       - 2. How a run works: guide/run.md
       - 3. Schedule and monitor: guide/experiments.md
   - Details:
-      - Work on the Arena: manual/index.md
+      - Work on the Arena: manual/start.md
       - Attacker plugin: plugins/attacker.md
       - Defender plugin: plugins/defender.md
       - Environment plugin: plugins/environment.md

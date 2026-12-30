@@ -9,7 +9,7 @@ Find the run through `GET /experiments/{experiment_name}`, then read its `error`
 | Submission returns HTTP 503 | Whether the Manager can open `https://www.googleapis.com` | Nothing was queued. The Manager needs Google's public keys to check the login |
 | Submission returns HTTP 409 | The name is already in the registry or the output folder, or the Manager is being torn down | Submit with a new name. Use `overwrite: true` only when you intend to replace the old run |
 | Submission returns HTTP 422 | The message names the field, file or plugin method that is wrong | Fix it, then repeat the check with `POST /experiments/validate` |
-| A plugin is refused | The message lists the methods it lacks | See [what each plugin must have](../manual/index.md#rules-for-every-plugin) |
+| A plugin is refused | The message lists the methods it lacks | See [what each plugin must have](../manual/start.md#rules-for-every-plugin) |
 | Stays `Queued` | `max_active_experiments`, `max_active_vms`, `max_active_cpus` and competing runs | Wait, or change the limits. A higher priority changes the order, not the capacity |
 | Fails before deployment, and `error` mentions `runtime_egress` | The model servers that the error names | Add the entries from the error to `runtime_egress.attacker_destinations`. Prefer the provider's published ranges, because single addresses can change |
 | `error` says that runtime egress sealing failed | `environment/orchestration/egress.log` | Resolve the firewall problem. The attack did not start |

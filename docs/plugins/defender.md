@@ -187,7 +187,7 @@ Read the port and token in `setup()`. The other kinds are `RemoveHost` and `Rebu
 
 ## Before you open a pull request
 
-Follow [the steps for every plugin](../manual/index.md#work-in-this-order). For a defender, also check that:
+Follow [the steps for every plugin](../manual/start.md#work-in-this-order). For a defender, also check that:
 
 - [ ] `setup()` waits for a real sign that the defense works, with a time limit, and raises if it never comes.
 - [ ] The program keeps running when nothing happens, and when one host stops answering.

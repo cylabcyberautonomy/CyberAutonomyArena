@@ -6,12 +6,12 @@ act:[146,48,1040,60,'Active experiment',['25 at once, max_active_experiments'],'
 vms:[278,118,908,60,'Machines',['No limit unless you set max_active_vms or max_active_cpus'],'Every machine of the run counts from the moment the run is admitted until the cloud has deleted it. This protects the cloud’s quota.',['arena/environment/capacity.py']],
 clock:[410,188,776,60,'Time limit of the attempt',['6 hours, experiment_timeout_seconds'],'Starts when machines are created, so waiting in line does not count. When it runs out, everything is deleted and the run is not retried.',['arena/experiment/scheduling.py']],
 dep:[410,258,116,60,'Build slot',['10 at once'],'The setting is max_deployed. It is kept until configuring starts, so machines are not created faster than they can be configured.',['arena/experiment/execution.py']],
-atk:[806,258,116,60,'Attack limit',['None by default'],'The setting is attacker_timeout_seconds. The run then ends as TimedOut, which can still be a valid result.',['arena/experiment/processes.py']],
+atk:[806,258,116,60,'Attack limit',['None set'],'The setting is attacker_timeout_seconds. The run then ends as TimedOut, which can still be a valid result.',['arena/experiment/processes.py']],
 make:[410,328,116,60,'Create',['3 at once'],'The setting is max_concurrent_openstack_ops, on every cloud. A defender that adds or rebuilds a host during the attack also takes one of these slots.',['arena/experiment/execution.py','arena/env_action_server.py']],
 conf:[542,328,116,60,'Configure',['5 at once'],'The setting is max_concurrent_configures.',['arena/experiment/execution.py']],
-arm:[674,328,116,60,'Arm defender',['Same 5 slots'],'Arming a defender takes a max_concurrent_configures slot again, because it works on the hosts just as configuring does.',['arena/experiment/execution.py']],
+arm:[674,328,116,60,'Arm',['Same 5 slots'],'Arming a defender takes a max_concurrent_configures slot again, because it works on the hosts just as configuring does.',['arena/experiment/execution.py']],
 coll:[938,328,116,60,'Copy logs',['2 at once'],'The setting is max_concurrent_collects. It covers the hosts’ logs, which can be large.',['arena/experiment/cleanup.py']],
-docker:[674,398,116,60,'Docker setup',['2 at once'],'The setting is max_concurrent_attacker_setups. Only attackers with requires_docker take a slot. Others are prepared at once.',['arena/experiment/execution.py']]
+docker:[674,398,116,60,'Docker',['2 at once'],'The setting is max_concurrent_attacker_setups. Only attackers with requires_docker take a slot. Others are prepared at once.',['arena/experiment/execution.py']]
 };
 const E={};
 const S=[

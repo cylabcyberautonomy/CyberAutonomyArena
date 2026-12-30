@@ -250,7 +250,7 @@ class RunConfig(PluginRunConfig):
 
 ## Before you open a pull request
 
-Follow [the steps for every plugin](../manual/index.md#work-in-this-order). For an environment, also check on the real cloud that:
+Follow [the steps for every plugin](../manual/start.md#work-in-this-order). For an environment, also check on the real cloud that:
 
 - [ ] `configure()` tries both keys on every machine, and raises if one opens too much or too little.
 - [ ] `teardown()` cleans up after a `provision()` that you interrupt halfway.

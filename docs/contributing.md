@@ -1,6 +1,6 @@
 # Contribute
 
-To change the Arena or add a plugin, start with [Work on the Arena](manual/index.md). It says what to read and which files to change. This page covers the pull request and this documentation.
+To change the Arena or add a plugin, start with [Work on the Arena](manual/start.md). It says what to read and which files to change. This page covers the pull request and this documentation.
 
 ## From idea to merged
 
