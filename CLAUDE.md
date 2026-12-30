@@ -71,7 +71,8 @@ of a `KeyError` deep in the run). Declare only keys `build_config()` ALWAYS emit
 ones, and not the arena-injected defender keys like `defender_env_spec`).
 
 **Every step is written out, and a failed step raises.** `arena/plugin_contract.py` refuses, when the class is defined, a
-plugin that lacks a required step, takes its arguments in another order, or overrides a `run_*` framework method. Bases
+plugin that lacks a required step, takes its arguments in another order, calls a method on itself that does not exist, or
+overrides a `run_*` framework method. Bases
 have no do-nothing defaults: a plugin with nothing to do writes the step with a docstring that says why. `Finished` is
 only given to a run that kept every guarantee (`arena/experiment/guarantees.py`; list in `docs/understand/lifecycle.md`). Put a new
 guarantee in the code; use a test or CI check alone only for what the code cannot enforce. When you find a mistake that

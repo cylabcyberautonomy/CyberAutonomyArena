@@ -11,6 +11,7 @@ from pathlib import Path
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -23,7 +24,8 @@ from arena.config import ExperimentManagerConfig
 from arena.defender import DefenderConfig
 from arena.defender.env_spec import DefenderEnvSpec, DefenderSetupAccess
 from arena.experiment import Experiment, ExperimentStatus
-from arena.remote import SSHHost, _bundle
+from arena.defender.plugins.canary.plugin import CanaryDefenderPlugin
+from arena.remote import ConnectionLost, SSHHost, _bundle
 
 NAME = "offline-chain"
 
@@ -56,12 +58,16 @@ class RemoteLifecycleTest(unittest.IsolatedAsyncioTestCase):
         executable(programs / "sha256sum", '#!/bin/sh\necho "0000  $1"\n')
         (root / "home").mkdir()
 
+        test = self
+
         class LocalHost(SSHHost):
             def model_post_init(self, context):
                 self.directory = str(root / "vm")
 
             def ssh_base(self):
-                return ["sh", "-c"]
+                """A connection that breaks when drops() says so. As with ssh, the command may have run by then."""
+                return ["sh", "-c", 'sh -c "$1"; code=$?; test "$0" = keep && exit $code; exit 255',
+                        "drop" if test.drops() else "keep"]
 
         for target, value in (("SSHHost", LocalHost), ("ensure_worker", lambda *args: str(worker))):
             patcher = patch.object(remote_agents, target, value)
@@ -76,13 +82,16 @@ class RemoteLifecycleTest(unittest.IsolatedAsyncioTestCase):
         self.key = root / "scoped-key"
         self.key.write_text("not a real key")
 
+    def drops(self):
+        return False
+
     async def prepare(self, role):
         spec, access = ((AttackerEnvSpec, AttackerSetupAccess) if role == "attacker"
                         else (DefenderEnvSpec, DefenderSetupAccess))
         plugin = getattr(self.experiment, role)
         entries = [access(name=role, host="10.0.0.2", user="root", ssh_key=str(self.key))]
         if role == "defender":
-            entries.append(access(name=plugin.target_host, host="10.0.0.3", user="root", ssh_key=str(self.key)))
+            entries.append(access(name=getattr(plugin, "target_host", "victim"), host="10.0.0.3", user="root", ssh_key=str(self.key)))
         await remote_agents.prepare(plugin, self.experiment, self.cfg, role,
                                     spec(box={"name": role, "ip": "10.0.0.2"}), entries)
 
@@ -110,9 +119,100 @@ class RemoteLifecycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(report["defender_responded"])
         self.assertEqual(len(report["hops"]), 2)
         self.assertIn("remove_marker", (collected["defender"] / "responses.jsonl").read_text())
+        self.assert_no_credentials_left()
+
+    def assert_no_credentials_left(self):
         left = [path.name for path in (self.root / "vm" / "jobs").rglob("*")
                 if path.is_file() and ("keys" in path.parts or path.name in ("input.env", "runtime.env"))]
         self.assertEqual(left, [], "stop() left credentials on the VM")
+
+    async def test_every_repeatable_step_survives_a_dropped_connection(self):
+        """Every connection breaks once, except the one that launches the worker, which must not run twice."""
+        self.enterContext(patch.object(remote_agents, "RECONNECT_SECONDS", 0))
+        connections = 0
+
+        def drops():
+            nonlocal connections
+            connections += 1
+            return connections % 2 == 1
+        real = remote_agents.arun
+
+        async def launch_once(host, command, content=None):
+            if "nohup" not in command:
+                return await real(host, command, content)
+            with patch.object(self, "drops", lambda: False):
+                return await real(host, command, content)
+        self.enterContext(patch.multiple(remote_agents, arun=launch_once))
+        self.drops = drops
+        self.addAsyncCleanup(self.stop, "attacker")
+        await self.prepare("attacker")
+        self.assertGreater(connections, 8)
+        await remote_agents.stop(NAME, self.cfg, "attacker")
+        self.assert_no_credentials_left()
+        # Copying the logs takes an upload, the copy and a removal. Break each of them once.
+        breaks = iter([True, False, True, False, False, False, True])
+        self.drops = lambda: next(breaks, False)
+        await remote_agents.collect_logs(NAME, self.cfg, "attacker", self.root / "collected")
+        self.assertTrue((self.root / "collected" / "execution_host.json").is_file())
+
+    async def test_logs_that_a_plugin_saves_as_an_archive_arrive_without_secrets(self):
+        secret = "a-secret-in-the-plugins-settings"
+        self.cfg.plugins["canary"] = {"environment": {"API_TOKEN": secret}}
+        plugin = self.root / "worker/arena/defender/plugins/canary/plugin.py"
+        source = plugin.read_text()
+        self.assertIn('"/opt/arena-defender"', source)
+        plugin.write_text(source.replace('"/opt/arena-defender"', repr(str(self.root / "box"))))
+        self.experiment.defender = TypeAdapter(DefenderConfig).validate_python({"type": "canary", "checks": ["ssh"]})
+        self.addAsyncCleanup(self.stop, "defender")
+        await self.prepare("defender")
+        await remote_agents.start(NAME, self.cfg, "defender")
+        (self.root / "box/logs/leak.log").write_text(f"token {secret}\n")
+        await remote_agents.stop(NAME, self.cfg, "defender")
+        await remote_agents.collect_logs(NAME, self.cfg, "defender", self.root / "collected")
+        logs = self.root / "collected" / "box_logs"
+        self.assertIn("ssh", json.loads((logs / "connectivity_report.json").read_text())["results"])
+        self.assertRegex((logs / "leak.log").read_text(), "^token ")
+        self.assertNotIn(secret, (logs / "leak.log").read_text())
+
+    async def test_a_lasting_loss_and_a_failed_command_are_reported(self):
+        self.enterContext(patch.object(remote_agents, "RECONNECT_SECONDS", 0))
+        for drops, code, error in ((True, 0, ConnectionLost), (False, 3, RuntimeError)):
+            calls = []
+
+            async def step():
+                calls.append(1)
+                self.drops = lambda: drops
+                return await remote_agents.arun(remote_agents.SSHHost(host="box"), f"exit {code}")
+            with self.assertRaises(error) as caught:
+                await remote_agents.reconnecting(step)
+            self.assertIs(type(caught.exception), error)
+            self.assertEqual(len(calls), remote_agents.RECONNECT_ATTEMPTS if drops else 1)
+
+
+class CanaryLogsTest(unittest.IsolatedAsyncioTestCase):
+    async def test_the_logs_are_copied_from_the_box(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            cfg = ExperimentManagerConfig(arena_host_ip="localhost", output_dir=root / "output")
+            config = root / "output" / NAME / "defender" / "defender_config.json"
+            config.parent.mkdir(parents=True)
+            config.write_text(json.dumps({"defender_env_spec": {"box": {"ip": "10.0.0.2"}}}))
+            (root / "box" / "logs").mkdir(parents=True)
+            (root / "box" / "logs" / "checks.json").write_text("{}")
+            asked = []
+
+            def ssh_base(access):
+                asked.append(access.name)
+                return ["sh", "-c"]
+            entries = [DefenderSetupAccess(name=name, host=host, user="root")
+                       for name, host in (("victim", "10.0.0.3"), ("box", "10.0.0.2"))]
+            plugin = CanaryDefenderPlugin(type="canary")
+            with patch.object(CanaryDefenderPlugin, "_BOX_DIR", str(root / "box")), \
+                 patch.object(DefenderSetupAccess, "ssh_base", ssh_base):
+                await plugin.collect_logs(SimpleNamespace(experiment_name=NAME, _defender_access=entries), cfg, root / "logs")
+            self.assertEqual(asked, ["box"])
+            with tarfile.open(root / "logs" / "box_logs.tar.gz") as archive:
+                self.assertIn("./checks.json", archive.getnames())
 
 
 def is_bytes(node):
