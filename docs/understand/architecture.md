@@ -54,7 +54,7 @@ Optional. Run on the defender box, and declare the box size and the ports that t
 ## Each side gets its own key
 
 The environment plugin issues a separate SSH key for each side, which opens only that side's machines.
-[Isolation and access](security.md) shows what each key opens and which network paths exist.
+[Isolation guarantees](../manual/isolation.md) shows what each key opens and which network paths exist.
 
 ## Where the code is
 

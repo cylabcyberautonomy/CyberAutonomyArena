@@ -11,7 +11,8 @@ The arena runs cyber-range **experiments**. An experiment pairs three pluggable 
 The arena (`arena/experiment/execution.py`) drives each system through a fixed lifecycle and **never reaches
 inside a plugin**; no plugin reaches into the arena. Swapping any system is choosing a different plugin —
 no arena change. The conceptual reference lives in `docs/` (`understand/architecture.md`,
-`understand/lifecycle.md`, `plugins/conventions.md`, `security-model.md`); this file is the practical "how to extend" guide.
+`understand/lifecycle.md`). The manual for changing the arena is `docs/manual/` and `docs/plugins/`: start with
+`docs/manual/index.md`. This file is the practical "how to extend" guide.
 
 ---
 
@@ -47,7 +48,7 @@ startup. The test suite enforces the entry filename.
   registered plugin, `environment_spec` is a path; no bare-string shorthand).
 - **defender** — `defender_plugin` with an optional `defender_config` path. The embedded `{type, ...}` form remains supported.
 
-**Two invariants every plugin must respect** (full rationale in `docs/security-model.md`):
+**Two invariants every plugin must respect** (full rationale in `docs/manual/isolation.md`):
 1. **Scoped credentials.** The environment issues a separate credential per system — the attacker key opens its
    foothold only, the defender key its box + victims only. A plugin gets its key from the injected
    `SetupAccess` and must **never** read the broad management key off disk.
@@ -115,7 +116,8 @@ These checks enforce source conventions without importing arena plugins. The plu
 Each plugin class also needs a docstring. `scripts/docs_hooks.py` puts its first line on the published system
 map. `docs/guide/` is the short guide for people: three pages, each with one diagram in `docs/assets/guide-*.js`. Keep it
 minimal, and put detail in the other pages. `scripts/tests/test_guide.py` compares its tables with the code.
-The map's boxes, arrows and stages are edited by hand in `docs/assets/system-map.js`. Each
+The map's boxes, arrows and stages are edited by hand in `docs/assets/system-map.js`. The manual's three
+example plugins, its limits and its error messages are checked by `scripts/tests/test_manual.py`. Each
 page in `docs/understand/` answers one question and opens with a diagram. Their content is in `experiment-model.js`,
 `lifecycle.js`, `access.js` and `results.js` beside it, and `diagram.js` draws them all. Use the same names for stages
 and machines in every diagram, and link a box to the page that explains it with `more`.

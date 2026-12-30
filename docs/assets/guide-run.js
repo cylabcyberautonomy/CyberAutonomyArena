@@ -25,6 +25,6 @@ const S=[
 ['Save logs','The logs of the hosts, the attacker and the defender are copied to your computer.','Running','hl al dl',''],
 ['Delete','The environment plugin deletes every VM of the run. Then the run gets its final status.','Running, then Finished, TimedOut, Blocked or Error','end','']
 ];
-const more={size:'3. Schedule and monitor',build:'Environment contract',ai:'Attacker contract',di:'Defender contract',end:'Inspect results'};
+const more={size:'3. Schedule and monitor',build:'Environment plugin',ai:'Attacker plugin',di:'Defender plugin',end:'Inspect results'};
 drawDiagram('guide-run',{height:492,axis:[460,'Timeline'],label:'A timeline with one row for each VM. The environment plugin measures and builds the network, the attacker is installed, the defender is installed and starts, the attack runs while the defender runs, then all logs are saved, and last the VMs are deleted',steps:'Stages of a run',status:'Status: ',zones,N,E,S,more});
 }
