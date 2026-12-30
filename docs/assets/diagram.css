@@ -31,10 +31,8 @@
 .arena-diagram svg .e text{font-size:14px;fill:var(--sm-soft)}
 .arena-diagram svg .e.on path{stroke:var(--sm-ink);stroke-width:3.4}
 .arena-diagram svg .e.on text{fill:var(--sm-ink);font-weight:700}
-.arena-diagram svg .a path{fill:none;stroke:var(--sm-soft);stroke-width:1.6}
-.arena-diagram svg .a text{font-size:14px;fill:var(--sm-soft)}
-.arena-diagram svg .a.on path{stroke:var(--sm-ink);stroke-width:4}
-.arena-diagram svg .a.on text{fill:var(--sm-ink);font-weight:700}
+.arena-diagram svg .sm-axis path{fill:none;stroke:var(--sm-soft);stroke-width:1.6}
+.arena-diagram svg .sm-axis text{font-size:16px;fill:var(--sm-soft)}
 .arena-diagram svg .x{display:none;fill:var(--sm-no);font-size:20px;font-weight:700}
 .arena-diagram svg .no .x{display:inline}
 .arena-diagram svg .n.no rect,.arena-diagram svg .e.no path{stroke:var(--sm-no);stroke-width:2.6;stroke-dasharray:7 5}

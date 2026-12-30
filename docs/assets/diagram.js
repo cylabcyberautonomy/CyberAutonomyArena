@@ -2,7 +2,7 @@
 // The pages' own scripts hold the content:
 //   zones: [x,y,width,height,title,class,title offset]   N: {id:[x,y,width,height,title,subtitle lines,description,code paths]}
 //   E: {id:[path,label,x,y,anchor]}                      S: [title,text,status,box ids,arrow ids]
-//   axis: [y,[x,label],...], a timeline with one part for each step, optional
+//   axis: [y,label], a line with an arrow at each end, optional
 //   more: {box id:'Page title in the menu#section'}, the page that explains that box
 // A step lights up the ids it lists. An id with a minus in front, such as '-box', is crossed out: access is refused.
 // Without steps it is a plain picture, with nothing to select.
@@ -26,10 +26,7 @@ $('zones').innerHTML=zones.map(([x,y,w,h,t,c='z',i=16])=>`<rect class="${c}" x="
 $('edges').innerHTML=Object.entries(E).map(([k,[d,t,x,y,a]])=>`<g class="e" data-id="${k}"><path d="${d}" marker-end="url(#sm-arrow)"/>${t?`<text x="${x}" y="${y}" text-anchor="${a}">${t}</text>`:''}<text class="x" text-anchor="middle">✕</text></g>`).join('');
 for(const g of $('edges').children){const path=g.querySelector('path'),at=path.getPointAtLength(path.getTotalLength()/2),x=g.querySelector('.x');x.setAttribute('x',at.x);x.setAttribute('y',at.y+7)}
 $('nodes').innerHTML=Object.entries(N).map(([k,[x,y,w,h,t,l]])=>`<g class="n" data-id="${k}" tabindex="0" role="button" aria-label="${t}"><rect x="${x}" y="${y}" width="${w}" height="${h}"/><text class="t" x="${x+12}" y="${y+25}">${t}</text>${l.map((s,i)=>`<text x="${x+12}" y="${y+47+i*20}">${s}</text>`).join('')}<text class="x" x="${x+w-10}" y="${y+22}" text-anchor="end">✕</text></g>`).join('');
-if(axis){
-  const [y,...parts]=axis,end=1180;
-  $('axis').innerHTML=parts.map(([x,t],i)=>{const to=parts[i+1]?.[0]??end;return `<g class="a"><path d="M${x} ${y}H${to}"${i===parts.length-1?' marker-end="url(#sm-arrow)"':''}/><path d="M${x} ${y-7}V${y+7}"/><text x="${(x+to)/2}" y="${y+24}" text-anchor="middle">${t}</text></g>`}).join('');
-}
+if(axis)$('axis').innerHTML=`<path d="M12 ${axis[0]}H1188" marker-start="url(#sm-arrow)" marker-end="url(#sm-arrow)"/><text x="600" y="${axis[0]+24}" text-anchor="middle">${axis[1]}</text>`;
 if(!S.length){
   root.classList.add('plain');root.querySelector('svg').setAttribute('role','img');
   for(const g of $('nodes').children)for(const name of ['tabindex','role'])g.removeAttribute(name);
@@ -45,7 +42,6 @@ const show=(i,move)=>{
   for(const [part,ids] of [['nodes',on],['edges',lit]])for(const g of $(part).children){
     g.classList.toggle('on',ids.includes(g.dataset.id));g.classList.toggle('no',ids.includes('-'+g.dataset.id));
   }
-  [...$('axis').children].forEach((g,i)=>g.classList.toggle('on',i===current));
   const wrap=$('scroll'),scale=root.querySelector('svg').clientWidth/1184;
   if(move&&wrap.scrollWidth>wrap.clientWidth){const xs=on.map(k=>N[k.replace('-','')]).map(n=>n[0]+n[2]/2);wrap.scrollLeft=(Math.min(...xs)+Math.max(...xs))/2*scale-wrap.clientWidth/2}
 };
