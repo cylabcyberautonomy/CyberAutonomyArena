@@ -7,7 +7,7 @@ hide:
 
 Every experiment gets a network of its own. The Arena builds it, installs the plugins, runs the attack, saves the logs and deletes it.
 
-Each column is a stage, in order from left to right. Each row is a VM. Boxes in the same column belong to the same stage. Pick a stage, or select a box for details.
+Time goes from left to right, and each row is a VM. A longer box takes longer, but the lengths are not to scale. Pick a stage, or select a box for details.
 
 <div id="guide-run"><noscript>The diagram needs JavaScript. The table below covers the same ideas.</noscript></div>
 
