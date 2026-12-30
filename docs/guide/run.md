@@ -7,7 +7,7 @@ hide:
 
 Every experiment gets a network of its own. The Arena builds it, installs the plugins, runs the attack, saves the logs and deletes it.
 
-Read the timeline from left to right. Each row is one VM, and shows what its plugin does and when. Pick a stage to step through it.
+Time goes from left to right, and each row is a VM. A longer box takes longer, but the lengths are not to scale. Pick a stage, or select a box for details.
 
 <div id="guide-run"><noscript>The diagram needs JavaScript. The table below covers the same ideas.</noscript></div>
 
@@ -20,7 +20,8 @@ Read the timeline from left to right. Each row is one VM, and shows what its plu
 | 3 | Install the attacker | Attacker VM | Its repository is downloaded and set up. It does not attack yet | `setup` |
 | 4 | Install the defender | Defender VM | Its repository is downloaded and set up, and the defense starts | `setup` `run` |
 | 5 | Attack | Attacker and defender VMs | The attacker starts. Both run at the same time | `run` |
-| 6 | Save and delete | All of them | The logs of the hosts, attacker and defender are copied to your computer. Then the VMs are deleted | `collect` `collect_logs` `teardown` |
+| 6 | Save logs | All of them | The logs of the hosts, attacker and defender are copied to your computer | `collect` `collect_logs` |
+| 7 | Delete | Orchestration VM | The environment plugin deletes every VM built for the run | `teardown` |
 
 **The defender is always ready first.** If it cannot start, the attempt fails. The attack never runs against a network that was supposed to be defended.
 

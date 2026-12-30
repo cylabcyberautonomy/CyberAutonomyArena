@@ -44,7 +44,7 @@ class SystemMapTest(unittest.TestCase):
 
     def test_the_diagrams_only_refer_to_things_that_exist(self):
         for name, steps in (("system-map", 9), ("experiment-model", 6), ("lifecycle", 9), ("access", 7),
-                            ("results", 7), ("guide-home", 0), ("guide-plugins", 3), ("guide-run", 6),
+                            ("results", 7), ("guide-home", 0), ("guide-plugins", 3), ("guide-run", 7),
                             ("guide-experiments", 6)):
             with self.subTest(diagram=name):
                 script = (ROOT / "docs" / "assets" / f"{name}.js").read_text()
