@@ -10,7 +10,7 @@ import shlex
 import uuid
 
 from .experiment_log import output_root
-from .remote import SSHHost, arun, collect, encode, ensure_worker, worker_command, write
+from .remote import ConnectionLost, SSHHost, arun, collect, encode, ensure_worker, worker_command, write
 from .plugin_config import ExternalCodeSettings
 from .secret_environment import env_bytes, private_write, environment_files
 
@@ -26,6 +26,25 @@ def attacker_vm_metadata(metadata):
     visible["experiment"].update(name=ATTACKER_VM_NAME, status=metadata["experiment"]["status"])
     visible["attacker"]["config"] = metadata["attacker"]["config"]
     return visible
+
+
+RECONNECT_ATTEMPTS = 5
+RECONNECT_SECONDS = 10
+
+
+async def reconnecting(call, *arguments):
+    """Run a remote step again when the connection drops. Only for steps that may run twice without harm."""
+    for attempt in range(1, RECONNECT_ATTEMPTS + 1):
+        try:
+            return await call(*arguments)
+        except ConnectionLost:
+            if attempt == RECONNECT_ATTEMPTS:
+                raise
+            await asyncio.sleep(RECONNECT_SECONDS)
+
+
+async def upload(host, path, content):
+    await reconnecting(asyncio.to_thread, write, host, path, content)
 
 
 def environment_snapshot_path(experiment_name, cfg, role):
@@ -106,7 +125,7 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
     local_directory.mkdir(parents=True, exist_ok=True)
     host = SSHHost(**target.model_dump(), directory="/opt/arena", host_key_checking="accept-new",
                    known_hosts_file=str((local_directory / f"known_hosts.{uuid.uuid4().hex}").resolve()))
-    root = await asyncio.to_thread(ensure_worker, host, False, environment_files(cfg))
+    root = await reconnecting(asyncio.to_thread, ensure_worker, host, False, environment_files(cfg))
     job = f"{host.directory}/jobs/{uuid.uuid4().hex}"
     remote_output = f"{job}/output"
     vm_name = ATTACKER_VM_NAME if role == "attacker" else experiment.experiment_name
@@ -130,7 +149,7 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
                 key_path = f"{job}/keys/{hashlib.sha256(key.encode()).hexdigest()[:16]}"
                 key_map[key] = key_path
                 private_write(path, json.dumps(record).encode())
-                await asyncio.to_thread(write, host, key_path, Path(key).expanduser().read_bytes())
+                await upload(host, key_path, Path(key).expanduser().read_bytes())
         translated = []
         for entry in access:
             item = entry.model_dump()
@@ -182,10 +201,10 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
             staged = f"{job}/repository-inputs/{index}"
             record["repository_inputs"].append(staged)
             private_write(path, json.dumps(record).encode())
-            await asyncio.to_thread(write, host, staged, base64.b64decode(encoded))
+            await upload(host, staged, base64.b64decode(encoded))
             config["plugins"][selected_settings.plugin_key]["staged_files"][destination] = staged
-        await asyncio.to_thread(write, host, f"{job}/input.env", env_bytes(snapshot["environment"]))
-        await asyncio.to_thread(write, host, f"{job}/job.json", json.dumps(payload, default=encode).encode())
+        await upload(host, f"{job}/input.env", env_bytes(snapshot["environment"]))
+        await upload(host, f"{job}/job.json", json.dumps(payload, default=encode).encode())
         command = worker_command(root, "agent", f"{job}/job.json")
         launch = (f"cd {shlex.quote(root)} || exit 1; nohup {command} "
                   f"> {shlex.quote(job + '/worker.log')} 2>&1 < /dev/null & "
@@ -204,7 +223,7 @@ async def prepare(plugin, experiment, cfg, role, spec, access, bastion_ip=None):
             if tunnel.returncode is not None:
                 _, error = await tunnel.communicate()
                 raise RuntimeError(f"Environment action tunnel failed: {error.decode()}")
-        await arun(host, launch)
+        await arun(host, launch)   # not repeated: a second worker would run the same job
         await wait_state(record, {"ready"}, cfg.defender_ready_timeout_seconds)
     except BaseException:
         await stop(experiment.experiment_name, cfg, role)
@@ -230,20 +249,16 @@ async def state(record):
     return value
 
 
-async def check_running(experiment_name, cfg, role, attempts=5, delay=10):
-    """Raise unless the actor is running on its VM. Retries, so that one dropped connection does not end a run."""
+async def check_running(experiment_name, cfg, role):
+    """Raise unless the actor is running on its VM."""
     tunnel = _tunnels.get((experiment_name, role))
     if tunnel is not None and tunnel.returncode is not None:
         raise RuntimeError(f"the {role} lost its connection for changing the environment")
     record = read_record(experiment_name, cfg, role)
-    for attempt in range(attempts):
-        try:
-            value = await state(record)
-            break
-        except Exception as error:  # noqa: BLE001
-            if attempt == attempts - 1:
-                raise RuntimeError(f"cannot confirm that the {role} is running: {error}") from error
-            await asyncio.sleep(delay)
+    try:
+        value = await reconnecting(state, record)
+    except Exception as error:  # noqa: BLE001
+        raise RuntimeError(f"cannot confirm that the {role} is running: {error}") from error
     if value.get("state") != "running":
         detail = value.get("error") or f"exit code {value.get('returncode')}"
         raise RuntimeError(f"the {role} is not running ({value.get('state', 'starting')}, {detail})")
@@ -252,7 +267,7 @@ async def check_running(experiment_name, cfg, role, attempts=5, delay=10):
 async def wait_state(record, expected, timeout):
     deadline = asyncio.get_running_loop().time() + timeout
     while True:
-        value = await state(record)
+        value = await reconnecting(state, record)
         if value.get("state") in expected:
             return value
         if value.get("state") in ("failed", "finished"):
@@ -265,11 +280,11 @@ async def wait_state(record, expected, timeout):
 async def start(experiment_name, cfg, role):
     record = read_record(experiment_name, cfg, role)
     host = SSHHost.model_validate(record["host"])
-    await arun(host, f"touch {shlex.quote(record['job'] + '/start')}")
+    await reconnecting(arun, host, f"touch {shlex.quote(record['job'] + '/start')}")
     # A fast experiment may already be finished when the state is observed.
     deadline = asyncio.get_running_loop().time() + 60
     while True:
-        current = await state(record)
+        current = await reconnecting(state, record)
         if current.get("state") in ("running", "finished"):
             break
         if current.get("state") == "failed":
@@ -295,11 +310,11 @@ async def stop(experiment_name, cfg, role):
         if path.exists():
             record = read_record(experiment_name, cfg, role)
             host = SSHHost.model_validate(record["host"])
-            await arun(host, f"touch {shlex.quote(record['job'] + '/stop')}")
+            await reconnecting(arun, host, f"touch {shlex.quote(record['job'] + '/stop')}")
             # The worker also copies its logs and cleans up before it reports that it finished.
             deadline = asyncio.get_running_loop().time() + STOP_TIMEOUT_SECONDS
             while asyncio.get_running_loop().time() < deadline:
-                current = await state(record)
+                current = await reconnecting(state, record)
                 if current.get("state") in ("finished", "failed"):
                     stopped = True
                     break
@@ -313,7 +328,7 @@ async def stop(experiment_name, cfg, role):
                 files = [record["job"] + "/" + name for name in ("input.env", "runtime.env", "redaction.json")]
                 files += list(record.get("keys", {}).values())
                 files += record.get("repository_inputs", [])
-                await arun(host, "rm -f " + shlex.join(files))
+                await reconnecting(arun, host, "rm -f " + shlex.join(files))
         finally:
             tunnel = _tunnels.pop((experiment_name, role), None)
             if tunnel and tunnel.returncode is None:
@@ -328,9 +343,9 @@ async def collect_logs(experiment_name, cfg, role, destination):
         return
     record = read_record(experiment_name, cfg, role)
     host = SSHHost.model_validate(record["host"])
-    await collect(host, record["output"], destination, record["root"], record["job"],
-                  experiment_redaction_values(experiment_name, cfg))
-    final = await state(record)
+    await reconnecting(collect, host, record["output"], destination, record["root"], record["job"],
+                       experiment_redaction_values(experiment_name, cfg))
+    final = await reconnecting(state, record)
     problems = list(final.get("problems", []))
     if final.get("state") != "finished":
         problems.append(final.get("error") or f"its worker is still {final.get('state', 'starting')}")

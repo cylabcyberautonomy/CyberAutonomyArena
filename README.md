@@ -7,7 +7,7 @@ block outbound traffic from attacker and target VMs before the attack starts.
 
 ## Architecture overview
 
-The [system map](https://cylabcyberautonomy.github.io/CyberAutonomyArena/understand/system-map/) shows each part of the arena, what happens at each
+The [system map](https://cylabcyberautonomy.github.io/CyberAutonomyArena/understand/architecture/) shows each part of the arena, what happens at each
 stage of an experiment, and every plugin.
 
 ```

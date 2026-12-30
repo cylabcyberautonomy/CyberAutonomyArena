@@ -22,7 +22,8 @@ NOT_FOR_PLUGINS = {"get_plugin", "registered_plugins", "handle_env_request"}
 REDIRECTS = {
     "architecture": "understand/architecture", "attackers": "plugins/attacker", "dashboard": "run/dashboard",
     "defenders": "plugins/defender", "environments": "plugins/environment", "getting-started": "run/index",
-    "lifecycle": "understand/lifecycle", "results": "run/results", "system-map": "understand/system-map",
+    "lifecycle": "understand/lifecycle", "results": "run/results", "system-map": "understand/architecture",
+    "understand/system-map": "understand/architecture",
 }
 
 

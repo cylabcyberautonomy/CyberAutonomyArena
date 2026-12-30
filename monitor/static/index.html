@@ -3,36 +3,54 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Arena range monitor</title>
+  <title>Arena monitor</title>
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
   <header>
-    <h1>Arena range monitor</h1>
+    <h1>Arena monitor</h1>
+    <nav aria-label="Views">
+      <a href="#history">History</a>
+      <a href="#report">Report</a>
+      <a href="#action">Needs action <span id="waiting" class="badge" hidden></span></a>
+    </nav>
+    <button id="open-command">Search or command <kbd>Ctrl K</kbd></button>
     <span id="project"></span>
-    <span id="fresh" role="status">Reading the project…</span>
+    <span id="fresh" role="status">The monitor reads the project…</span>
   </header>
   <main>
+    <div id="kills" role="status"></div>
     <div id="notices"></div>
     <div id="content" hidden>
-      <section id="tiles" class="tiles" aria-label="Right now"></section>
-      <section class="card">
-        <div class="head">
-          <h2>Experiments</h2>
-          <div id="legend" class="legend"></div>
-          <input id="filter" type="search" placeholder="Filter by name, person, model…" aria-label="Filter experiments">
-          <div id="ranges" class="ranges" role="group" aria-label="Time range"></div>
-        </div>
-        <div id="timeline"></div>
-      </section>
-      <section id="detail" class="card" hidden></section>
-      <section id="shared" class="card"></section>
+      <div id="search"><label for="filter">Search by experiment, person or model</label><input id="filter" type="search" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="who" aria-autocomplete="list"><div id="who" role="listbox" aria-label="People who submitted experiments" hidden></div></div>
+      <div id="tab-history">
+        <section id="tiles" class="tiles" aria-label="Current status"></section>
+        <section class="card">
+          <div class="head">
+            <h2>Experiments</h2>
+            <div id="legend" class="legend"></div>
+            <div id="ranges" class="ranges" role="group" aria-label="Time range"></div>
+          </div>
+          <div id="timeline"></div>
+          <p id="cost-note" class="muted" role="status"></p>
+        </section>
+      </div>
+      <div id="tab-report" hidden></div>
+      <div id="tab-action" hidden></div>
+      <div id="tab-run" hidden><p><a id="back" href="#history">← Back</a></p><section id="detail"></section></div>
     </div>
   </main>
   <dialog id="console">
     <div class="head"><h2 id="console-title"></h2><button id="console-close">Close</button></div>
     <pre id="console-text"></pre>
   </dialog>
+  <dialog id="command" aria-label="Commands">
+    <label for="ask" class="unseen">Enter a command or an experiment name</label>
+    <input id="ask" autocomplete="off" placeholder="Enter a command or an experiment name" role="combobox" aria-expanded="true" aria-controls="commands">
+    <div id="commands" role="listbox" aria-label="Commands"></div>
+  </dialog>
+  <dialog id="kill" aria-labelledby="kill-title"><form id="kill-form"></form></dialog>
+  <dialog id="name" aria-labelledby="name-title"><form id="name-form"></form></dialog>
   <div id="tip" hidden></div>
   <script src="/app.js"></script>
 </body>

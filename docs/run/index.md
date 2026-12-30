@@ -1,6 +1,6 @@
 # Run an experiment
 
-An experiment run combines an environment plugin, an attacker plugin, and optionally a defender. The Arena Manager runs on your computer. It accepts an experiment, queues it, and drives the plugins over SSH: the environment plugin on the orchestration VM, the attacker on its foothold and the defender on its own box. [See the System map](../understand/system-map.md) for the machines and access boundaries.
+An experiment run combines an environment plugin, an attacker plugin, and optionally a defender. The Arena Manager runs on your computer. It accepts an experiment, queues it, and drives the plugins over SSH: the environment plugin on the orchestration VM, the attacker on its foothold and the defender on its own box. [See the system map](../understand/architecture.md) for the machines and access boundaries.
 
 Choose your route:
 

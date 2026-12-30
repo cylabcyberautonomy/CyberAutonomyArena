@@ -1,14 +1,17 @@
 # Understand the Arena
 
-The [System map](system-map.md) shows one complete experiment: which machines exist, who controls them, and how the parts connect. Use these pages to unpack one question at a time.
+Each page here answers one question about an experiment, and opens with an interactive diagram that answers it. Pick a step to see it light up, or select a box for details and a link to the page that explains it further.
 
-| If you want to know… | Read |
-| --- | --- |
-| What constitutes one matchup and one run? | [The experiment model](experiment-model.md) |
-| Which component owns a decision or operation? | [Architecture](architecture.md) |
-| When do plugins act, and what gates the attack? | [Experiment lifecycle](lifecycle.md) |
-| What can each participant reach? | [Isolation and access](security.md) |
-| What can a result support scientifically? | [Results and evidence](results.md) |
-| What does a term mean here? | [Glossary](glossary.md) |
+Read them in order, or go straight to your question:
+
+| Question | Page | What its diagram shows |
+| --- | --- | --- |
+| **Where** does each part run, and how do they connect? | [Architecture](architecture.md) | The system map: every machine and connection |
+| **What** makes up one matchup and one run? | [Experiment model](experiment-model.md) | A specification becoming runs, attempts and results |
+| **When** does each part act? | [Lifecycle](lifecycle.md) | The stages in time order, with a row for each participant |
+| **Who** can reach what? | [Isolation and access](security.md) | What each key and network path opens, and what refuses it |
+| **What** can a result support? | [Results and evidence](results.md) | The evidence, and the questions to ask of it in order |
+
+The [glossary](glossary.md) defines the terms that they share.
 
 If you already know the system and want to run it, follow [Run experiments](../run/index.md). If you want to integrate another system, follow [Build plugins](../plugins/index.md).

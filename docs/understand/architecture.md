@@ -1,6 +1,19 @@
+---
+hide:
+  - navigation
+  - toc
+---
+
 # Architecture
 
-The Arena is the control plane for a run. The environment plugin owns provisioning and access to the deployed network; the attacker and defender plugins own their respective systems. The [System map](system-map.md) shows the deployment and communication paths in detail. This page explains who makes each decision.
+**Where does each part run, and how do they connect?** The Arena runs an attacker against a network, with an optional
+defender. All three are plugins. Pick a stage to light up what is working, or select any box for details.
+
+<div id="arena-map"><noscript>The diagram needs JavaScript.</noscript></div>
+
+## Who decides what
+
+The Arena is the control plane for a run. The environment plugin owns the network and access to it. The attacker and defender plugins own their systems.
 
 | Component | Owns | Boundary |
 | --- | --- | --- |
@@ -9,18 +22,39 @@ The Arena is the control plane for a run. The environment plugin owns provisioni
 | Attacker plugin | Foothold size, preparation, attacker process and its own logs | Receives its environment view and setup access |
 | Defender plugin | Box size, arming, monitoring or response, and its own logs | Receives its environment view and setup access |
 
-## Where each part runs
-
-| Part | Runs on |
-| --- | --- |
-| Arena Manager, dashboard and MCP server | Your computer |
-| Environment plugin | The orchestration VM, a Linux VM that you provide |
-| Attacker plugin and its tool | The attacker foothold, inside the experiment's network |
-| Defender plugin and its tool | The defender box, isolated from the attacker |
-
-The Manager reaches all of them over SSH and copies the plugin code to where it runs. The orchestration VM is neither an attacker nor a defender host, and it outlives the experiments. The Manager's records and the activity on the network are therefore different sources of evidence.
+The Manager reaches the other machines over SSH and copies the plugin code to where it runs. The orchestration VM is neither an attacker nor a defender host, and it outlives the experiments. The Manager's records and the activity on the network are therefore different sources of evidence.
 
 The environment plugin knows which backend it is provisioning. The attacker and defender do not: they receive neutral specifications. A defender that wants to restore a host or add a decoy asks the environment, which carries it out in its own terms if it supports such requests.
+
+## The plugins
+
+A plugin subclasses its role's base class and registers with a `config_type`. The arena calls only the base-class
+methods, so swapping a plugin never changes the arena.
+
+### Environments
+
+Build the network, issue the keys and delete everything afterwards. They run on the orchestration VM.
+[Write an environment](../plugins/environment.md)
+
+<!-- plugins: environment -->
+
+### Attackers
+
+Run on the foothold, inside the network. [Write an attacker](../plugins/attacker.md)
+
+<!-- plugins: attacker -->
+
+### Defenders
+
+Optional. Run on the defender box, and declare the box size and the ports that they need.
+[Write a defender](../plugins/defender.md)
+
+<!-- plugins: defender -->
+
+## Each side gets its own key
+
+The environment plugin issues a separate SSH key for each side, which opens only that side's machines.
+[Isolation and access](security.md) shows what each key opens and which network paths exist.
 
 ## Where the code is
 
@@ -36,9 +70,18 @@ The environment plugin knows which backend it is provisioning. The attacker and 
 | [`arena/experiment/cleanup.py`](../../arena/experiment/cleanup.py) | Log collection, teardown, cancellation and retries |
 | [`arena/experiment/results.py`](../../arena/experiment/results.py) | Writes the runtime record |
 
-## A run is a sequence, not a single process
+## Where to start a change
 
-Provisioning can be slow, defender arming may take additional time, and collection needs to finish before machines disappear. Those stages have different owners and failure modes. The Arena records experiment status as well as separate environment, attacker and defender lifecycle signals. See [Experiment lifecycle](lifecycle.md) before using a single status field to diagnose a failure.
+| You want to | Start in | Know first |
+| --- | --- | --- |
+| Add an attacker or defender | [Your first plugin](../first-plugin.md) | The first line of the plugin class's docstring becomes its entry on this page |
+| Support another cloud or range | [`arena/environment/plugins/`](../../arena/environment/plugins) | Implement `EnvironmentPlugin`. Nothing in the arena should need to change |
+| Change the stage order or timing | [`execution.py`](../../arena/experiment/execution.py) | The defender must be ready before the attack starts |
+| Change queueing or limits | [`manager.py`](../../arena/experiment/manager.py), [`gates.py`](../../arena/experiment/gates.py) | Limits are set in `config/config.yaml` |
+| Change retries, logs or teardown | [`cleanup.py`](../../arena/experiment/cleanup.py) | Logs must be collected before the VMs are deleted |
+| Change how configs are read | [`composition.py`](../../arena/composition.py), [`plugin_config.py`](../../arena/plugin_config.py) | Older direct submissions must keep working |
+| Add an API endpoint or MCP tool | [`arena/api/`](../../arena/api), [`arena/mcp_server/`](../../arena/mcp_server) | MCP tools go through the HTTP API |
+| Test without a cloud | [Testing](../testing.md) | The tests need no cloud account or keys |
 
 ## Where to inspect behavior
 
@@ -51,4 +94,6 @@ Provisioning can be slow, defender arming may take additional time, and collecti
 | What did the hosts record? | The `environment/environment/` folder |
 | How did the run end, and is it valid? | `status`, `certified` and `violations` in `experiment/experiment_result.json` |
 
-[Results and evidence](results.md) explains the limits of each record; [Isolation and access](security.md) explains the trust boundaries.
+[Results and evidence](results.md) explains the limits of each record.
+
+Next: [The experiment model](experiment-model.md) defines what one matchup and one run are.

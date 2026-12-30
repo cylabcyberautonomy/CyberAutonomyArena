@@ -1,6 +1,17 @@
+---
+hide:
+  - toc
+---
+
 # Results and evidence
 
-An experiment result is a record of execution. It is not a verdict on whether an attacker or defender was good. Read the submitted inputs, runtime outcome, agent logs and independent environment telemetry together before assigning a score.
+**What can a result support?** An experiment result is a record of execution. It is not a verdict on whether an attacker or defender was good. Read the inputs, the runtime record, the agents' logs and the hosts' logs together before you assign a score.
+
+Pick a step to follow the evidence from left to right, or select any box for details. The steps are in the order in which to inspect a run.
+
+<div id="results-diagram"><noscript>The diagram needs JavaScript. The text below covers the same ideas.</noscript></div>
+
+## What each record can show
 
 | Record | Answers | Does not establish |
 | --- | --- | --- |
@@ -26,14 +37,6 @@ For each matchup, retain the environment topology, attacker and defender plugins
 
 For a defender comparison, hold the attacker, topology, objective, budget and scoring procedure constant. Use repeated runs where outcomes vary, and report uncertified runs separately from valid ones. If the defender can change the network or deploy decoys, preserve the action trail: the initial topology is no longer a complete description of what the attacker encountered.
 
-## An inspection order
-
-1. Confirm that the recorded input matches the intended matchup.
-2. Read `status`, `certified` and `violations`.
-3. Read the agents' logs and the hosts' logs side by side.
-4. Evaluate goals using the authoritative measurement procedure for that environment. Distinguish machine evidence from an agent's self-report.
-5. Note missing evidence, retries, timeouts and provider refusals before aggregating results.
-
 The Arena does not define a universal success metric. Until a study specifies its scorer and the goals for each environment, describe observed events and execution outcomes instead.
 
-Next: [Inspect evidence and results](../run/results.md) explains how to locate the files of a particular run.
+Next: [Inspect evidence and results](../run/results.md) shows how to find the files of a particular run. The [glossary](glossary.md) defines the terms.

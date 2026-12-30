@@ -22,8 +22,10 @@ theme:
 
 plugins: [search]
 hooks: [scripts/docs_hooks.py]
-extra_css: [assets/system-map.css]
-extra_javascript: [assets/system-map.js]
+extra_css: [assets/diagram.css]
+extra_javascript: [assets/diagram.js, assets/system-map.js, assets/experiment-model.js, assets/lifecycle.js,
+                   assets/access.js, assets/results.js, assets/guide-home.js, assets/guide-plugins.js,
+                   assets/guide-run.js, assets/guide-experiments.js]
 
 markdown_extensions:
   - admonition
@@ -47,44 +49,49 @@ validation:
 
 nav:
   - Home: index.md
-  - Understand:
-      - Overview: understand/index.md
-      - System map: understand/system-map.md
-      - Experiment model: understand/experiment-model.md
-      - Architecture: understand/architecture.md
-      - Lifecycle: understand/lifecycle.md
-      - Isolation and access: understand/security.md
-      - Results and evidence: understand/results.md
-      - Glossary: understand/glossary.md
-  - Run experiments:
-      - Start here: run/index.md
-      - Local checks: run/local-checks.md
-      - Configure an experiment: run/configuration.md
-      - Example on Google Cloud: gcp-equifax-small.md
-      - Submit a run: run/first-run.md
-      - Dashboard: run/dashboard.md
-      - MCP server: mcp.md
-      - Range monitor: monitor.md
-      - Inspect results: run/results.md
-      - Troubleshoot: run/troubleshooting.md
-  - Build plugins:
-      - Overview: plugins/index.md
-      - "Tutorial: your first plugin": first-plugin.md
-      - Trace a diagnostic defender: plugins/first-plugin.md
-      - Attacker contract: plugins/attacker.md
-      - Defender contract: plugins/defender.md
-      - Environment contract: plugins/environment.md
-      - Conventions: plugins/conventions.md
-      - Testing: plugins/testing.md
-      - Plugin catalog: plugins/catalog.md
-  - Reference:
-      - Overview: reference/index.md
-      - Configuration: configuration.md
-      - Security model: security-model.md
-      - GCP runtime egress: runtime-egress.md
-      - Upstream configuration audit: upstream-config-audit.md
-  - Operate: operate/index.md
-  - Contribute:
-      - Start here: contributing.md
-      - Testing Arena changes: testing.md
-      - Validation on live machines: live-remote-validation.md
+  - Guide:
+      - 1. Plugins: guide/plugins.md
+      - 2. How a run works: guide/run.md
+      - 3. Schedule and monitor: guide/experiments.md
+  - Details:
+      - Understand:
+          - Overview: understand/index.md
+          - Architecture: understand/architecture.md
+          - Experiment model: understand/experiment-model.md
+          - Lifecycle: understand/lifecycle.md
+          - Isolation and access: understand/security.md
+          - Results and evidence: understand/results.md
+          - Glossary: understand/glossary.md
+      - Run experiments:
+          - Start here: run/index.md
+          - Local checks: run/local-checks.md
+          - Configure an experiment: run/configuration.md
+          - Example on Google Cloud: gcp-equifax-small.md
+          - Submit a run: run/first-run.md
+          - Dashboard: run/dashboard.md
+          - MCP server: mcp.md
+          - Range monitor: monitor.md
+          - Inspect results: run/results.md
+          - Troubleshoot: run/troubleshooting.md
+      - Build plugins:
+          - Overview: plugins/index.md
+          - "Tutorial: your first plugin": first-plugin.md
+          - Trace a diagnostic defender: plugins/first-plugin.md
+          - Attacker contract: plugins/attacker.md
+          - Defender contract: plugins/defender.md
+          - Environment contract: plugins/environment.md
+          - Conventions: plugins/conventions.md
+          - Testing: plugins/testing.md
+          - Plugin catalog: plugins/catalog.md
+      - Reference:
+          - Overview: reference/index.md
+          - Configuration: configuration.md
+          - Security model: security-model.md
+          - GCP runtime egress: runtime-egress.md
+          - Upstream configuration audit: upstream-config-audit.md
+      - Operate:
+          - Operate the Arena: operate/index.md
+      - Contribute:
+          - Start here: contributing.md
+          - Testing Arena changes: testing.md
+          - Validation on live machines: live-remote-validation.md

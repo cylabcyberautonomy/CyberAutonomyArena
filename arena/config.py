@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Annotated, Any, Optional
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from .remote import SSHHost
 
 # How long an experiment outlives the last sign of life of the client that submitted it. See experiment/leases.py.
@@ -47,10 +47,23 @@ class ExperimentManagerConfig(BaseModel):
     max_deployed: int = 10
     attacker_timeout_seconds: Optional[float] = None
     experiment_timeout_seconds: Optional[float] = 21600  # 6 hours from the start of deployment; None or 0 = no limit
+    # The orchestration VM deletes a range by itself this long after its deployment started, also when this manager is
+    # off (arena/range_limit.py). None = no limit. A range submitted with teardown: false has none either.
+    max_range_hours: Optional[float] = Field(default=48, gt=0, allow_inf_nan=False)
     ansible_verbosity: int = int(os.environ.get("ANSIBLE_VERBOSITY", "0"))
     defender_ready_timeout_seconds: float = 1800
     attacker_setup_started_timeout_seconds: float = 120
     _env_backend: Any = PrivateAttr(default=None)
+
+    @model_validator(mode="after")
+    def _range_outlives_its_experiment(self):
+        longest = (self.experiment_timeout_seconds or 0) / 3600
+        if self.max_range_hours is not None and self.max_range_hours <= longest:
+            raise ValueError(
+                f"max_range_hours ({self.max_range_hours:g}) must be longer than experiment_timeout_seconds "
+                f"({longest:g} hours), or a range could be deleted while its experiment still runs. Raise "
+                "max_range_hours, lower experiment_timeout_seconds, or set max_range_hours to null for no limit")
+        return self
 
     @classmethod
     def load(cls, path: Optional[Path] = None) -> "ExperimentManagerConfig":

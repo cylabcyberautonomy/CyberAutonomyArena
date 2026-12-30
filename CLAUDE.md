@@ -71,7 +71,8 @@ of a `KeyError` deep in the run). Declare only keys `build_config()` ALWAYS emit
 ones, and not the arena-injected defender keys like `defender_env_spec`).
 
 **Every step is written out, and a failed step raises.** `arena/plugin_contract.py` refuses, when the class is defined, a
-plugin that lacks a required step, takes its arguments in another order, or overrides a `run_*` framework method. Bases
+plugin that lacks a required step, takes its arguments in another order, calls a method on itself that does not exist, or
+overrides a `run_*` framework method. Bases
 have no do-nothing defaults: a plugin with nothing to do writes the step with a docstring that says why. `Finished` is
 only given to a run that kept every guarantee (`arena/experiment/guarantees.py`; list in `docs/understand/lifecycle.md`). Put a new
 guarantee in the code; use a test or CI check alone only for what the code cannot enforce. When you find a mistake that
@@ -112,7 +113,12 @@ python3 -m unittest discover -s scripts/tests -p 'test_plugin_*.py'
 These checks enforce source conventions without importing arena plugins. The plugin layout check requires `plugin.py`, `config.py`, `example_setup.yaml`,
 `example_config.json`, and `.example.env` in each plugin package.
 Each plugin class also needs a docstring. `scripts/docs_hooks.py` puts its first line on the published system
-map. The map's boxes, arrows and stages are edited by hand in `docs/assets/system-map.js`.
+map. `docs/guide/` is the short guide for people: three pages, each with one diagram in `docs/assets/guide-*.js`. Keep it
+minimal, and put detail in the other pages. `scripts/tests/test_guide.py` compares its tables with the code.
+The map's boxes, arrows and stages are edited by hand in `docs/assets/system-map.js`. Each
+page in `docs/understand/` answers one question and opens with a diagram. Their content is in `experiment-model.js`,
+`lifecycle.js`, `access.js` and `results.js` beside it, and `diagram.js` draws them all. Use the same names for stages
+and machines in every diagram, and link a box to the page that explains it with `more`.
 `scripts/tests/test_setup_files.py` checks fresh-clone materialization and input completeness for every plugin.
 Run the full suite with project dependencies installed using
 `uv run python -m unittest discover -s scripts/tests`. It also checks API requests and mocked
