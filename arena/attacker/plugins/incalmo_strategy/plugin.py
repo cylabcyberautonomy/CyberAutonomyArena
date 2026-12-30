@@ -17,6 +17,7 @@ from pydantic import field_validator
 
 from .c2 import start_c2c_server, stop_c2c_server, wait_for_agent, wait_for_c2c_ready
 from . import foothold
+from . import trajectory as incalmo_trajectory
 from ....config import ExperimentManagerConfig
 from ....experiment_log import output_root
 from ...env_spec import AttackerBoxRequest, AttackerEnvSpec
@@ -121,6 +122,11 @@ class IncalmoStrategyAttacker(RunConfig, AttackerPlugin, config_type="incalmo_st
     def box_request(self, cfg=None) -> AttackerBoxRequest:
         """The foothold this attacker has run on: Google Cloud's e2-standard-8. Not a measured minimum."""
         return AttackerBoxRequest(vcpus=8, ram_gb=32)
+
+    @classmethod
+    def build_trajectory(cls, run_dir: Path) -> Optional[dict]:
+        """One step per low-level Incalmo action in attacker/actions.json; None without actions or the run's recorded hosts."""
+        return incalmo_trajectory.build(run_dir)
 
     async def setup(self, experiment, cfg: ExperimentManagerConfig, bastion_ip, access=None) -> PreparedAttacker:
         """Bring up the C2 on the foothold, prep it, and block until an agent beacons in."""
