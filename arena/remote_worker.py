@@ -10,12 +10,13 @@ from pathlib import Path
 import signal
 import socket
 import sys
+import tarfile
 import time
 import traceback
 import tempfile
 
 from .remote import encode
-from . import secret_environment as secrets
+from . import range_limit, secret_environment as secrets
 
 
 def execution_evidence(cfg, name, role):
@@ -103,6 +104,7 @@ ENVIRONMENT_OPERATIONS = {
 
 
 async def environment_call(payload):
+    received = json.dumps(payload)   # the calls below replace values in payload
     from .environment import EnvironmentPlugin, DeployedEnvironment
     from .environment.env_requests import EnvActionRequest
     cfg = configuration(payload)
@@ -139,6 +141,11 @@ async def environment_call(payload):
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         lock = lock_path.open("w")
         fcntl.flock(lock, fcntl.LOCK_EX)
+    directory = Path(payload["output_dir"]).parent
+    if operation == "provision":
+        range_limit.keep(directory, name, json.loads(received), cfg.max_range_hours)
+    else:
+        range_limit.ensure_watcher(directory)
     tracked = operation in {"provision", "configure", "collect", "teardown", "seal"} and "experiment" in arguments
     if tracked:
         environment_operation_evidence(cfg, name, operation, "started")
@@ -148,6 +155,7 @@ async def environment_call(payload):
             result = await result
         if operation == "teardown":
             await confirm_torn_down(plugin, arguments["experiment"], cfg)
+            range_limit.forget(directory, name)
         result = json.loads(json.dumps(result, default=encode))
         keys = {}
         entries = []
@@ -196,6 +204,14 @@ def status(directory, state, **values):
     temporary = directory / "status.next"
     temporary.write_text(json.dumps({"state": state, **values}))
     temporary.replace(path)
+
+
+def unpack_archives(directory):
+    """Replace each archive of logs with its files. Secrets are only looked for in text, so an archive is not sent on."""
+    for archive in sorted(directory.glob("*.tar.gz")):
+        with tarfile.open(archive) as content:
+            content.extractall(directory / archive.name.removesuffix(".tar.gz"), filter="data")
+        archive.unlink()
 
 
 async def agent_run(payload, directory, problems):
@@ -259,8 +275,9 @@ async def agent_run(payload, directory, problems):
         finally:
             try:
                 try:
-                    await plugin.run_collect_logs(
-                        experiment, cfg, Path(cfg.output_dir) / experiment.experiment_name / role)
+                    output = Path(cfg.output_dir) / experiment.experiment_name / role
+                    await plugin.run_collect_logs(experiment, cfg, output)
+                    unpack_archives(output)
                 except Exception as error:
                     traceback.print_exc()
                     problems.append(f"copying the {role}'s logs failed: {error}")
