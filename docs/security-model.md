@@ -124,13 +124,12 @@ interface that remains deferred; only the *ES consumption* of the decoy defender
 
 ### What does NOT work (network *reachability*)
 
-Telemetry flow is isolated; **raw network reachability is not.** On OpenStack
-(`MHBench/src/deployment/network_deployer.py`):
+Telemetry isolation alone leaves a network reachability gap. When an MHBench topology uses BGP routing, its data subnets have no Neutron gateway or router attachment. Guest routers block forwarding between control and data interfaces. Check each host’s control interface separately when assessing reachability to the provider network.
 
-- every topology subnet, including victim subnets, is attached to a router whose **external gateway SNATs
-  to the provider network** (where the harness host and the on-prem infrastructure live), and
-- victim egress defaults to **`0.0.0.0/0`** (`internet_egress = True` by default,
-  `abstractions/network.py`), with **no per-destination scoping**.
+On OpenStack, the following defaults apply to MHBench environments without a `routing` section (`MHBench/src/deployment/network_deployer.py`).
+
+- Every topology subnet, including victim subnets, attaches to a router whose **external gateway SNATs to the provider network** where the harness host and the on-prem infrastructure live.
+- Victim egress defaults to **`0.0.0.0/0`** (`internet_egress = True` in `abstractions/network.py`), with **no per-destination scoping**.
 
 So a compromised victim can open a socket **directly** to the harness host (`cfg.host_ip`, `10.81.1.x`)
 and the rest of the provider net — bypassing the relay. Removing the shared harness ES (above) took the
