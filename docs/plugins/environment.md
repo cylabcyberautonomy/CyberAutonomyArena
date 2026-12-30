@@ -1,34 +1,38 @@
 # Environment plugin
 
-An environment plugin creates the real network of a run, gives each side access to its own machines, and removes everything afterwards. It holds the only key that opens everything, so the fairness of every experiment depends on it.
+An environment plugin creates the real network of an experiment and gives each side access to its own machines. At the end, it deletes everything. It holds the only key that opens every machine. Thus, a fair experiment depends on this plugin.
 
 **Base class:** `EnvironmentPlugin` in [`arena/environment/plugins/base.py`](../../arena/environment/plugins/base.py)
 
-**The one that exists:** [`mhbench`](../../arena/environment/plugins/mhbench), for OpenStack and Google Cloud. Its `plugin.py` is short, and names the module that does each job.
+**The existing plugin:** [`mhbench`](../../arena/environment/plugins/mhbench), for OpenStack and Google Cloud. Its `plugin.py` is short, and shows which module does each job.
 
-Write a new one only for another cloud or another way to build networks.
+Write a new plugin only for another cloud, or for another method to create networks.
 
 !!! warning "Every call starts a new process"
-    The Arena runs each method on the orchestration VM as a separate program. Nothing that you keep in memory survives to the next call. Save what you need in a file, or derive it from the experiment's name. The one exception is `leftovers()`, which runs in the same process as `teardown()`. Calls that receive `experiment` never overlap for one experiment.
+    The Arena runs each method on the orchestration VM as a separate program. The next call cannot read what you keep in memory. Save the data in a file, or calculate it from the name of the experiment.
+
+    There is one exception. `leftovers()` runs in the same process as `teardown()`.
+
+    For one experiment, two calls that receive `experiment` never run at the same time.
 
 ## What the Arena calls, in order
 
-| | Call | What you do | If it raises |
+| | Call | What you do | If it raises an error |
 | --- | --- | --- | --- |
-| 1 | `resolve_spec()` | Return the full name of the network to build | The attempt fails |
-| 2 | `attacker_destinations()` | Say what an attacker may reach once `seal()` ran, or `None` | The attempt fails |
+| 1 | `resolve_spec()` | Return the full name of the network to create | The attempt fails |
+| 2 | `attacker_destinations()` | Return what an attacker can reach after `seal()`, or `None` | The attempt fails |
 | 3 | `capacity()` | Return `(vcpus, ram_mb, disk_gb)` for **every** machine | The attempt fails |
-| 4 | `provision()` | Create the machines and network | The attempt fails |
-| 5 | `configure()` | Set up the hosts. Create and install both keys | The attempt fails |
-| 6 | `attacker_spec()` `attacker_setup_access()` `defender_spec()` `defender_setup_access()` | Describe the network to each side, and give each its access | The attempt fails |
-| 7 | `program_ingress()` | Open the defender's ports, if it asked for any | The attempt fails |
-| 8 | `seal()` | Cut off Internet access, if the experiment asks for it | The attempt fails |
-| | *Attack* | `add_host()`, `remove_host()` and `rebuild_host()` may be called | The defender gets the error |
-| 9 | `collect()` | Copy every host's logs | The run is not valid |
-| 10 | `judge_objective()` | Decide from those logs whether the attacker succeeded | The run is not valid |
-| 11 | `teardown()`, then `leftovers()` | Delete everything, then ask the cloud what remains | The run is not valid, and is not retried |
+| 4 | `provision()` | Create the machines and the network | The attempt fails |
+| 5 | `configure()` | Configure the hosts. Create and install the two keys | The attempt fails |
+| 6 | `attacker_spec()` `attacker_setup_access()` `defender_spec()` `defender_setup_access()` | Describe the network to each side. Give each side its access | The attempt fails |
+| 7 | `program_ingress()` | Open the ports of the defender, if it asked for ports | The attempt fails |
+| 8 | `seal()` | Block Internet access, if the experiment asks for it | The attempt fails |
+| | *Attack* | A defender can cause calls to `add_host()`, `remove_host()` and `rebuild_host()` | The defender receives the error |
+| 9 | `collect()` | Copy the logs of every host | The experiment is not valid |
+| 10 | `judge_objective()` | Decide from those logs if the attacker met its objective | The experiment is not valid |
+| 11 | `teardown()`, then `leftovers()` | Delete everything. Then ask the cloud what remains | The experiment is not valid. There is no retry |
 
-After a failure at any step, steps 9 and 11 still run. An experiment with `teardown: false` skips step 11. `teardown()` must therefore work on a network that is only half built.
+After a failure at any step, the Arena still does steps 9 and 11. Thus, `teardown()` must also work on a network that is not complete. If the experiment has `teardown: false`, the Arena does not do step 11.
 
 ## Methods
 
@@ -36,58 +40,59 @@ After a failure at any step, steps 9 and 11 still run. An experiment with `teard
 
 | Method | Required? | What it does |
 | --- | --- | --- |
-| `classmethod refused_plugins()` | No | Return a snapshot of the plugins that break the contract, with the reason for each. |
-| `classmethod ui_schema()` | **Yes** | The dashboard form for this plugin. |
-| `resolve_spec(cfg)` | **Yes** | The resolved, canonical identifier of the environment to deploy. |
-| `list_specs(cfg)` | **Yes** | Topology identifiers available on the orchestration VM. |
-| `async capacity(experiment, cfg)` | **Yes** | (vcpus, ram_mb, disk_gb) for each VM in the topology, including the management host, for admission. |
-| `async provision(experiment, c2c_url, cfg, lc=None)` | **Yes** | Emits DEPLOYING -> DEPLOYED (or FAILED) on `lc`. |
-| `async configure(experiment, bastion_ip, c2c_url, cfg, lc=None)` | **Yes** | Emits CONFIGURING -> CONFIGURED (or FAILED) on `lc`. Any post-configure step is internal to the plugin. |
-| `async collect(experiment, cfg)` | **Yes** | Pull every host's logs into the experiment's output tree before teardown. Raise if a host's logs are missing. |
-| `judge_objective(experiment, collected)` | No | Decide from the files collect() put in `collected` whether the attacker met its objective. |
-| `async seal(experiment, cfg)` | No | Apply runtime isolation after setup and before attacker execution; failure aborts the run. |
-| `attacker_destinations(cfg)` | No | What seal() lets the attacker reach outside the range, as {"cidr", "ports"} entries. None: no restriction. |
-| `classmethod clean_slate(cfg)` | No | Reset this backend's global state at manager startup. Default: no-op. Must be best-effort. |
-| `async teardown(experiment, cfg, lc=None)` | **Yes** | Reclaim everything this environment created for the experiment, then emit TEARING_DOWN -> TORN_DOWN (or FAILED). |
-| `async leftovers(experiment, cfg)` | **Yes** | Ask the cloud what still exists for the experiment after teardown(). Empty means everything is gone. |
-| `attacker_spec(deployed, cfg)` | **Yes** | AGENT-FACING AttackerEnvSpec: objective + foothold identity (no creds/routing). |
-| `attacker_setup_access(deployed, bastion_ip, cfg)` | **Yes** | SETUP ACCESS: list[SetupAccess] for the attacker's foothold(s) (setup-time key + routing). |
-| `defender_spec(deployed, cfg)` | **Yes** | AGENT-FACING DefenderEnvSpec: objective + host inventory (no creds/routing). |
-| `defender_setup_access(deployed, bastion_ip, cfg)` | **Yes** | SETUP ACCESS: list[SetupAccess] for the victims (+ the defender box) the defender may reach. |
-| `host_inventory(deployed, cfg)` | No | The deployed hosts by network, recorded in the run folder for trajectories (format: arena/trajectory.py). |
-| `attacker_credential(deployed, cfg)` | **Yes** | The credential issued for the attacker, scoped to the attacker's foothold box(es) only. |
-| `defender_credential(deployed, cfg)` | **Yes** | The credential issued for the defender, scoped to the defender box + the victims it may act on. |
-| `requested_attacker_box(experiment, cfg)` | No | The AttackerBoxRequest of this experiment's attacker, or None without an attacker. provision() builds it. |
-| `requested_defender_box(experiment, cfg)` | No | The DefenderBoxRequest of this experiment's defender, or None without a defender. provision() builds it. |
-| `defender_box(deployed, cfg)` | **Yes** | The isolated DefenderBox built for the defender's request, or None when the experiment has no defender. |
-| `provides_defender_box(deployed, cfg)` | No | Whether this environment built a defender box for `deployed`. Default: true when defender_box() yields one. |
-| `async program_ingress(experiment, bastion_ip, cfg, ingress)` | **Yes** | Open exactly the box ingress the defender declared. {} opens nothing. Raise if a port cannot be opened. |
-| `async add_host(experiment, deployed, request, cfg)` | No | Provision one bare VM and return EnvActionResult with its name/ip + a defender-scoped SetupAccess. |
-| `async remove_host(experiment, deployed, request, cfg)` | No | Delete one existing host (ShutdownServer). |
-| `async rebuild_host(experiment, deployed, request, cfg)` | No | Rebuild one existing host from its base image (RestoreServer) — restore a compromised VM. |
-| `supports_dynamic_topology()` | No | Whether this environment honours EnvActionRequests at all. Default: False. MHBench overrides to True. |
+| `classmethod ui_schema()` | **Yes** | Return the form for this plugin on the dashboard. |
+| `resolve_spec(cfg)` | **Yes** | Return the full identifier of the network to create. |
+| `list_specs(cfg)` | **Yes** | Return the identifiers of the networks that this plugin can create. It reads them on the orchestration VM. |
+| `async capacity(experiment, cfg)` | **Yes** | Return (vcpus, ram_mb, disk_gb) for each VM, also the gateway. The Manager uses this to apply its limits. |
+| `async provision(experiment, c2c_url, cfg, lc=None)` | **Yes** | Create the machines and the network. Send DEPLOYING, then DEPLOYED or FAILED, to `lc`. |
+| `async configure(experiment, bastion_ip, c2c_url, cfg, lc=None)` | **Yes** | Configure the machines and install the keys. Send CONFIGURING, then CONFIGURED or FAILED, to `lc`. |
+| `async collect(experiment, cfg)` | **Yes** | Copy the logs of every host into the output folder of the experiment. Raise an error if the logs of a host are missing. |
+| `judge_objective(experiment, collected)` | No | Decide if the attacker met its objective. Use the files that collect() put in `collected`. |
+| `async seal(experiment, cfg)` | No | Block Internet access after setup and before the attack. If this fails, the attack does not start. |
+| `attacker_destinations(cfg)` | No | Return what the attacker can reach outside the network after seal(), as {"cidr", "ports"} entries. None means no limit. |
+| `classmethod clean_slate(cfg)` | No | Reset the global state of this plugin when the Manager starts. A failure must not raise an error. Default: do nothing. |
+| `async teardown(experiment, cfg, lc=None)` | **Yes** | Delete everything that the environment created for the experiment. Send TEARING_DOWN, then TORN_DOWN or FAILED, to `lc`. |
+| `async leftovers(experiment, cfg)` | **Yes** | Ask the cloud what remains of the experiment after teardown(). An empty list means that nothing remains. |
+| `attacker_spec(deployed, cfg)` | **Yes** | Return the AttackerEnvSpec for the agent: the objective and the foothold. Do not include keys or routes. |
+| `attacker_setup_access(deployed, bastion_ip, cfg)` | **Yes** | Return the access of the attacker for setup: the key and the route to each foothold. |
+| `defender_spec(deployed, cfg)` | **Yes** | Return the DefenderEnvSpec for the agent: the objective, the box and the hosts. Do not include keys or routes. |
+| `defender_setup_access(deployed, bastion_ip, cfg)` | **Yes** | Return the access of the defender for setup: the key and the route to each host, and then to the defender box. |
+| `host_inventory(deployed, cfg)` | No | Return the hosts of each network. The Manager saves them for trajectories. The format is in arena/trajectory.py. |
+| `attacker_credential(deployed, cfg)` | **Yes** | Return the key of the attacker. It must open the foothold only. |
+| `defender_credential(deployed, cfg)` | **Yes** | Return the key of the defender. It must open the defender box and the hosts only. |
+| `requested_attacker_box(experiment, cfg)` | No | Call this method, do not write it. It returns the size of the foothold that the attacker asked for, or None without an attacker. |
+| `requested_defender_box(experiment, cfg)` | No | Call this method, do not write it. It returns the size of the box that the defender asked for, or None without a defender. |
+| `defender_box(deployed, cfg)` | **Yes** | Return the isolated box that you created for the defender, or None if the experiment has no defender. |
+| `provides_defender_box(deployed, cfg)` | No | Return True if this environment created a defender box. Default: True if defender_box() returns one. |
+| `async program_ingress(experiment, bastion_ip, cfg, ingress)` | **Yes** | Open only the ports of the box that the defender declared. {} opens no port. Raise an error if you cannot open a port. |
+| `async add_host(experiment, deployed, request, cfg)` | No | Create one empty VM. Return an EnvActionResult with its name, its IP address and the access for the defender. |
+| `async remove_host(experiment, deployed, request, cfg)` | No | Delete one host (ShutdownServer). |
+| `async rebuild_host(experiment, deployed, request, cfg)` | No | Create one host again from its base image (RestoreServer), for example after an attacker controlled it. |
+| `supports_dynamic_topology()` | No | Return True if a defender can change the network during the attack. Default: False. MHBench returns True. |
 
-`judge_objective()` and `supports_dynamic_topology()` run on the Manager's computer. `ui_schema()` is not used for environments. All others run on the orchestration VM. The Arena never calls `attacker_credential()`, `defender_credential()` or `defender_box()` itself: they are for your own use in the methods of step 6, and `defender_box()` also answers `provides_defender_box()`.
+`judge_objective()` and `supports_dynamic_topology()` run on the computer of the Manager. The Arena does not use `ui_schema()` for environments. All other methods run on the orchestration VM.
+
+The Arena does not call `attacker_credential()`, `defender_credential()` or `defender_box()` directly. Use them in the methods of step 6. The default `provides_defender_box()` also uses `defender_box()`.
 
 ## What you must guarantee
 
 | Guarantee | How the Arena checks it |
 | --- | --- |
-| Every machine is counted before it is built, also the gateway and the defender box | Refuses empty or zero sizes. It cannot see a machine that you forgot |
-| The foothold and box have the sizes that the plugins asked for | Not checked. Read them with `self.requested_attacker_box(experiment, cfg)` and `self.requested_defender_box(experiment, cfg)` |
-| No defender box is built without a defender | Not checked. `requested_defender_box()` is then `None` |
-| The attacker's key opens the foothold and nothing else | Compares the keys and addresses that you return. Your `configure()` must try the keys on the machines |
-| The defender's key opens its box and its hosts, not the foothold | The same |
-| No description contains a key, and the attacker's does not mention the box | Searches both descriptions |
-| Only the requested ports are open | Not checked. Raise if one cannot be opened |
-| All host logs are collected | You raise if a host's logs are missing |
-| Nothing is left after teardown | Calls `leftovers()` for up to a minute. It must ask the cloud, not remember |
+| `capacity()` includes every machine, also the gateway and the defender box | It refuses an empty list and a size of zero. It cannot see a machine that you forgot |
+| The foothold and the box have the sizes that the plugins asked for | No check. Read the sizes with `self.requested_attacker_box(experiment, cfg)` and `self.requested_defender_box(experiment, cfg)` |
+| If there is no defender, you do not create a defender box | No check. `requested_defender_box()` is then `None` |
+| The attacker key opens the foothold and nothing else | It compares the keys and addresses that you return. Your `configure()` must try the keys on the machines |
+| The defender key opens its box and its hosts, but not the foothold | It compares the keys and addresses that you return. Your `configure()` must try the keys on the machines |
+| No description contains a key. The description for the attacker does not contain the box | It searches the two descriptions |
+| Only the requested ports are open | No check. Raise an error if you cannot open a port |
+| You collect the logs of all hosts | No check. Raise an error if the logs of a host are missing |
+| Nothing remains after teardown | It calls `leftovers()` for a maximum of one minute. This method must ask the cloud. It must not use saved data |
 
-Test what the Arena cannot check, on the real cloud. [Isolation guarantees](../manual/isolation.md) explains why each one matters.
+If the Arena has no check, test the guarantee on the real cloud. [Isolation guarantees](../manual/isolation.md) tells why each guarantee is important.
 
 ## A complete example
 
-The example keeps all cloud calls in one module, `cloud.py`, which you write. It covers every required method. `cloud.create()` and `cloud.delete()` must work by run name, so that a later process finds the same machines.
+The example has every required method. All calls to the cloud are in one module, `cloud.py`, which you write. `cloud.create()` and `cloud.delete()` must use the name of the experiment, so that a later process finds the same machines.
 
 ```python title="environment/plugin.py"
 import json
@@ -269,24 +274,24 @@ class RunConfig(PluginRunConfig):
     environment_spec: str = "one_target"
 ```
 
-`Settings` must have `config_argument` and `runtime_config_path()`. They let two runs share one installed tool without sharing its configuration.
+`Settings` must have `config_argument` and `runtime_config_path()`. With them, two experiments can use the same installed tool, but each has its own configuration.
 
-## Optional abilities
+## Optional functions
 
-| Ability | Write | Rule |
+| Function | Write | Rule |
 | --- | --- | --- |
-| Cut off Internet access | `seal()` and `attacker_destinations()` | Both or neither. An error in `seal()` prevents the attack |
-| Let a defender change the network | `add_host()`, `remove_host()`, `rebuild_host()`, and `True` from `supports_dynamic_topology()` | Record each new host in the cloud or in a file, so that `teardown()` finds it. Give it the defender's key |
-| Judge the outcome | `judge_objective()` | Name collected files that prove the answer. Return `None` if they do not. Missing evidence is not a failed attack |
-| Show runs in the viewer | `host_inventory()` | No keys or routes |
-| Reset at startup | `clean_slate()` | The Manager does not call it today |
+| Block Internet access | `seal()` and `attacker_destinations()` | Write the two methods, or none. If `seal()` raises an error, the attack does not start |
+| Let a defender change the network | `add_host()`, `remove_host()`, `rebuild_host()`, and `True` from `supports_dynamic_topology()` | Record each new host in the cloud or in a file, so that `teardown()` finds it. Give the host the defender key |
+| Judge the result | `judge_objective()` | Return the names of collected files that prove the answer. If no file proves it, return `None`. Missing evidence does not mean that the attack failed |
+| Show experiments in the viewer | `host_inventory()` | Do not include keys or routes |
+| Reset at the start of the Manager | `clean_slate()` | The Manager does not call this method at this time |
 
 ## Before you open a pull request
 
-Follow [the steps for every plugin](../manual/start.md#work-in-this-order). For an environment, also check on the real cloud that:
+Do [the steps for every plugin](../manual/start.md#work-in-this-order). For an environment, also make sure on the real cloud that these statements are true:
 
-- [ ] `configure()` tries both keys on every machine, and raises if one opens too much or too little.
-- [ ] `teardown()` cleans up after a `provision()` that you interrupt halfway.
-- [ ] `leftovers()` finds a machine that you create by hand under the run's name.
-- [ ] Two runs at the same time do not see or delete each other's machines.
-- [ ] No machine can read the experiment's name, for example from its network's name or tags.
+- [ ] `configure()` tries the two keys on every machine. It raises an error if a key opens too many or too few machines.
+- [ ] `teardown()` deletes everything after you interrupt `provision()` before its end.
+- [ ] `leftovers()` finds a machine that you create manually with the name of the experiment.
+- [ ] Two experiments at the same time do not see or delete the machines of each other.
+- [ ] No machine can read the name of the experiment, for example from the name or the tags of its network.

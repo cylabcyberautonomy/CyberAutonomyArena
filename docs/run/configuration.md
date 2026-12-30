@@ -72,7 +72,7 @@ Paths are relative to the experiment file. Leave out both `defender` entries to 
 
 You do not provide a machine for the defender. Each attacker and defender declares the size that it needs, and the environment builds it.
 
-To block Internet access during the attack, on Google Cloud only, add `runtime_egress` to the environment. [Isolation guarantees](../manual/isolation.md#cutting-off-internet-access) explains it.
+To block Internet access during the attack, on Google Cloud only, add `runtime_egress` to the environment. [Isolation guarantees](../manual/isolation.md#block-internet-access) explains it.
 
 ## 4. Check it
 

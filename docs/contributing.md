@@ -50,6 +50,8 @@ Some parts come from the code and update by themselves after each merge:
 - The plugin lists, in the [catalog](plugins/catalog.md) and on the system map, use the first line of each plugin class's docstring.
 - The tables of methods use the docstrings in `arena/<role>/plugins/base.py`. After you change one, run `python scripts/docs_hooks.py`.
 
+The manual uses Simplified Technical English (ASD-STE100), because agents and many readers in other countries use it. Write short sentences in the active voice. Give one instruction in each sentence. Use each word in [the word list](manual/start.md#words-in-this-manual) with its one meaning.
+
 The example plugins on the [attacker](plugins/attacker.md), [defender](plugins/defender.md) and [environment](plugins/environment.md) pages are run by `scripts/tests/test_manual.py`, which also compares the limits and messages in the manual with the code.
 
 A new page must be added to `nav` in [`mkdocs.yml`](../mkdocs.yml). The check on your pull request fails if a page is

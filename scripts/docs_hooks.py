@@ -17,7 +17,7 @@ MAX_DESCRIPTION = 100
 MARKER = re.compile(r"<!-- (methods|plugins): (\w+) -->(?:\n\n\|[^\n]*(?:\n\|[^\n]*)*)?")
 OUTSIDE_LINK = re.compile(r"\]\((\.\./[^)#\s]+)(#[^)\s]*)?\)")
 # Used by the arena or by other code, never written by a plugin author.
-NOT_FOR_PLUGINS = {"get_plugin", "registered_plugins", "handle_env_request"}
+NOT_FOR_PLUGINS = {"get_plugin", "registered_plugins", "refused_plugins", "handle_env_request"}
 
 # Old address: the page that replaced it. Existing links and bookmarks depend on these, so keep them.
 REDIRECTS = {

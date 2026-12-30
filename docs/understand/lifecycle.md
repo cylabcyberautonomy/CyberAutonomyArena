@@ -19,7 +19,7 @@ Pick a stage to follow a run from left to right, or select any box for details. 
 | Build and configure | The cloud refuses a machine, a host cannot be configured, or a key opens a machine that it should not |
 | Prepare attacker | Setup fails |
 | Prepare defender | Arming fails. The attempt fails instead of becoming an undefended run |
-| Pass the last gate | [Internet access](../manual/isolation.md#cutting-off-internet-access) cannot be cut off as requested, or a side is no longer ready. The attack never starts |
+| Pass the last gate | [Internet access](../manual/isolation.md#block-internet-access) cannot be cut off as requested, or a side is no longer ready. The attack never starts |
 | Run the experiment | The attacker exits with an error, reaches its time limit or is refused by its model provider; the defender stops early |
 | Collect and tear down | Some logs are missing, or machines remain in the cloud. The run is not certified |
 

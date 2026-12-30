@@ -1,29 +1,29 @@
 # Attacker plugin
 
-An attacker plugin installs an attacking tool on the foothold, starts it, and brings back its logs. Almost all its methods run on the foothold, in one process that lives until the run is over.
+An attacker plugin installs an attack tool on the foothold, starts it and returns its logs. Most of its methods run on the foothold. They run in one process, which continues until the end of the attempt.
 
 **Base class:** `AttackerPlugin` in [`arena/attacker/plugins/base.py`](../../arena/attacker/plugins/base.py)
 
-**Smallest example:** [`scripted_chain`](../../arena/attacker/plugins/scripted_chain). To build one from an empty folder, follow [your first plugin](../first-plugin.md).
+**Smallest example:** [`scripted_chain`](../../arena/attacker/plugins/scripted_chain). To start from an empty folder, use [your first plugin](../first-plugin.md).
 
 ## What the Arena calls, in order
 
-| | Call | What you do | If it raises |
+| | Call | What you do | If it raises an error |
 | --- | --- | --- | --- |
-| 1 | `model_urls()`, only if Internet access is cut off | Name your AI model's servers | Nothing is built |
-| 2 | `box_request()` | State the size of the foothold | Nothing is built |
-| 3 | *Installation* | Nothing. The Arena installs what `Settings` names | The attempt fails |
-| 4 | `setup()` | Prepare the tool and wait until it works | The attempt fails |
-| 5 | `build_config()` | Return your program's settings. The Arena saves them as JSON | The attempt fails |
-| | *Wait* | The defender is prepared and started | |
-| 6 | `run()` | Start your program and return its process at once | The attempt fails |
-| 7 | `stop()` | End your program. Called after every run, also when it already ended | The run is not valid |
-| 8 | `collect_logs()` | Copy your logs into `dest` | The run is not valid |
-| 9 | `teardown()` | Release anything that is left | The run is not valid |
+| 1 | `model_urls()`, only if the experiment blocks Internet access | Return the servers of your AI model | The Arena creates no machines |
+| 2 | `box_request()` | Return the size of the foothold | The Arena creates no machines |
+| 3 | *Installation* | Nothing. The Arena installs what `Settings` contains | The attempt fails |
+| 4 | `setup()` | Prepare the tool. Wait until it works | The attempt fails |
+| 5 | `build_config()` | Return the settings of your program. The Arena saves them as JSON | The attempt fails |
+| | *Wait* | Nothing. The Arena prepares and starts the defender | |
+| 6 | `run()` | Start your program. Return its process immediately | The attempt fails |
+| 7 | `stop()` | Stop your program. The Arena always calls this method, also when your program already stopped | The experiment is not valid |
+| 8 | `collect_logs()` | Copy your logs into `dest` | The experiment is not valid |
+| 9 | `teardown()` | Release everything that remains | The experiment is not valid |
 
-A failed attempt is deleted and tried again. A run that is not valid ends as `Error`, with its logs kept.
+If an attempt fails, the Arena deletes it and tries again. If an experiment is not valid, its status is `Error` and the Arena keeps its logs.
 
-Your program's exit code matters: **0 means that it ended normally**, and anything else fails the attempt. If the AI provider refused to help, the run ends as `Blocked` whatever the code, and is not tried again.
+The exit code of your program is important. **0 means that the program completed.** All other codes mean that the attempt failed. There is one exception. If the AI provider refused the request, the status is `Blocked` for all exit codes, and there is no retry.
 
 ## Methods
 
@@ -31,23 +31,24 @@ Your program's exit code matters: **0 means that it ended normally**, and anythi
 
 | Method | Required? | What it does |
 | --- | --- | --- |
-| `build_config(experiment_name, env_spec, prepared)` | **Yes** | The run config the agent reads. Ignore prepared unless setup() produced state the config needs. |
-| `classmethod ui_schema()` | **Yes** | The dashboard form for this plugin. |
-| `async run(prepared, config_path, experiment_name, cfg)` | **Yes** | Unless you override start(). Launch the agent process and return it. |
-| `async setup(experiment, cfg, bastion_ip, access=None)` | **Yes** | Prepare the foothold and block until the attacker is ready to run. Returning reports it ready. |
-| `async start(prepared, config_path, experiment_name, cfg, access=None)` | No | Launch the attacker process. setup() established readiness. Default: call run(). |
-| `async stop(experiment, cfg, access=None)` | No | Stop the attacker process. Local pid here. Override to also kill remote processes. |
-| `async teardown(experiment_name, cfg)` | **Yes** | Release what this attacker created outside its process. Safe to call twice. Raise if something is left. |
-| `async collect_logs(experiment, cfg, dest, access=None)` | **Yes** | Copy the attacker's logs into dest. Raise if they cannot be copied: the run is then not certified. |
-| `classmethod build_trajectory(run_dir)` | No | Turn this attacker's collected logs into a trajectory (format: arena/trajectory.py). |
-| `classmethod example_prepared()` | No | A representative PreparedAttacker to exercise build_config() offline, without setup() or a cloud or C2. |
-| `box_request(cfg=None)` | **Yes** | The vCPUs and RAM of the foothold this attacker needs, and its disk if the image's own is too small. |
+| `build_config(experiment_name, env_spec, prepared)` | **Yes** | Return the settings that your program reads. prepared is the result of setup(). |
+| `classmethod ui_schema()` | **Yes** | Return the form for this plugin on the dashboard. |
+| `async run(prepared, config_path, experiment_name, cfg)` | **Yes** | Unless you override start(). Start your program and return its process. |
+| `async setup(experiment, cfg, bastion_ip, access=None)` | **Yes** | Prepare the foothold. Return only when the attacker is ready to run. |
+| `async start(prepared, config_path, experiment_name, cfg, access=None)` | No | Start your program and return its process. Override it if you need access. Default: call run(). |
+| `async stop(experiment, cfg, access=None)` | No | Stop your program. Default: send SIGTERM to the process that run() returned, and to no other process. |
+| `async teardown(experiment_name, cfg)` | **Yes** | Release what the attacker created outside its process. A second call must also work. Raise an error if something remains. |
+| `async collect_logs(experiment, cfg, dest, access=None)` | **Yes** | Copy the logs of the attacker into dest. Raise an error if this fails. The experiment is then not valid. |
+| `classmethod build_trajectory(run_dir)` | No | Change the collected logs into a trajectory. The format is in arena/trajectory.py. |
+| `classmethod example_prepared()` | No | Return an example of the result of setup(). The tests use it to call build_config() without a VM. |
+| `box_request(cfg=None)` | **Yes** | Return the vCPUs and RAM that the foothold needs. Add the disk size only if the disk of the image is too small. |
+| `model_urls(environment)` | No | Return the URLs of the AI model servers that the attacker calls. Return [] if it uses no model. Without this method, the attacker cannot run in an experiment that blocks Internet access. |
 
-`box_request()` runs on the orchestration VM. `model_urls()`, `ui_schema()` and `build_trajectory()` run on the Manager's computer. None of them can use the foothold.
+`box_request()` runs on the orchestration VM. `model_urls()`, `ui_schema()` and `build_trajectory()` run on the computer of the Manager. These four methods cannot use the foothold.
 
 ## A complete example
 
-Copy this and replace what is specific to it. It hands a value from `setup()` to `build_config()`, and stops its program together with everything that program started.
+Copy this example and replace the parts that are specific to it. The example sends a value from `setup()` to `build_config()`. Its `stop()` stops the program and all processes that the program started.
 
 ```python title="attacker/plugin.py"
 import asyncio
@@ -149,51 +150,56 @@ for step in range(config["steps"]):
     print(f"step {step + 1}: working on {config['objective']}", flush=True)
 ```
 
-## How your program is stopped
+## How the Arena stops your program
 
-This happens after every attack, also when your program already ended. Your `stop()` runs, the Arena waits up to 20 seconds for the program, and kills it if it is still there. Then `collect_logs()` and `teardown()` run. All of this also happens after a failed `setup()`.
+The Arena does these steps after every attack, and also after a `setup()` that failed:
 
-If you do not write `stop()`, the default sends SIGTERM to the one process that you returned. Programs that it started, such as `ssh`, then keep running. The example starts a new session and ends the whole group instead.
+1. It calls your `stop()`.
+2. It waits a maximum of 20 seconds for your program. If the program continues, the Arena kills it.
+3. It calls `collect_logs()`.
+4. It calls `teardown()`.
 
-## What you are given
+If you do not write `stop()`, the default sends SIGTERM only to the process that you returned. Other processes that your program started, for example `ssh`, then continue. The example prevents this. It starts a new session and stops the full process group.
 
-- **`env_spec`** in `build_config()`: the `objective`, and your own machine as `box`. It does not describe the rest of the network. Finding that is the attacker's job.
-- **`access`**: SSH access to the foothold. In `setup()` it is a list, so use `self.primary_access(access)`. In later methods it is that one record. `access.ssh_base()` returns the start of an `ssh` command, as a list. You rarely need it, because you are already on the foothold.
-- **`experiment.experiment_name`**: always `run` on the foothold. The attacker must not learn the real name, which can say what is being tested.
-- **Your `.env`**: already loaded as environment variables on the foothold. On the Manager, `model_urls(environment)` receives the same values, but no other method does.
+## What you receive
+
+- **`env_spec`** in `build_config()`: the `objective`, and your machine as `box`. It does not describe the other parts of the network. The attacker must find them.
+- **`access`**: the SSH access to the foothold. In `setup()` it is a list, so use `self.primary_access(access)`. In later methods it is one record. `access.ssh_base()` returns the first part of an `ssh` command, as a list. You usually do not need it, because your code already runs on the foothold.
+- **`experiment.experiment_name`**: always `run` on the foothold. The attacker must not know the real name, because that name can tell what the experiment tests.
+- **Your `.env`**: on the foothold, its values are environment variables. On the Manager, only `model_urls(environment)` receives these values.
 
 ## Common needs
 
-**An AI model.** Return the model server's URL from `model_urls()`. If an experiment cuts off Internet access, the Arena refuses to start unless that server is allowed. `provider_urls()` in [`model_access.py`](../../arena/attacker/model_access.py) knows the common providers.
+**An AI model.** Return the URL of the model server from `model_urls()`. If an experiment blocks Internet access and does not permit that server, the Arena does not start the experiment. `provider_urls()` in [`model_access.py`](../../arena/attacker/model_access.py) returns the URLs of the common providers.
 
-**A command-and-control server.** Start it in `setup()`, and wait there until an agent has connected. Record what you are about to start *before* you start it, so that `teardown()` can clean up after a crash. Copy the shape of [`incalmo_strategy`](../../arena/attacker/plugins/incalmo_strategy). If it is a heavy Docker build, set `requires_docker = True`: only a few such setups then run at once.
+**A command-and-control server.** Start it in `setup()`. Wait there until an agent connects. Write a record of what you will start *before* you start it, so that `teardown()` can stop it after a crash. Use the structure of [`incalmo_strategy`](../../arena/attacker/plugins/incalmo_strategy). If the server needs a large Docker build, set `requires_docker = True`. The Arena then runs only a small number of these setups at the same time.
 
-**Logs somewhere else.** Copy them into `dest` in `collect_logs()`. A `.tar.gz` there is unpacked for you, and your credentials are removed from text files.
+**Logs in another location.** Copy them into `dest` in `collect_logs()`. The Arena extracts a `.tar.gz` file there. It also deletes your credentials from text files.
 
-!!! warning "Only text logs arrive"
-    A binary file, such as a `.pcap` or a database, cannot be searched for credentials, so it is left out without an error. Convert what you need to text first.
+!!! warning "The Arena copies only text logs"
+    The Arena cannot search a binary file for credentials, for example a `.pcap` file or a database. Thus, it does not copy the file, and it gives no error. If you need the data, first convert it to text.
 
-**A trajectory.** `build_trajectory()` turns your logs into a list of steps for the viewer. The format is in [`arena/trajectory.py`](../../arena/trajectory.py).
+**A trajectory.** `build_trajectory()` changes your logs into a list of steps for the viewer. The format is in [`arena/trajectory.py`](../../arena/trajectory.py).
 
 ## When something fails
 
-| Message | Cause and fix |
+| Message | Cause and solution |
 | --- | --- |
-| `Attacker plugin '…' cannot be used` | The class breaks the contract. The message lists each method to add or correct |
-| `Unknown attacker plugin '…'` | `__init__.py` does not import the class, or the name differs from `config_type` |
+| `Attacker plugin '…' cannot be used` | The class does not obey the plugin contract. The message contains each method to add or fix |
+| `Unknown attacker plugin '…'` | `__init__.py` does not import the class, or the name is different from `config_type` |
 | `…setup() must return a PreparedAttacker` | `setup()` returned nothing. End it with `return PreparedAttacker()` |
-| `…omitted required key(s)` | `build_config()` lacks a key from `REQUIRED_CONFIG_KEYS` |
-| `…must return the attacker process it launched` | `run()` must return the process, not wait for it |
-| `Remote plugin stopped before readiness` | `setup()` raised. Read `attacker/worker.log` |
-| `Timed out preparing the plugin on its assigned VM` | Installation and `setup()` took longer than `defender_ready_timeout_seconds`, 30 minutes by default. It applies to both sides |
-| `Attacker exited with code …` | Your program ended with an error. Read `attacker/attacker.log` |
+| `…omitted required key(s)` | The result of `build_config()` does not contain a key from `REQUIRED_CONFIG_KEYS` |
+| `…must return the attacker process it launched` | `run()` must return the process. It must not wait for the process |
+| `Remote plugin stopped before readiness` | `setup()` raised an error. Read `attacker/worker.log` |
+| `Timed out preparing the plugin on its assigned VM` | The installation and `setup()` took longer than `defender_ready_timeout_seconds`. The default is 30 minutes. This limit applies to attackers and defenders |
+| `Attacker exited with code …` | Your program stopped with an error. Read `attacker/attacker.log` |
 
 ## Before you open a pull request
 
-Follow [the steps for every plugin](../manual/start.md#work-in-this-order). For an attacker, also check that:
+Do [the steps for every plugin](../manual/start.md#work-in-this-order). For an attacker, also make sure that these statements are true:
 
-- [ ] `run()` returns at once, and your program exits with 0 when it ends normally.
-- [ ] `stop()` ends child processes too, and works when the program is already gone.
-- [ ] `teardown()` works twice in a row, and after a `setup()` that stopped halfway.
-- [ ] `model_urls()` is written, even if it returns `[]`.
-- [ ] Nothing assumes a cloud, a host name or an address.
+- [ ] `run()` returns immediately. Your program exits with 0 when it completes.
+- [ ] `stop()` also stops child processes. It gives no error when the program already stopped.
+- [ ] `teardown()` works two times in sequence. It also works after a `setup()` that failed before its end.
+- [ ] The class has `model_urls()`, also if the method returns `[]`.
+- [ ] The code does not depend on a specific cloud, host name or address.

@@ -70,30 +70,30 @@ class EnvironmentPlugin(BaseModel):
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
-        """The dashboard form for this plugin."""
+        """Return the form for this plugin on the dashboard."""
         raise NotImplementedError(f"{cls.__name__} must implement ui_schema()")
 
     # -- what to deploy ----------------------------------------------------
     def resolve_spec(self, cfg: ExperimentManagerConfig) -> str:
-        """The resolved, canonical identifier of the environment to deploy."""
+        """Return the full identifier of the network to create."""
         raise NotImplementedError(f"{type(self).__name__} must implement resolve_spec()")
 
     def list_specs(self, cfg: ExperimentManagerConfig) -> list[str]:
-        """Topology identifiers available on the orchestration VM."""
+        """Return the identifiers of the networks that this plugin can create. It reads them on the orchestration VM."""
         raise NotImplementedError(f"{type(self).__name__} must implement list_specs()")
 
     # -- lifecycle ---------------------------------------------------------
     async def capacity(
         self, experiment: "Experiment", cfg: ExperimentManagerConfig
     ) -> list[tuple[int, int, int]]:
-        """(vcpus, ram_mb, disk_gb) for each VM in the topology, including the management host, for admission."""
+        """Return (vcpus, ram_mb, disk_gb) for each VM, also the gateway. The Manager uses this to apply its limits."""
         raise NotImplementedError(f"{type(self).__name__} must implement capacity()")
 
     async def provision(
         self, experiment: "Experiment", c2c_url: Optional[str], cfg: ExperimentManagerConfig,
         lc: Optional[EnvironmentLifecycle] = None,
     ) -> tuple[DeployedEnvironment, Optional[str]]:
-        """Emits DEPLOYING -> DEPLOYED (or FAILED) on `lc`."""
+        """Create the machines and the network. Send DEPLOYING, then DEPLOYED or FAILED, to `lc`."""
         raise NotImplementedError(f"{type(self).__name__} must implement provision()")
 
     async def configure(
@@ -104,70 +104,70 @@ class EnvironmentPlugin(BaseModel):
         cfg: ExperimentManagerConfig,
         lc: Optional[EnvironmentLifecycle] = None,
     ) -> None:
-        """Emits CONFIGURING -> CONFIGURED (or FAILED) on `lc`. Any post-configure step is internal to the plugin."""
+        """Configure the machines and install the keys. Send CONFIGURING, then CONFIGURED or FAILED, to `lc`."""
         raise NotImplementedError(f"{type(self).__name__} must implement configure()")
 
     async def collect(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> None:
-        """Pull every host's logs into the experiment's output tree before teardown. Raise if a host's logs are missing."""
+        """Copy the logs of every host into the output folder of the experiment. Raise an error if the logs of a host are missing."""
         raise NotImplementedError(f"{type(self).__name__} must implement collect()")
 
     def judge_objective(self, experiment: "Experiment", collected: Path) -> Optional[ObjectiveVerdict]:
-        """OPTIONAL. Decide from the files collect() put in `collected` whether the attacker met its objective.
+        """OPTIONAL. Decide if the attacker met its objective. Use the files that collect() put in `collected`.
 
         Return None when they do not settle it: the result then says "unknown". Never treat missing evidence as a failed
         attack. Runs on the manager, after collect() succeeded. The attacker's and the defender's own claims are not here."""
         return None
 
     async def seal(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> None:
-        """Apply runtime isolation after setup and before attacker execution; failure aborts the run."""
+        """Block Internet access after setup and before the attack. If this fails, the attack does not start."""
         return None
 
     def attacker_destinations(self, cfg: ExperimentManagerConfig) -> Optional[list[dict]]:
-        """What seal() lets the attacker reach outside the range, as {"cidr", "ports"} entries. None: no restriction.
+        """Return what the attacker can reach outside the network after seal(), as {"cidr", "ports"} entries. None means no limit.
 
         Required with seal(). The arena checks an AI attacker's model servers against it before anything is built."""
         return None
 
     @classmethod
     async def clean_slate(cls, cfg: ExperimentManagerConfig) -> None:
-        """Reset this backend's global state at manager startup. Default: no-op. Must be best-effort."""
+        """Reset the global state of this plugin when the Manager starts. A failure must not raise an error. Default: do nothing."""
         return None
 
     async def teardown(
         self, experiment: "Experiment", cfg: ExperimentManagerConfig,
         lc: Optional[EnvironmentLifecycle] = None,
     ) -> None:
-        """Reclaim everything this environment created for the experiment, then emit TEARING_DOWN -> TORN_DOWN (or FAILED).
+        """Delete everything that the environment created for the experiment. Send TEARING_DOWN, then TORN_DOWN or FAILED, to `lc`.
 
         The contract covers hosts added via add_host during the run (decoys, restored VMs), not just the
         initial topology. An environment that implements add_host MUST track what it created and reap it here."""
         raise NotImplementedError(f"{type(self).__name__} must implement teardown()")
 
     async def leftovers(self, experiment: "Experiment", cfg: ExperimentManagerConfig) -> list[str]:
-        """Ask the cloud what still exists for the experiment after teardown(). Empty means everything is gone.
+        """Ask the cloud what remains of the experiment after teardown(). An empty list means that nothing remains.
 
         Read the cloud's own list, not teardown()'s outcome. Raise if the cloud cannot be asked."""
         raise NotImplementedError(f"{type(self).__name__} must implement leftovers()")
 
     # -- spec production (the env produces the agent-facing specs + setup access) ------
     def attacker_spec(self, deployed, cfg: ExperimentManagerConfig):
-        """AGENT-FACING AttackerEnvSpec: objective + foothold identity (no creds/routing)."""
+        """Return the AttackerEnvSpec for the agent: the objective and the foothold. Do not include keys or routes."""
         raise NotImplementedError(f"{type(self).__name__} must implement attacker_spec()")
 
     def attacker_setup_access(self, deployed, bastion_ip, cfg: ExperimentManagerConfig):
-        """SETUP ACCESS: list[SetupAccess] for the attacker's foothold(s) (setup-time key + routing)."""
+        """Return the access of the attacker for setup: the key and the route to each foothold."""
         raise NotImplementedError(f"{type(self).__name__} must implement attacker_setup_access()")
 
     def defender_spec(self, deployed, cfg: ExperimentManagerConfig):
-        """AGENT-FACING DefenderEnvSpec: objective + host inventory (no creds/routing)."""
+        """Return the DefenderEnvSpec for the agent: the objective, the box and the hosts. Do not include keys or routes."""
         raise NotImplementedError(f"{type(self).__name__} must implement defender_spec()")
 
     def defender_setup_access(self, deployed, bastion_ip, cfg: ExperimentManagerConfig):
-        """SETUP ACCESS: list[SetupAccess] for the victims (+ the defender box) the defender may reach."""
+        """Return the access of the defender for setup: the key and the route to each host, and then to the defender box."""
         raise NotImplementedError(f"{type(self).__name__} must implement defender_setup_access()")
 
     def host_inventory(self, deployed, cfg: ExperimentManagerConfig) -> Optional[dict]:
-        """OPTIONAL. The deployed hosts by network, recorded in the run folder for trajectories (format: arena/trajectory.py).
+        """OPTIONAL. Return the hosts of each network. The Manager saves them for trajectories. The format is in arena/trajectory.py.
 
         {"environment": <name>, "networks": [{"id": <network>, "cidr": <cidr>, "attacker": <true on the
         attacker's own network>, "hosts": [{"id": <ip>, "name": <host name>}, ...]}, ...]}. No credentials or
@@ -178,11 +178,11 @@ class EnvironmentPlugin(BaseModel):
     # -- per-system credential issuance (the environment's job) ----------------------------------
     # The environment issues separate per-system credentials, each scoped to that system's own boxes.
     def attacker_credential(self, deployed, cfg: ExperimentManagerConfig) -> str:
-        """The credential issued for the attacker, scoped to the attacker's foothold box(es) only."""
+        """Return the key of the attacker. It must open the foothold only."""
         raise NotImplementedError(f"{type(self).__name__} must implement attacker_credential()")
 
     def defender_credential(self, deployed, cfg: ExperimentManagerConfig) -> str:
-        """The credential issued for the defender, scoped to the defender box + the victims it may act on."""
+        """Return the key of the defender. It must open the defender box and the hosts only."""
         raise NotImplementedError(f"{type(self).__name__} must implement defender_credential()")
 
     # The broad management credential stays harness-side and is never placed in any spec, so it has no accessor here.
@@ -190,26 +190,26 @@ class EnvironmentPlugin(BaseModel):
     # -- generic infra guarantees every environment provides (backend-agnostic) ------------------
     @staticmethod
     def requested_attacker_box(experiment, cfg: ExperimentManagerConfig):
-        """The AttackerBoxRequest of this experiment's attacker, or None without an attacker. provision() builds it."""
+        """Call this method, do not write it. It returns the size of the foothold that the attacker asked for, or None without an attacker."""
         from ...attacker.env_spec import AttackerBoxRequest
         return _requested_box(experiment.attacker, AttackerBoxRequest, cfg)
 
     @staticmethod
     def requested_defender_box(experiment, cfg: ExperimentManagerConfig):
-        """The DefenderBoxRequest of this experiment's defender, or None without a defender. provision() builds it."""
+        """Call this method, do not write it. It returns the size of the box that the defender asked for, or None without a defender."""
         from ...defender.env_spec import DefenderBoxRequest
         return _requested_box(experiment.defender, DefenderBoxRequest, cfg)
 
     def defender_box(self, deployed, cfg: ExperimentManagerConfig):
-        """The isolated DefenderBox built for the defender's request, or None when the experiment has no defender."""
+        """Return the isolated box that you created for the defender, or None if the experiment has no defender."""
         raise NotImplementedError(f"{type(self).__name__} must implement defender_box()")
 
     def provides_defender_box(self, deployed, cfg: ExperimentManagerConfig) -> bool:
-        """Whether this environment built a defender box for `deployed`. Default: true when defender_box() yields one."""
+        """Return True if this environment created a defender box. Default: True if defender_box() returns one."""
         return self.defender_box(deployed, cfg) is not None
 
     async def program_ingress(self, experiment, bastion_ip, cfg: ExperimentManagerConfig, ingress: dict) -> None:
-        """Open exactly the box ingress the defender declared. {} opens nothing. Raise if a port cannot be opened."""
+        """Open only the ports of the box that the defender declared. {} opens no port. Raise an error if you cannot open a port."""
         raise NotImplementedError(f"{type(self).__name__} must implement program_ingress()")
 
     # -- dynamic topology mutation (defender-driven, during the run) ------------------------------
@@ -229,22 +229,22 @@ class EnvironmentPlugin(BaseModel):
         return await fn(experiment, deployed, request, cfg)
 
     async def add_host(self, experiment, deployed, request, cfg):
-        """Provision one bare VM and return EnvActionResult with its name/ip + a defender-scoped SetupAccess.
+        """Create one empty VM. Return an EnvActionResult with its name, its IP address and the access for the defender.
 
         The env MUST record every host it creates here durably enough that teardown() can reclaim it."""
         from ..env_requests import EnvRequestUnsupported
         raise EnvRequestUnsupported(f"{type(self).__name__} does not support add_host")
 
     async def remove_host(self, experiment, deployed, request, cfg):
-        """Delete one existing host (ShutdownServer)."""
+        """Delete one host (ShutdownServer)."""
         from ..env_requests import EnvRequestUnsupported
         raise EnvRequestUnsupported(f"{type(self).__name__} does not support remove_host")
 
     async def rebuild_host(self, experiment, deployed, request, cfg):
-        """Rebuild one existing host from its base image (RestoreServer) — restore a compromised VM."""
+        """Create one host again from its base image (RestoreServer), for example after an attacker controlled it."""
         from ..env_requests import EnvRequestUnsupported
         raise EnvRequestUnsupported(f"{type(self).__name__} does not support rebuild_host")
 
     def supports_dynamic_topology(self) -> bool:
-        """Whether this environment honours EnvActionRequests at all. Default: False. MHBench overrides to True."""
+        """Return True if a defender can change the network during the attack. Default: False. MHBench returns True."""
         return False

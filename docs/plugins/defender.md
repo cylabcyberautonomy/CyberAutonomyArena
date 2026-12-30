@@ -1,30 +1,30 @@
 # Defender plugin
 
-A defender plugin installs a defensive system on its own machine, proves that it can defend, and keeps it running until the attack is over. Almost all its methods run on the defender box, in one process that lives until the run is over.
+A defender plugin installs a defensive system on its own machine and proves that the system can defend. It keeps the system in operation until the attack ends. Most of its methods run on the defender box. They run in one process, which continues until the end of the attempt.
 
 **Base class:** `DefenderPlugin` in [`arena/defender/plugins/base.py`](../../arena/defender/plugins/base.py)
 
-**Start from** the [complete example](#a-complete-example) below. It has the same shape as an [attacker](attacker.md).
+**Start from** the [complete example](#a-complete-example) below. A defender has the same structure as an [attacker](attacker.md).
 
-!!! warning "The rule that matters most"
-    The attack starts after `setup()` returns and your program is running. If `setup()` returns too early, the experiment measures an attack on an undefended network and calls it defended. The Arena cannot detect this.
+!!! warning "The most important rule"
+    The attack starts after `setup()` returns and your program runs. If `setup()` returns too early, the attacker attacks a network without a defense, but the result says that the network had one. The Arena cannot detect this.
 
 ## What the Arena calls, in order
 
-| | Call | What you do | If it raises |
+| | Call | What you do | If it raises an error |
 | --- | --- | --- | --- |
-| 1 | `box_request()` | State the size of the box | Nothing is built |
-| 2 | `box_ingress()` | Name the ports that hosts must reach | The attempt fails |
-| 3 | *Installation* | Nothing. The Arena installs what `Settings` names | The attempt fails |
-| 4 | `setup()` | **Arm the defender, and wait until it is armed** | The attempt fails |
-| 5 | `build_config()` | Return your program's settings. The Arena saves them as JSON | The attempt fails |
-| 6 | `run()` or `start()` | Return your running program | The attempt fails |
-| | *Attack* | Your program must run the whole time. If it ends, the attack is stopped | The attempt fails |
-| 7 | `stop()` | End your program, once the attack is over | The run is not valid |
-| 8 | `collect_logs()` | Copy your logs into `dest` | The run is not valid |
-| 9 | `teardown()` | Release anything that is left | The run is not valid |
+| 1 | `box_request()` | Return the size of the box | The Arena creates no machines |
+| 2 | `box_ingress()` | Return the ports that hosts must reach | The attempt fails |
+| 3 | *Installation* | Nothing. The Arena installs what `Settings` contains | The attempt fails |
+| 4 | `setup()` | **Arm the defender. Wait until it is armed** | The attempt fails |
+| 5 | `build_config()` | Return the settings of your program. The Arena saves them as JSON | The attempt fails |
+| 6 | `run()` or `start()` | Return your program, which must run | The attempt fails |
+| | *Attack* | Your program must run during the full attack. If it stops, the Arena stops the attack | The attempt fails |
+| 7 | `stop()` | Stop your program after the attack | The experiment is not valid |
+| 8 | `collect_logs()` | Copy your logs into `dest` | The experiment is not valid |
+| 9 | `teardown()` | Release everything that remains | The experiment is not valid |
 
-The attacker is already prepared when step 2 happens, and waits. A failed attempt is deleted and tried again. A run that is not valid ends as `Error`, with its logs kept.
+At step 2, the attacker is ready and waits. If an attempt fails, the Arena deletes it and tries again. If an experiment is not valid, its status is `Error` and the Arena keeps its logs.
 
 ## Methods
 
@@ -32,23 +32,25 @@ The attacker is already prepared when step 2 happens, and waits. A failed attemp
 
 | Method | Required? | What it does |
 | --- | --- | --- |
-| `build_config(experiment_name, env_spec, prepared)` | **Yes** | The run config the runner reads. Ignore prepared unless setup() produced state the config needs. |
-| `classmethod ui_schema()` | **Yes** | The dashboard form for this plugin. |
-| `async run(config_path, experiment_name, cfg)` | **Yes** | Unless you override start(). Launch the reactive-loop process and return it. |
-| `async setup(experiment, cfg, bastion_ip=None, access=None)` | **Yes** | Arm the defender and block until it is actually armed, then return a PreparedDefender. There is no default: returning reports the defender ready. |
-| `async start(prepared, config_path, experiment_name, cfg, access=None)` | No | Default: call run(). Launch the reactive loop and return the process. setup() established arming. |
-| `async stop(experiment, cfg, access=None)` | No | Stop the defender process. Local pid here. Override to use access for a cleaner remote kill. |
-| `async teardown(experiment_name, cfg)` | **Yes** | Release what this defender created outside its process. Safe to call twice. Raise if something is left. |
-| `async collect_logs(experiment, cfg, dest, access=None)` | **Yes** | Copy the defender's logs into dest. Raise if they cannot be copied: the run is then not certified. |
-| `classmethod example_prepared()` | No | A representative PreparedDefender to exercise build_config() offline, without setup() or a cloud or box ES. |
-| `box_request(cfg=None)` | **Yes** | The vCPUs, RAM and disk of the box this defender's stack needs. The environment builds it. |
-| `box_ingress()` | **Yes** | The box-ingress ports this defender needs the environment to open, by kind. Return {} for none. |
+| `build_config(experiment_name, env_spec, prepared)` | **Yes** | Return the settings that your program reads. prepared is the result of setup(). |
+| `classmethod ui_schema()` | **Yes** | Return the form for this plugin on the dashboard. |
+| `async run(config_path, experiment_name, cfg)` | **Yes** | Unless you override start(). Start your program and return its process. |
+| `async setup(experiment, cfg, bastion_ip=None, access=None)` | **Yes** | Arm the defender. Return a PreparedDefender only when the defender is armed. |
+| `async start(prepared, config_path, experiment_name, cfg, access=None)` | No | Return the process of your program. Override it if setup() already started the program. Default: call run(). |
+| `async stop(experiment, cfg, access=None)` | No | Stop your program. Default: send SIGTERM to the process that you returned, and to no other process. |
+| `async teardown(experiment_name, cfg)` | **Yes** | Release what the defender created outside its process. A second call must also work. Raise an error if something remains. |
+| `async collect_logs(experiment, cfg, dest, access=None)` | **Yes** | Copy the logs of the defender into dest. Raise an error if this fails. The experiment is then not valid. |
+| `classmethod example_prepared()` | No | Return an example of the result of setup(). The tests use it to call build_config() without a VM. |
+| `box_request(cfg=None)` | **Yes** | Return the vCPUs, RAM and disk that the box needs. The environment creates the box. |
+| `box_ingress()` | **Yes** | Return the ports of the box that the environment must open, for each kind. Return {} for no ports. |
 
-`box_request()` runs on the orchestration VM. `box_ingress()` and `ui_schema()` run on the Manager's computer. None of them can use the box. `run()` takes one argument fewer than an attacker's.
+`box_request()` runs on the orchestration VM. `box_ingress()` and `ui_schema()` run on the computer of the Manager. These three methods cannot use the box. `run()` does not have the `prepared` argument that the `run()` of an attacker has.
 
 ## A complete example
 
-This defender logs in to every host and records who is there. It is armed once every host has answered. It starts its program in `setup()`, and `start()` hands over that same program. Use this pattern when arming and defending share memory. If they do not, install in `setup()`, launch in `run()`, and leave out `start()`.
+This defender connects to every host and records which users are logged in. It is armed when every host answered. `setup()` starts the program, and `start()` returns that same program.
+
+Use this structure if the program needs data in memory from the time when it armed. If it does not, install the tool in `setup()` and start it in `run()`. Then you do not need `start()`.
 
 ```python title="defender/plugin.py"
 import asyncio
@@ -186,42 +188,47 @@ while True:                        # keep running until the Arena stops this pro
     time.sleep(config["poll_seconds"])
 ```
 
-## How your program is stopped
+## How the Arena stops your program
 
-This happens once the attack is over. Your `stop()` runs, the Arena waits up to 20 seconds for the program, and kills it if it is still there. Then `collect_logs()` and `teardown()` run. All of this also happens after a failed `setup()`.
+The Arena does these steps after the attack, and also after a `setup()` that failed:
 
-If you do not write `stop()`, the default sends SIGTERM to the one process that you returned. Programs that it started, such as `ssh`, then keep running. The example starts a new session and ends the whole group instead.
+1. It calls your `stop()`.
+2. It waits a maximum of 20 seconds for your program. If the program continues, the Arena kills it.
+3. It calls `collect_logs()`.
+4. It calls `teardown()`.
 
-## What you are given
+If you do not write `stop()`, the default sends SIGTERM only to the process that you returned. Other processes that your program started, for example `ssh`, then continue. The example prevents this. It starts a new session and stops the full process group.
+
+## What you receive
 
 - **`env_spec`**: the `objective`, your `box`, and the `hosts` and `subnets` that you protect. A host has a `name`, `ip`, `role` and `users`.
-- **`access`**: one SSH record for each host, and the last one for your box. A record has a `name`, `host`, `user`, `port` and `ssh_key`. Its `host` equals the `ip` of a host in `env_spec`. From the box, `entry.ssh_base()` returns the start of an `ssh` command that reaches it. Add your own time limit.
-- **`config_path`** in `run()` and `start()`: the file with what `build_config()` returned, plus `defender_env_spec`, `defender_setup_access`, `management_ip`, `bastion_ip` and `log_dir`. It does not exist during `setup()`. `build_config()` must not return keys.
-- **Your `.env`**: already loaded as environment variables, on the box only.
+- **`access`**: one SSH record for each host. The last record is for your box. A record has a `name`, `host`, `user`, `port` and `ssh_key`. Its `host` is equal to the `ip` of a host in `env_spec`. On the box, `entry.ssh_base()` returns the first part of an `ssh` command that reaches the host. It has no time limit, so add one.
+- **`config_path`** in `run()` and `start()`: the file with the result of `build_config()`. The Arena adds `defender_env_spec`, `defender_setup_access`, `management_ip`, `bastion_ip` and `log_dir`. This file does not exist during `setup()`. The result of `build_config()` must not contain keys.
+- **Your `.env`**: its values are environment variables, on the box only.
 
 !!! warning "`primary_access()` returns a host, not your box"
-    So does the `access` that `start()`, `stop()` and `collect_logs()` receive. To find your box, take the record whose `host` equals `env_spec.box.ip`.
+    `start()`, `stop()` and `collect_logs()` also receive the record of a host as `access`. To find your box, use the record whose `host` is equal to `env_spec.box.ip`.
 
 ## Common needs
 
-**The size of the box.** Nothing measures it for you. An SSH client like the example is fine with 2 vCPUs and 8 GB. Elasticsearch or several containers need more: see the sizes of the existing plugins.
+**The size of the box.** The Arena does not measure what you need. For an SSH client such as the example, 2 vCPUs and 8 GB are sufficient. Elasticsearch or a group of containers needs more. See the sizes in the existing plugins.
 
-**Logs.** What you write into the defender's output folder is copied. [Only text files arrive](attacker.md#common-needs).
+**Logs.** The Arena copies the files that you write into the output folder of the defender. [It copies only text files](attacker.md#common-needs).
 
-**Telemetry from the hosts.** Hosts cannot connect to your box directly. Ask for a port, and a relay brings the data to it:
+**Telemetry from the hosts.** Hosts cannot connect to your box directly. Ask for a port. A relay then sends the data to that port:
 
 ```python
 def box_ingress(self):
     return {"telemetry": [9200]}
 ```
 
-`telemetry` receives what the hosts' sensors send. `forward` passes other connections from the hosts through, for example from an agent that you install on them. Ask only for what you use.
+`telemetry` receives the data from the sensors on the hosts. `forward` sends other connections from the hosts to your box, for example from an agent that you install on them. Ask only for the ports that you use.
 
-**Elasticsearch on the box.** Copy the pattern of [`llm_soc`](../../arena/defender/plugins/llm_soc), together with its scripts. It is copied into each plugin that needs it, on purpose.
+**Elasticsearch on the box.** Copy the code and the scripts from [`llm_soc`](../../arena/defender/plugins/llm_soc). Each plugin that needs this code has its own copy. This is intentional.
 
-**A server that agents connect to.** See [`velociraptor`](../../arena/defender/plugins/velociraptor), which waits until its clients are enrolled.
+**A server to which agents connect.** See [`velociraptor`](../../arena/defender/plugins/velociraptor). It waits until its clients are enrolled.
 
-**Changing the network during the attack.** Set `uses_env_actions = True` on the class. During `setup()` and the attack, your program can then ask the environment to add, remove or rebuild a host:
+**A change to the network during the attack.** Set `uses_env_actions = True` on the class. During `setup()` and the attack, your program can then ask the environment to add, remove or rebuild a host:
 
 ```text
 POST http://127.0.0.1:<experiment._env_action_box_port>/environment/action
@@ -230,26 +237,26 @@ X-Arena-Token: <experiment._env_action_token>
 {"experiment_name": "...", "action": {"kind": "AddHost", "name": "decoy1", "role": "decoy"}}
 ```
 
-Read the port and token in `setup()`. The other kinds are `RemoveHost` and `RebuildHost`, with a `target`. Check `ok` in the answer: a refused action comes back with `ok: false` and an `error`. The fields are in [`env_requests.py`](../../arena/environment/env_requests.py). Never call the cloud yourself.
+Read the port and the token in `setup()`. The other kinds are `RemoveHost` and `RebuildHost`, which need a `target`. Always check `ok` in the answer. If the environment refuses the action, the answer contains `ok: false` and an `error`. The fields are in [`env_requests.py`](../../arena/environment/env_requests.py). Do not call the cloud directly.
 
 ## When something fails
 
-| Message | Cause and fix |
+| Message | Cause and solution |
 | --- | --- |
-| `Defender plugin '…' cannot be used` | The class breaks the contract. The message lists each method to add or correct |
-| `Failed to start defender — …` | `setup()`, a port, or `start()` failed. Read `defender/worker.log` |
+| `Defender plugin '…' cannot be used` | The class does not obey the plugin contract. The message contains each method to add or fix |
+| `Failed to start defender — …` | `setup()`, a port or `start()` failed. Read `defender/worker.log` |
 | `…setup() must return a PreparedDefender` | End `setup()` with `return PreparedDefender()` |
-| `Timed out preparing the plugin on its assigned VM` | Installation and `setup()` took longer than `defender_ready_timeout_seconds`, 30 minutes by default |
-| `Attack aborted — the defender is not running` | Your program ended during the attack. Read `defender/defender.log` |
+| `Timed out preparing the plugin on its assigned VM` | The installation and `setup()` took longer than `defender_ready_timeout_seconds`. The default is 30 minutes |
+| `Attack aborted — the defender is not running` | Your program stopped during the attack. Read `defender/defender.log` |
 | `…the environment built no defender box` | The environment does not support defenders |
-| `…issues env-actions … but the environment does not support it` | Choose another environment, or remove `uses_env_actions` |
+| `…issues env-actions … but the environment does not support it` | Use another environment, or delete `uses_env_actions` |
 
 ## Before you open a pull request
 
-Follow [the steps for every plugin](../manual/start.md#work-in-this-order). For a defender, also check that:
+Do [the steps for every plugin](../manual/start.md#work-in-this-order). For a defender, also make sure that these statements are true:
 
-- [ ] `setup()` waits for a real sign that the defense works, with a time limit, and raises if it never comes.
-- [ ] The program keeps running when nothing happens, and when one host stops answering.
-- [ ] A mode that only watches says so in its name, log and results.
-- [ ] `box_ingress()` names every port that you use, and no other.
-- [ ] Your changes to hosts are recorded in your logs. The hosts' logs are evidence too.
+- [ ] `setup()` waits for proof that the defense works. The wait has a time limit. If the proof does not come, `setup()` raises an error.
+- [ ] The program continues when nothing happens, and when a host does not answer.
+- [ ] If a mode only watches, its name, its log and its results say so.
+- [ ] `box_ingress()` returns every port that you use, and no other port.
+- [ ] Your logs contain each change that you make to a host. The logs of the hosts are also evidence.

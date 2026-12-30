@@ -7,7 +7,7 @@
 | The options of one plugin | The `example_config.json` in its folder, or `GET /plugin-configs` for the schemas of all plugins |
 | The methods that a plugin writes | [Attacker](../plugins/attacker.md), [defender](../plugins/defender.md) and [environment](../plugins/environment.md) plugins |
 | Statuses and output files | [Inspect evidence and results](../run/results.md) |
-| Blocking Internet access during an attack | [Runtime egress](../runtime-egress.md); [summary](../manual/isolation.md#cutting-off-internet-access) |
+| Blocking Internet access during an attack | [Runtime egress](../runtime-egress.md); [summary](../manual/isolation.md#block-internet-access) |
 | Which upstream versions were checked | [Upstream configuration audit](../upstream-config-audit.md) |
 | Keys, isolation and known gaps in detail | [Isolation guarantees](../manual/isolation.md) |
 | Who submitted an experiment | [Who is submitting](../configuration.md#who-is-submitting) |
