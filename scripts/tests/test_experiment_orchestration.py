@@ -668,6 +668,7 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
             defender_setup_access=Mock(return_value=[
                 DefenderSetupAccess(name=name, host=host, ssh_key=str(self.root / "defender_key"))
                 for name, host in (("web0", "10.0.1.1"), ("box", "10.0.9.9"))]),
+            host_inventory=Mock(return_value=None),
             collect=action("host logs"), teardown=action("environment teardown"), judge_objective=Mock(return_value=None),
             seal=action("seal egress"), attacker_destinations=Mock(return_value=None),
         )
