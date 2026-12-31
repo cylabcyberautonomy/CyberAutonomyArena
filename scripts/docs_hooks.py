@@ -1,6 +1,7 @@
 """MkDocs hooks: the parts of the documentation site that are read from the code, so that they stay correct.
 
-`<!-- methods: attacker -->` becomes a table of the methods in that role's base class.
+Below `<!-- methods: attacker -->` is a table of the methods in that role's base class. It is kept in the file, because
+agents read the files and not the website. `python scripts/docs_hooks.py` writes it again after a change to the class.
 `<!-- plugins: attacker -->` becomes a table of that role's plugins.
 A link that leaves docs/, such as ../README.md, opens the file on GitHub.
 The old address of a page that moved leads to its new one.
@@ -13,10 +14,10 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = ("environment", "attacker", "defender")
 MAX_DESCRIPTION = 100
-MARKER = re.compile(r"<!-- (methods|plugins): (\w+) -->")
+MARKER = re.compile(r"<!-- (methods|plugins): (\w+) -->(?:\n\n\|[^\n]*(?:\n\|[^\n]*)*)?")
 OUTSIDE_LINK = re.compile(r"\]\((\.\./[^)#\s]+)(#[^)\s]*)?\)")
 # Used by the arena or by other code, never written by a plugin author.
-NOT_FOR_PLUGINS = {"get_plugin", "registered_plugins", "handle_env_request"}
+NOT_FOR_PLUGINS = {"get_plugin", "registered_plugins", "refused_plugins", "handle_env_request"}
 
 # Old address: the page that replaced it. Existing links and bookmarks depend on these, so keep them.
 REDIRECTS = {
@@ -24,6 +25,9 @@ REDIRECTS = {
     "defenders": "plugins/defender", "environments": "plugins/environment", "getting-started": "run/index",
     "lifecycle": "understand/lifecycle", "results": "run/results", "system-map": "understand/architecture",
     "understand/system-map": "understand/architecture",
+    "plugins/index": "manual/start", "plugins/conventions": "manual/start", "plugins/testing": "manual/start",
+    "plugins/first-plugin": "plugins/defender", "understand/security": "manual/isolation",
+    "security-model": "manual/isolation",
 }
 
 
@@ -68,7 +72,7 @@ def _raises_not_implemented(method):
 
 
 def plugin_methods(role, root=ROOT):
-    """Return [(name, arguments, required, description)] for the methods that a plugin of this role can write."""
+    """Return [(name, arguments, required, description, kind)] for the methods that a plugin of this role can write."""
     path = root / "arena" / role / "plugins" / "base.py"
     owner = next(node for node in ast.parse(path.read_text()).body
                  if isinstance(node, ast.ClassDef) and node.name == f"{role.capitalize()}Plugin")
@@ -87,8 +91,13 @@ def plugin_methods(role, root=ROOT):
         required = label[1] == "REQUIRED" if label else _raises_not_implemented(item)
         note = f"{label[2][1].upper()}{label[2][2:-1]}. " if label and label[2] else ""
         summary = (text[label.end():] if label else text).split("\n\n")[0]
-        arguments = [argument.arg for argument in item.args.args if argument.arg not in ("self", "cls")]
-        methods.append((item.name, arguments, required, note + summary))
+        defaults = [None] * (len(item.args.args) - len(item.args.defaults)) + item.args.defaults
+        arguments = [argument.arg + (f"={ast.unparse(default)}" if default else "")
+                     for argument, default in zip(item.args.args, defaults) if argument.arg not in ("self", "cls")]
+        kind = "async " if isinstance(item, ast.AsyncFunctionDef) else ""
+        if any(ast.unparse(decorator) == "classmethod" for decorator in item.decorator_list):
+            kind = "classmethod "
+        methods.append((item.name, arguments, required, note + summary, kind))
     if problems:
         raise ValueError("\n".join(problems))
     return methods
@@ -96,8 +105,8 @@ def plugin_methods(role, root=ROOT):
 
 def methods_table(role):
     rows = ["| Method | Required? | What it does |", "| --- | --- | --- |"]
-    for name, arguments, required, text in plugin_methods(role):
-        rows.append(f"| `{name}({', '.join(arguments)})` | {'**Yes**' if required else 'No'} | {_cell(text)} |")
+    for name, arguments, required, text, kind in plugin_methods(role):
+        rows.append(f"| `{kind}{name}({', '.join(arguments)})` | {'**Yes**' if required else 'No'} | {_cell(text)} |")
     return "\n".join(rows)
 
 
@@ -106,13 +115,19 @@ def plugins_table(role):
     return "\n".join(rows + [f"| `{name}` | {_cell(text)} |" for name, text in collect_plugins()[role]])
 
 
+def with_methods(markdown):
+    """The page with its tables of methods as the code has them now."""
+    return MARKER.sub(lambda match: match[0] if match[1] != "methods" or match[2] not in ROLES else
+                      f"<!-- methods: {match[2]} -->\n\n{methods_table(match[2])}", markdown)
+
+
 def expand(markdown, page):
     """Fill the markers in one page and point links that leave docs/ at GitHub."""
     tables = {"methods": methods_table, "plugins": plugins_table}
 
     def fill(match):
         if match[2] not in ROLES:
-            raise ValueError(f"docs/{page}: {match[0]} must name one of {', '.join(ROLES)}")
+            raise ValueError(f"docs/{page}: <!-- {match[1]}: {match[2]} --> must name one of {', '.join(ROLES)}")
         return tables[match[1]](match[2])
 
     def outside(match):
@@ -168,3 +183,8 @@ def on_post_build(config, **_):
         write_redirects(Path(config["site_dir"]), config["use_directory_urls"])
     except ValueError as error:
         _stop(error)
+
+
+if __name__ == "__main__":
+    for page in sorted((ROOT / "docs" / "plugins").glob("*.md")):
+        page.write_text(with_methods(page.read_text()))

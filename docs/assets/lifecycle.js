@@ -45,8 +45,8 @@ const S=[
 ['Retry a failure','A failed attempt is cleaned up and set aside, and the run starts again from nothing. Without a clean teardown there is no retry.','Retrying, or Error when no retry follows','fail aside again stop size','f1 f2 f3 f4 f5']
 ];
 const more={
-wait:'Architecture',conf:'Isolation and access',ports:'Isolation and access#trust-boundaries',seal:'Isolation and access#cutting-off-internet-access',
-cert:'Results and evidence#what-certification-adds',coll:'Results and evidence',aset:'Attacker contract',dset:'Defender contract',down:'Environment contract'
+wait:'Architecture',conf:'Isolation guarantees',ports:'Isolation guarantees#trust-boundaries',seal:'Isolation guarantees#block-internet-access',
+cert:'Results and evidence#what-certification-adds',coll:'Results and evidence',aset:'Attacker plugin',dset:'Defender plugin',down:'Environment plugin'
 };
 drawDiagram('lifecycle-diagram',{height:740,label:'Stages of an experiment from left to right, with one row each for the Arena, the environment, the attacker and the defender, and a row for what happens when an attempt fails',steps:'Experiment stages',status:'Experiment status in the dashboard: ',zones,N,E,S,more});
 }

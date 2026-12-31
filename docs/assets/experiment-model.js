@@ -41,8 +41,8 @@ const S=[
 ['Compare runs','Submit again to repeat a matchup, or change one choice and hold the rest constant. The Arena does not need to know how the systems that you swap are built.','Every repeat or variation is a separate run.','name env atk def trial swap none','again']
 ];
 const more={
-old:'Lifecycle#failure-and-retries',rng:'Architecture',as:'Isolation and access',aa:'Isolation and access',ds:'Isolation and access',
-da:'Isolation and access',ap:'Lifecycle',dp:'Lifecycle#the-defender-readiness-gate',rec:'Results and evidence',host:'Results and evidence',
+old:'Lifecycle#failure-and-retries',rng:'Architecture',as:'Isolation guarantees',aa:'Isolation guarantees',ds:'Isolation guarantees',
+da:'Isolation guarantees',ap:'Lifecycle',dp:'Lifecycle#the-defender-readiness-gate',rec:'Results and evidence',host:'Results and evidence',
 score:'Results and evidence',logs:'Results and evidence',swap:'Results and evidence#compare-runs-responsibly'
 };
 drawDiagram('experiment-model',{height:760,label:'A specification selects an environment, an attacker and an optional defender. A run executes it in one or more attempts, and leaves a record and logs that you score. More runs repeat it or change one choice',steps:'Parts of the experiment model',zones,N,E,S,more});

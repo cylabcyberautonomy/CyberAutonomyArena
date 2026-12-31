@@ -36,7 +36,7 @@ const S=[
 ['Compare runs','Change one choice, hold the others constant, and repeat. Then a difference can be traced to that choice.','Report uncertified runs beside the scores.','score cmp other','cm']
 ];
 const more={
-mgr:'Architecture',hosts:'Isolation and access#trust-boundaries',cfg:'Experiment model',rec:'Inspect results',
+mgr:'Architecture',hosts:'Isolation guarantees#trust-boundaries',cfg:'Experiment model',rec:'Inspect results',
 q2:'Lifecycle#what-a-finished-run-guarantees',q4:'Inspect results#did-the-attacker-meet-its-objective',
 other:'Inspect results#what-each-status-means',cmp:'Experiment model'
 };

@@ -20,6 +20,6 @@ const S=[
 ['Attacker plugin','Installed on the attacker VM. It attacks the hosts from there, and has to find its own way into them.','At minimum: get ready, attack, exit with code 0 when done, and save its logs.','ga atk','ia at'],
 ['Defender plugin','Installed on the defender VM. From there it can also install things on the hosts. Depending on the tool, it detects, tricks or stops the attacker. An experiment can leave it out.','At minimum: be ready before the attack, keep running until it is stopped, and save its logs.','gd def','id de']
 ];
-const more={ge:'Environment contract',ga:'Attacker contract',gd:'Defender contract',orch:'2. How a run works',atk:'2. How a run works',def:'2. How a run works'};
+const more={ge:'Environment plugin',ga:'Attacker plugin',gd:'Defender plugin',orch:'2. How a run works',atk:'2. How a run works',def:'2. How a run works'};
 drawDiagram('guide-plugins',{height:446,label:'Three repositories on GitHub. The network builder is installed on the orchestration VM and builds the network for a run. The attack tool is installed on the attacker VM and the defense tool on the defender VM, both inside that network',steps:'Kinds of plugin',zones,N,E,S,more});
 }

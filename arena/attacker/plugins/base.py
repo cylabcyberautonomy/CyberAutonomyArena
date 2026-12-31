@@ -94,12 +94,12 @@ class AttackerPlugin(BaseModel):
         env_spec: AttackerEnvSpec,
         prepared: "PreparedAttacker",
     ) -> dict:
-        """REQUIRED. The run config the agent reads. Ignore prepared unless setup() produced state the config needs."""
+        """REQUIRED. Return the settings that your program reads. prepared is the result of setup()."""
         ...
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
-        """REQUIRED. The dashboard form for this plugin."""
+        """REQUIRED. Return the form for this plugin on the dashboard."""
         raise NotImplementedError(f"{cls.__name__} must implement ui_schema()")
 
     async def run(
@@ -109,12 +109,12 @@ class AttackerPlugin(BaseModel):
         experiment_name: str,
         cfg: ExperimentManagerConfig,
     ) -> asyncio.subprocess.Process:
-        """REQUIRED (unless you override start()). Launch the agent process and return it."""
+        """REQUIRED (unless you override start()). Start your program and return its process."""
         raise NotImplementedError(f"{type(self).__name__} must implement run() or override start()")
 
     async def setup(self, experiment: "Experiment", cfg: ExperimentManagerConfig, bastion_ip: Optional[str],
                     access: Optional[list[AttackerSetupAccess]] = None) -> PreparedAttacker:
-        """REQUIRED. Prepare the foothold and block until the attacker is ready to run. Returning reports it ready."""
+        """REQUIRED. Prepare the foothold. Return only when the attacker is ready to run."""
         raise NotImplementedError(f"{type(self).__name__} must implement setup()")
 
     async def start(
@@ -125,12 +125,12 @@ class AttackerPlugin(BaseModel):
         cfg: ExperimentManagerConfig,
         access: Optional[AttackerSetupAccess] = None,
     ) -> asyncio.subprocess.Process:
-        """OPTIONAL. Launch the attacker process. setup() established readiness. Default: call run()."""
+        """OPTIONAL. Start your program and return its process. Override it if you need access. Default: call run()."""
         return await self.run(prepared, config_path, experiment_name, cfg)
 
     async def stop(self, experiment: "Experiment", cfg: ExperimentManagerConfig,
                    access: Optional[AttackerSetupAccess] = None) -> None:
-        """OPTIONAL. Stop the attacker process. Local pid here. Override to also kill remote processes."""
+        """OPTIONAL. Stop your program. Default: send SIGTERM to the process that run() returned, and to no other process."""
         if experiment.pid:
             try:
                 os.kill(experiment.pid, signal.SIGTERM)
@@ -138,17 +138,17 @@ class AttackerPlugin(BaseModel):
                 pass
 
     async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
-        """REQUIRED. Release what this attacker created outside its process. Safe to call twice. Raise if something is left."""
+        """REQUIRED. Release what the attacker created outside its process. A second call must also work. Raise an error if something remains."""
         raise NotImplementedError(f"{type(self).__name__} must implement teardown()")
 
     async def collect_logs(self, experiment: "Experiment", cfg: ExperimentManagerConfig, dest: Path,
                            access: Optional[AttackerSetupAccess] = None) -> None:
-        """REQUIRED. Copy the attacker's logs into dest. Raise if they cannot be copied: the run is then not certified."""
+        """REQUIRED. Copy the logs of the attacker into dest. Raise an error if this fails. The experiment is then not valid."""
         raise NotImplementedError(f"{type(self).__name__} must implement collect_logs()")
 
     @classmethod
     def build_trajectory(cls, run_dir: Path) -> Optional[dict]:
-        """OPTIONAL. Turn this attacker's collected logs into a trajectory (format: arena/trajectory.py).
+        """OPTIONAL. Change the collected logs into a trajectory. The format is in arena/trajectory.py.
 
         run_dir is the run's output folder, read after log collection: attacker/ holds what collect_logs()
         gathered, experiment/ and environment/ what the arena and the environment wrote. Runs on the manager,
@@ -159,15 +159,15 @@ class AttackerPlugin(BaseModel):
 
     @classmethod
     def example_prepared(cls) -> "PreparedAttacker":
-        """OPTIONAL. A representative PreparedAttacker to exercise build_config() offline, without setup() or a cloud or C2."""
+        """OPTIONAL. Return an example of the result of setup(). The tests use it to call build_config() without a VM."""
         return PreparedAttacker()
 
     def box_request(self, cfg: Optional[ExperimentManagerConfig] = None) -> AttackerBoxRequest:
-        """REQUIRED. The vCPUs and RAM of the foothold this attacker needs, and its disk if the image's own is too small."""
+        """REQUIRED. Return the vCPUs and RAM that the foothold needs. Add the disk size only if the disk of the image is too small."""
         raise NotImplementedError(f"{type(self).__name__} must implement box_request()")
 
     def model_urls(self, environment: dict[str, str]) -> list[str]:
-        """The URLs of the AI model servers this attacker calls during the attack. [] when it uses no model.
+        """OPTIONAL. Return the URLs of the AI model servers that the attacker calls. Return [] if it uses no model. Without this method, the attacker cannot run in an experiment that blocks Internet access.
 
         environment: the variables from this plugin's .env. Asked only when the environment cuts off Internet access,
         where an attacker that does not answer is refused, because it could lose its model during the attack."""

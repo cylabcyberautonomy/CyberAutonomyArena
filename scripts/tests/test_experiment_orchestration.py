@@ -953,6 +953,34 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, "without an exit code"):
                 await processes.wait_attacker(process, 1, None, logging.getLogger("test"), "run")
 
+    async def test_the_vm_and_cpu_limits_admit_the_right_runs(self):
+        active = []
+        tracker = CapacityTracker(max_active_vms=4, max_active_cpus=20, active_source=lambda: active)
+
+        def holder(name):
+            def admit(reservation):
+                active.append(SimpleNamespace(name=name, vms_reserved=reservation.n_vms, teardown_finished_at=None,
+                                              vcpus_reserved=reservation.vcpus))
+            return admit
+
+        def reserve(name, vms, vcpus=1, **options):
+            return asyncio.create_task(tracker.reserve([(vcpus, 512, 10)] * vms, name, on_admit=holder(name), **options))
+
+        await reserve("first", 3)
+        large, small = reserve("large", 6, priority=5), reserve("small", 1)
+        await asyncio.wait_for(small, 5)          # fits beside the first one, so the large run does not hold it up
+        self.assertFalse(large.done())
+        for experiment in active:
+            experiment.teardown_finished_at = "now"
+        tracker.release("first")
+        await asyncio.wait_for(large, 5)          # over the VM limit, so it runs once nothing else does
+        active.clear()
+        impossible = reserve("impossible", 1, vcpus=21)
+        await asyncio.sleep(0.05)
+        self.assertFalse(impossible.done())       # over the CPU limit, which stands for the cloud's quota
+        impossible.cancel()
+        await asyncio.gather(impossible, return_exceptions=True)
+
     async def test_provision_failure_releases_deploy_buffer(self):
         with self.assertLogs("experiment.run", level="ERROR"):
             experiment, _, _, _ = await self.drive_attempt(deploy_fails=True)

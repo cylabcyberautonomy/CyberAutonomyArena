@@ -35,7 +35,7 @@ This does **not** imply that arbitrary plugins expose identical capabilities, us
 
 ## Two views of the same environment
 
-The environment plugin supplies each side with an agent-facing *run specification* and setup-time *access information*. The former conveys what the agent is to do and the network facts it is allowed to know. The latter tells trusted plugin setup code how to reach its assigned machines, including its scoped credential and routing details. The separation expresses purpose and phase; it is not a claim that a run specification is a security boundary. [Isolation and access](security.md) explains what the credential scope does and does not establish.
+The environment plugin supplies each side with an agent-facing *run specification* and setup-time *access information*. The former conveys what the agent is to do and the network facts it is allowed to know. The latter tells trusted plugin setup code how to reach its assigned machines, including its scoped credential and routing details. The separation expresses purpose and phase; it is not a claim that a run specification is a security boundary. [Isolation guarantees](../manual/isolation.md) explains what the credential scope does and does not establish.
 
 The attacker is told its objective and its foothold. The defender is told its objective, its box, and the hosts and subnets that it protects.
 
