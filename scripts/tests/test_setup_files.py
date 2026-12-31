@@ -58,13 +58,13 @@ class PluginSetupTest(unittest.TestCase):
         from arena.composition import registries
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for registry in registries().values():
+            for system, registry in registries().items():
                 for name, plugin_type in registry.registered_plugins().items():
-                    with self.subTest(plugin=name):
+                    with self.subTest(system=system, plugin=name):
                         cls = plugin_type.settings_type
                         folder = cls.package_directory()
-                        target = root / name
-                        target.mkdir()
+                        target = root / system / name
+                        target.mkdir(parents=True)
                         (target / "setup.yaml").write_text((folder / "example_setup.yaml").read_text())
                         (target / ".env").write_text("")
                         cfg = ExperimentManagerConfig(arena_host_ip="localhost", plugins={cls.plugin_key: str(target / "setup.yaml")})
@@ -178,8 +178,10 @@ class PluginSetupTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "install on foothold failed"):
                     asyncio.run(sliver_c2.setup_c2("fixture", cfg, access[0]))
                 command = execute.call_args.args[1]
-                self.assertIn(repository, command)
-                self.assertIn(commit, command)
+                self.assertIn(sliver_c2._SLIVER_SERVER_URL, command)
+                self.assertIn(sliver_c2._SLIVER_VERSION.lstrip("v"), command)
+                self.assertIn(sliver_c2._SLIVER_SERVER_SHA256, command)
+                self.assertIn("sha256sum -c", command)
                 subprocess.run(["sh", "-n", "-c", command], check=True, capture_output=True)
 
     def test_existing_upstream_readers_have_required_file_contracts(self):

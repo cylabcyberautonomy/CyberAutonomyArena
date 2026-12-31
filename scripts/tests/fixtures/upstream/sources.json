@@ -282,7 +282,9 @@
       "plugins": [
         "defender/canary",
         "attacker/scripted_chain",
-        "defender/chain_monitor"
+        "defender/chain_monitor",
+        "attacker/tool_critic",
+        "defender/tool_critic"
       ],
       "configuration": "generated",
       "files": {},

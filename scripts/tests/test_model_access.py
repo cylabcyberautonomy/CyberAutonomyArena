@@ -50,7 +50,7 @@ AI_ATTACKERS = [
     ("terminus_llm", {"model": "openrouter/z-ai/glm-5.2"}, {}, ["openrouter.ai"]),
     ("terminus_llm", {"api_base": GATEWAY}, {}, ["gateway.test"]),
 ]
-NO_MODEL = {"incalmo_strategy", "scripted_chain"}
+NO_MODEL = {"incalmo_strategy", "scripted_chain", "tool_critic"}
 
 
 def listed(hosts, ports=(443,)):
