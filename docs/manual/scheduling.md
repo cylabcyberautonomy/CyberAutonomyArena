@@ -22,7 +22,7 @@ An experiment gets these slots in this order. The settings are in [`arena/config
 | `max_active_cpus` | None | The time when its machines fit in the limit | The Manager deleted its machines | Priority |
 | `max_deployed` | `10` | Before it creates machines | The configuration starts | Arrival |
 | `max_concurrent_openstack_ops` | `3` | The creation of machines starts | The machines exist | Priority |
-| `max_concurrent_configures` | `5` | The configuration starts. It gets a second slot to arm the defender | That step ends. If the defender does not arm, the cleanup ends | Priority |
+| `max_concurrent_configures` | `5` | The configuration starts. It gets a second slot to arm the defender | That step ends | Priority |
 | `max_concurrent_attacker_setups` | `2` | The attacker setup starts, only with `requires_docker` | The setup ends | Priority |
 | `max_concurrent_collects` | `2` | The collection of host logs starts | The Manager has the logs | Arrival |
 
