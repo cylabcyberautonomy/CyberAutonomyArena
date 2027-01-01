@@ -12,7 +12,8 @@ from arena import main
 from arena.config import ExperimentManagerConfig
 from arena.experiment import Experiment, ExperimentStatus, Registry
 from arena.experiment.manager import ExperimentManager
-from arena.orchestration import GCPOrchestrationVM, OpenStackOrchestrationVM, create_orchestration_vm, delete_orchestration_vm
+from arena.orchestration import (GCPOrchestrationVM, OpenStackOrchestrationVM, create_orchestration_vm,
+                                 delete_orchestration_vm, saved_orchestration_vm)
 from arena.remote import SSHHost
 from test_experiment_orchestration import request
 
@@ -171,8 +172,11 @@ class OrchestrationDeletionTest(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout="203.0.113.5\n")
             return SimpleNamespace(returncode=0)
         vm = {**GCP_VM, "name": None, "service_account": "deploy@arena-tests.iam.gserviceaccount.com"}
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name) / "orchestration_vm"
         with patch("arena.orchestration.subprocess.run", side_effect=run) as calls:
-            host = create_orchestration_vm(SSHHost(vm=vm))
+            host = create_orchestration_vm(SSHHost(vm=vm), directory)
         create = next(c.args[0] for c in calls.call_args_list if c.args[0][0] == "gcloud")
         self.assertEqual(create[:4], ["gcloud", "compute", "instances", "create"])
         self.assertRegex(host.vm.name, r"^arena-orch-[a-z0-9]+-[0-9a-f]{6}$")
@@ -180,10 +184,32 @@ class OrchestrationDeletionTest(unittest.TestCase):
         self.assertEqual((host.host, host.user, host.host_key_checking), ("203.0.113.5", "root", "accept-new"))
         self.assertTrue(Path(host.ssh_key).exists())
         self.assertIn(Path(host.ssh_key + ".pub").read_text().strip(), Path(host.ssh_key).with_name("startup.sh").read_text())
+        self.assertEqual(GCPOrchestrationVM.model_validate_json((directory / "vm.json").read_text()), host.vm)
+
+    def test_a_restart_reuses_the_vm_an_earlier_run_created(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name)
+        (directory / "vm.json").write_text(GCPOrchestrationVM(**GCP_VM).model_dump_json())
+        listing = SimpleNamespace(returncode=0, stdout="test-orchestrator\t203.0.113.9\n")
+        with patch("arena.orchestration.subprocess.run", return_value=listing):
+            host = saved_orchestration_vm(SSHHost(vm=GCP_VM), directory)
+        self.assertEqual((host.host, host.vm.name), ("203.0.113.9", "test-orchestrator"))
+        self.assertEqual(host.ssh_key, str(directory / "id_ed25519"))
+
+    def test_a_saved_vm_that_no_longer_exists_is_forgotten(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name) / "orchestration_vm"
+        directory.mkdir()
+        (directory / "vm.json").write_text(GCPOrchestrationVM(**GCP_VM).model_dump_json())
+        with patch("arena.orchestration.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout="")):
+            self.assertIsNone(saved_orchestration_vm(SSHHost(vm=GCP_VM), directory))
+        self.assertFalse(directory.exists())
 
     def test_creation_needs_a_gcp_vm(self):
         with self.assertRaisesRegex(ValueError, "provider: gcp"):
-            create_orchestration_vm(SSHHost())
+            create_orchestration_vm(SSHHost(), Path("unused"))
 
     def test_gcp_commands_are_scoped_and_absence_is_idempotent(self):
         vm = GCPOrchestrationVM(**GCP_VM)
