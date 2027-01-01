@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from arena import remote_agents, remote_worker
 from arena.attacker import AttackerPlugin
+from arena.remote import ConnectionLost
 from arena.attacker.env_spec import AttackerSetupAccess
 from arena.attacker.lifecycle import AttackerLifecycle, AttackerLifecycleError, AttackerSignal
 from arena.attacker.plugins.base import PreparedAttacker
@@ -90,6 +91,17 @@ class PluginContractTest(unittest.TestCase):
             self.define(DefenderPlugin, hooks(DefenderPlugin, setup=shifted))
         with self.assertRaisesRegex(ValueError, "setup\\(\\) must be async"):
             self.define(DefenderPlugin, hooks(DefenderPlugin, setup=lambda self, *args, **kwargs: None))
+
+    def test_a_call_to_a_method_that_does_not_exist_is_refused(self):
+        async def collect_logs(self, experiment, cfg, dest, access=None):
+            self.primary_access(access)   # from the base class
+            self.found = self._select_the_box(access)
+        for base in (AttackerPlugin, DefenderPlugin):
+            members = hooks(base, collect_logs=collect_logs)
+            with self.subTest(base=base.__name__), \
+                 self.assertRaisesRegex(ValueError, r"collect_logs\(\) calls _select_the_box\(\), which Example does not have"):
+                self.define(base, members)
+            self.assertIsNotNone(self.define(base, {**members, "_select_the_box": lambda self, access: None}))
 
 
 class ActorLifecycleTest(unittest.IsolatedAsyncioTestCase):
@@ -196,12 +208,13 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
                 await remote_agents.check_running("run", self.cfg, "defender")
 
     async def test_one_dropped_connection_is_retried_and_a_lasting_one_is_reported(self):
-        once = AsyncMock(side_effect=[RuntimeError("ssh"), {"state": "running"}])
+        self.enterContext(patch.object(remote_agents, "RECONNECT_SECONDS", 0))
+        once = AsyncMock(side_effect=[ConnectionLost("ssh"), {"state": "running"}])
         with patch.object(remote_agents, "state", once):
-            await remote_agents.check_running("run", self.cfg, "defender", delay=0)
-        with patch.object(remote_agents, "state", AsyncMock(side_effect=RuntimeError("ssh"))), \
+            await remote_agents.check_running("run", self.cfg, "defender")
+        with patch.object(remote_agents, "state", AsyncMock(side_effect=ConnectionLost("ssh"))), \
              self.assertRaisesRegex(RuntimeError, "cannot confirm"):
-            await remote_agents.check_running("run", self.cfg, "defender", delay=0)
+            await remote_agents.check_running("run", self.cfg, "defender")
 
     async def test_an_incomplete_record_is_reported(self):
         destination = self.root / "collected"

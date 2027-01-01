@@ -11,7 +11,8 @@ The arena runs cyber-range **experiments**. An experiment pairs three pluggable 
 The arena (`arena/experiment/execution.py`) drives each system through a fixed lifecycle and **never reaches
 inside a plugin**; no plugin reaches into the arena. Swapping any system is choosing a different plugin —
 no arena change. The conceptual reference lives in `docs/` (`understand/architecture.md`,
-`understand/lifecycle.md`, `plugins/conventions.md`, `security-model.md`); this file is the practical "how to extend" guide.
+`understand/lifecycle.md`). The manual for changing the arena is `docs/manual/` and `docs/plugins/`: start with
+`docs/manual/start.md`. This file is the practical "how to extend" guide.
 
 ---
 
@@ -47,7 +48,7 @@ startup. The test suite enforces the entry filename.
   registered plugin, `environment_spec` is a path; no bare-string shorthand).
 - **defender** — `defender_plugin` with an optional `defender_config` path. The embedded `{type, ...}` form remains supported.
 
-**Two invariants every plugin must respect** (full rationale in `docs/security-model.md`):
+**Two invariants every plugin must respect** (full rationale in `docs/manual/isolation.md`):
 1. **Scoped credentials.** The environment issues a separate credential per system — the attacker key opens its
    foothold only, the defender key its box + victims only. A plugin gets its key from the injected
    `SetupAccess` and must **never** read the broad management key off disk.
@@ -71,7 +72,8 @@ of a `KeyError` deep in the run). Declare only keys `build_config()` ALWAYS emit
 ones, and not the arena-injected defender keys like `defender_env_spec`).
 
 **Every step is written out, and a failed step raises.** `arena/plugin_contract.py` refuses, when the class is defined, a
-plugin that lacks a required step, takes its arguments in another order, or overrides a `run_*` framework method. Bases
+plugin that lacks a required step, takes its arguments in another order, calls a method on itself that does not exist, or
+overrides a `run_*` framework method. Bases
 have no do-nothing defaults: a plugin with nothing to do writes the step with a docstring that says why. `Finished` is
 only given to a run that kept every guarantee (`arena/experiment/guarantees.py`; list in `docs/understand/lifecycle.md`). Put a new
 guarantee in the code; use a test or CI check alone only for what the code cannot enforce. When you find a mistake that
@@ -112,7 +114,14 @@ python3 -m unittest discover -s scripts/tests -p 'test_plugin_*.py'
 These checks enforce source conventions without importing arena plugins. The plugin layout check requires `plugin.py`, `config.py`, `example_setup.yaml`,
 `example_config.json`, and `.example.env` in each plugin package.
 Each plugin class also needs a docstring. `scripts/docs_hooks.py` puts its first line on the published system
-map. The map's boxes, arrows and stages are edited by hand in `docs/assets/system-map.js`.
+map. `docs/guide/` is the short guide for people: three pages, each with one diagram in `docs/assets/guide-*.js`. Keep it
+minimal, and put detail in the other pages. `scripts/tests/test_guide.py` compares its tables with the code.
+The map's boxes, arrows and stages are edited by hand in `docs/assets/system-map.js`. The method tables are
+kept in the pages: after a change to a base class, run `python scripts/docs_hooks.py`. The manual's three
+example plugins, its limits and its error messages are checked by `scripts/tests/test_manual.py`. Each
+page in `docs/understand/` answers one question and opens with a diagram. Their content is in `experiment-model.js`,
+`lifecycle.js`, `access.js` and `results.js` beside it, and `diagram.js` draws them all. Use the same names for stages
+and machines in every diagram, and link a box to the page that explains it with `more`.
 `scripts/tests/test_setup_files.py` checks fresh-clone materialization and input completeness for every plugin.
 Run the full suite with project dependencies installed using
 `uv run python -m unittest discover -s scripts/tests`. It also checks API requests and mocked
@@ -179,6 +188,8 @@ def defender_spec(self, deployed, cfg) -> DefenderEnvSpec    # host inventory {n
 # SETUP ACCESS (scoped key + bastion routing — used at setup time):
 def attacker_setup_access(self, deployed, mgmt_ip, cfg) -> list[AttackerSetupAccess]
 def defender_setup_access(self, deployed, mgmt_ip, cfg) -> list[DefenderSetupAccess]
+# RUN RECORD (optional; hosts by network, no creds — written to experiment/environment_hosts.json for trajectories):
+def host_inventory(self, deployed, cfg) -> dict | None
 ```
 **Symmetric specs.** `attacker/env_spec.py` and `defender/env_spec.py` MIRROR each other: the same parallel
 type tree with identical fields — `AttackerUser`/`DefenderUser`, `AttackerHost`/`DefenderHost`,
@@ -283,7 +294,20 @@ class MyAttacker(AttackerPlugin, config_type="my_attacker"):
     async def stop(self, experiment, cfg, access=None) -> None: ...
     async def collect_logs(self, experiment, cfg, dest, access=None) -> None: ...   # raise if logs are missing
     async def teardown(self, experiment_name, cfg) -> None: ...                      # release anything stop() leaves
+
+    @classmethod
+    def build_trajectory(cls, run_dir) -> dict | None: ...                          # optional
 ```
+
+**Writing a trajectory.** Override `build_trajectory(run_dir)` to turn the logs your `collect_logs()` gathered
+into the run's trajectory: which host each step ran from, its target, when, what kind of step, and whether it
+worked (format and checks: `arena/trajectory.py`). Take host names from `arena.trajectory.read_environment(run_dir)`
+— the hosts the environment reported, recorded once per run in `experiment/environment_hosts.json` — rather than
+from a backend's own files, and pass its `networks` on so the viewer can draw the run without its own copy of the
+environment. The arena calls it after log collection, validates the
+result, and writes `<output>/<experiment>/trajectory.json`; an invalid one is logged and not written, and never
+fails the run. It reads local files only and is a classmethod, so a finished run can be converted again. The
+default returns `None` — an attacker without one simply has no trajectory.
 
 **Reaching the foothold.** In `setup()` turn the primary access into an ssh prefix; in
 `start()`/`stop()`/`collect_logs()` the primary `SetupAccess` is handed to you directly (you never

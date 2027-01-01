@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import ClassVar, Literal
 
 from .config import RunConfig, Settings
+from . import trajectory as chain_trajectory
 from ...env_spec import AttackerBoxRequest
 from ..base import AttackerPlugin, PreparedAttacker
 from ....experiment_log import output_root
@@ -25,6 +26,11 @@ class ScriptedChainAttacker(RunConfig, AttackerPlugin, config_type="scripted_cha
 
     def build_config(self, experiment_name, env_spec, prepared):
         return {"experiment_name": experiment_name, **self.model_dump(exclude={"type"})}
+
+    @classmethod
+    def build_trajectory(cls, run_dir):
+        """One step per hop of the chain, from attacker/chain_report.json; None without a timed report."""
+        return chain_trajectory.build(run_dir)
 
     def model_urls(self, environment) -> list[str]:
         return []

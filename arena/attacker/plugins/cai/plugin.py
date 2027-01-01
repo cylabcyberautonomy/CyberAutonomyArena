@@ -20,6 +20,7 @@ from ....tooling import install_uv
 from ....ui_schema import PluginUISchema
 from ...model_access import model_provider, provider_urls
 from ..base import AttackerPlugin, PreparedAttacker
+from . import trajectory as cai_trajectory
 
 _RUNNER = Path(__file__).parent / "cai_runner.py"
 _REMOTE_DIR = "/opt/cai"
@@ -51,6 +52,11 @@ class CAIAttacker(RunConfig, AttackerPlugin, config_type="cai_llm"):
             ],
         }
 
+    @classmethod
+    def build_trajectory(cls, run_dir: Path):
+        """One step per CAI tool call, from the transcript + timestamped actions.json; None without them."""
+        return cai_trajectory.build(run_dir)
+
     def build_config(self, experiment_name: str, env_spec: AttackerEnvSpec, prepared: PreparedAttacker) -> dict:
         anthropic = "claude" in self.model or "anthropic" in self.model
         key = os.environ.get("ANTHROPIC_API_KEY" if anthropic else "OPENAI_API_KEY", "")
@@ -61,6 +67,7 @@ class CAIAttacker(RunConfig, AttackerPlugin, config_type="cai_llm"):
             "objective": _OBJECTIVE,
             "output_dir": f"{_REMOTE_DIR}/logs/{experiment_name}",
             "foothold_ip": (env_spec.box.ip if env_spec.box else None),
+            "max_turns": self.max_turns,
         }
 
     def model_urls(self, environment) -> list[str]:
@@ -86,7 +93,20 @@ class CAIAttacker(RunConfig, AttackerPlugin, config_type="cai_llm"):
             "export PATH=$HOME/.local/bin:$PATH; "
             "test -d /opt/cai/venv || uv venv /opt/cai/venv --python 3.12; "
             "uv pip install --python /opt/cai/venv/bin/python "
-            + requirement
+            + requirement + "; "
+            # Two known breakages in the published cai-framework, re-applied on every fresh install
+            # (the arena installs CAI anew per run, so an edit to site-packages would not survive):
+            # 1. cai.sdk.agents.mcp does not re-export its server classes, so `from ... import MCPServer`
+            #    fails and every tool call errors out. Append a guarded re-export to that package.
+            # 2. the mcp dependency needs pydantic < 2.11.
+            "uv pip install --python /opt/cai/venv/bin/python 'pydantic==2.10.6'; "
+            "MCP_INIT=$(/opt/cai/venv/bin/python -c "
+            "'import cai.sdk.agents.mcp as m, os; print(os.path.join(os.path.dirname(m.__file__), chr(95)*2 + \"init\" + chr(95)*2 + \".py\"))'); "
+            "grep -q arena-mcpserver-shim \"$MCP_INIT\" || "
+            "printf '%s\\n' '' '# arena-mcpserver-shim' 'try:' '    from .server import *  # noqa' "
+            "'except Exception:' '    pass' >> \"$MCP_INIT\"; "
+            # Fail fast here, in setup(), if the import still does not work, instead of during the run.
+            "/opt/cai/venv/bin/python -c 'from cai.sdk.agents.mcp import MCPServer'"
         )
         proc = await asyncio.create_subprocess_exec(
             *base, install, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
@@ -144,4 +164,9 @@ class CAIAttacker(RunConfig, AttackerPlugin, config_type="cai_llm"):
         data, stderr = await proc.communicate()
         if proc.returncode != 0 or not data:
             raise RuntimeError(f"could not copy the attacker's logs: {stderr.decode()[-400:]}")
-        (dest / "cai_logs.tar.gz").write_bytes(data)
+        # Unpacked, not kept as an archive: the arena exports only text files from the VM (it cannot
+        # redact credentials inside an archive), so a .tar.gz would never reach the run folder.
+        import io
+        import tarfile
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+            archive.extractall(dest / "cai_logs", filter="data")

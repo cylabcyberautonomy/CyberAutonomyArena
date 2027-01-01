@@ -668,6 +668,7 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
             defender_setup_access=Mock(return_value=[
                 DefenderSetupAccess(name=name, host=host, ssh_key=str(self.root / "defender_key"))
                 for name, host in (("web0", "10.0.1.1"), ("box", "10.0.9.9"))]),
+            host_inventory=Mock(return_value=None),
             collect=action("host logs"), teardown=action("environment teardown"), judge_objective=Mock(return_value=None),
             seal=action("seal egress"), attacker_destinations=Mock(return_value=None),
         )
@@ -766,6 +767,46 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(experiment.status, ExperimentStatus.ERROR)
         self.assertNotIn("attacker start", events)
         self.assertIn("environment teardown", events)
+
+    async def test_another_experiment_can_take_every_stage_slot_while_a_failed_one_is_cleaned_up(self):
+        def fails(role, step):
+            def change(environment, attacker, defender, processes):
+                attacker.requires_docker = True   # so that its setup takes a slot
+                plugin = {"environment": environment, "attacker": attacker, "defender": defender}[role]
+
+                async def fail(experiment, *args, **kwargs):
+                    if role == "attacker":
+                        await experiment._attacker_lifecycle.emit(AttackerSignal.SETUP_STARTED)
+                    raise RuntimeError(f"{role} {step} failed")
+
+                getattr(plugin, step).side_effect = fail
+                attacker.run_teardown.side_effect = take_slots   # the first step of the cleanup
+            return change
+
+        async def take_slots(*args):
+            other = self.experiment("other")
+            for name in ("provision_gate", "configure_gate", "attacker_setup_gate", "deploy_buffer"):
+                gate = getattr(self.manager, name)
+                try:
+                    async with asyncio.timeout(0.1):
+                        async with gate if name == "deploy_buffer" else gate.acquire(other):
+                            taken.append(name)
+                except TimeoutError:
+                    held.append(name)
+
+        for role, step in (("environment", "provision"), ("environment", "configure"),
+                           ("attacker", "run_setup"), ("defender", "run_setup")):
+            with self.subTest(role=role, step=step):
+                taken, held = [], []
+                for name in ("provision_gate", "configure_gate", "attacker_setup_gate"):
+                    setattr(self.manager, name, PriorityLock(1))
+                self.manager.deploy_buffer = asyncio.Semaphore(1)
+                self.manager.registry = self.registry = Registry()
+                with self.assertLogs("experiment.run", level="ERROR"):
+                    experiment, _, _, _ = await self.drive_attempt(change=fails(role, step))
+                self.assertIn(f"{role} {step} failed", experiment.error)
+                self.assertEqual(held, [])
+                self.assertEqual(len(taken), 4)
 
     async def test_a_broken_guarantee_before_the_attack_means_no_attack(self):
         shared = lambda: [DefenderSetupAccess(name="box", host="10.0.9.9", ssh_key=str(self.root / "attacker_key"))]
@@ -911,6 +952,34 @@ class OrchestrationTest(unittest.IsolatedAsyncioTestCase):
              patch.object(processes.os, "kill", side_effect=ProcessLookupError):
             with self.assertRaisesRegex(RuntimeError, "without an exit code"):
                 await processes.wait_attacker(process, 1, None, logging.getLogger("test"), "run")
+
+    async def test_the_vm_and_cpu_limits_admit_the_right_runs(self):
+        active = []
+        tracker = CapacityTracker(max_active_vms=4, max_active_cpus=20, active_source=lambda: active)
+
+        def holder(name):
+            def admit(reservation):
+                active.append(SimpleNamespace(name=name, vms_reserved=reservation.n_vms, teardown_finished_at=None,
+                                              vcpus_reserved=reservation.vcpus))
+            return admit
+
+        def reserve(name, vms, vcpus=1, **options):
+            return asyncio.create_task(tracker.reserve([(vcpus, 512, 10)] * vms, name, on_admit=holder(name), **options))
+
+        await reserve("first", 3)
+        large, small = reserve("large", 6, priority=5), reserve("small", 1)
+        await asyncio.wait_for(small, 5)          # fits beside the first one, so the large run does not hold it up
+        self.assertFalse(large.done())
+        for experiment in active:
+            experiment.teardown_finished_at = "now"
+        tracker.release("first")
+        await asyncio.wait_for(large, 5)          # over the VM limit, so it runs once nothing else does
+        active.clear()
+        impossible = reserve("impossible", 1, vcpus=21)
+        await asyncio.sleep(0.05)
+        self.assertFalse(impossible.done())       # over the CPU limit, which stands for the cloud's quota
+        impossible.cancel()
+        await asyncio.gather(impossible, return_exceptions=True)
 
     async def test_provision_failure_releases_deploy_buffer(self):
         with self.assertLogs("experiment.run", level="ERROR"):

@@ -21,7 +21,7 @@ from .guarantees import check_capacity, check_deployed, check_isolation, finish,
 from .lifecycle import environment_lifecycle, attacker_command_recorder
 from .models import Experiment, ExperimentStatus
 from .processes import attack_while_defended, stop_defender_process, force_kill_attacker, wait_attacker
-from .results import attacker_guardrail_block, write_result
+from .results import attacker_guardrail_block, write_environment_hosts, write_result
 
 if TYPE_CHECKING:
     from .manager import ExperimentManager
@@ -105,11 +105,17 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment, on_
 
     except Exception as e:
         exp_log.exception("Failed to provision/configure environment for '%s'", experiment.experiment_name)
+        if deploy_slot_held:
+            manager.deploy_buffer.release()   # before the cleanup, so a queued env can provision during it
+            deploy_slot_held = False
         await handle_failure(manager, experiment, f"Deploy/configure failed — {e}")
         return
     finally:
         if deploy_slot_held:
-            manager.deploy_buffer.release()   # release the deploy slot on any exit before configure started
+            manager.deploy_buffer.release()   # release the deploy slot on a cancellation before configure started
+
+    # Record the deployed hosts in the run folder: the attacker's trajectory is built from them after the run.
+    await write_environment_hosts(experiment, cfg)
 
     # Interface-contract validation (the arena's job). A configured defender requires the box it declared.
     if experiment.defender is not None and not await asyncio.to_thread(
@@ -177,9 +183,10 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment, on_
 
     defender_process = None
     if experiment.defender:
-        # Serialize defender arming under the same gate as the harness's configure step.
-        async with manager.configure_gate.acquire(experiment):
-            try:
+        # A failure is handled outside the gate, so its cleanup does not hold a slot other experiments wait for.
+        try:
+            # Serialize defender arming under the same gate as the harness's configure step.
+            async with manager.configure_gate.acquire(experiment):
                 defender_lc = DefenderLifecycle(on_emit=_defender_signal_recorder(experiment))
                 experiment._defender_lifecycle = defender_lc
                 await defender_lc.send(DefenderCommand.START_SETUP)
@@ -215,14 +222,14 @@ async def run_experiment(manager: ExperimentManager, experiment: Experiment, on_
                 experiment.defender_pid = defender_process.pid
                 experiment.defender_started_at = datetime.now(timezone.utc)
                 await registry.update(experiment)
-            except Exception as e:
-                # A configured defender that fails to start must fail the experiment, not run undefended.
-                exp_log.exception("Failed to start defender for '%s'", experiment.experiment_name)
-                _lc = getattr(experiment, "_defender_lifecycle", None)
-                if _lc is not None:
-                    await _lc.emit(DefenderSignal.FAILED, str(e))
-                await handle_failure(manager, experiment, f"Failed to start defender — {e}")
-                return
+        except Exception as e:
+            # A configured defender that fails to start must fail the experiment, not run undefended.
+            exp_log.exception("Failed to start defender for '%s'", experiment.experiment_name)
+            _lc = getattr(experiment, "_defender_lifecycle", None)
+            if _lc is not None:
+                await _lc.emit(DefenderSignal.FAILED, str(e))
+            await handle_failure(manager, experiment, f"Failed to start defender — {e}")
+            return
 
     try:
         # Setup may need Internet access. Runtime isolation must finish before START_RUN. It comes before the checks

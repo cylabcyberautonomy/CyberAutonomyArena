@@ -5,11 +5,11 @@
 | Every configuration file and how they combine | [Configuration reference](../configuration.md); [short version](../run/configuration.md) |
 | Every Manager setting | [`config/example_config.yaml`](../../config/example_config.yaml) and [`arena/config.py`](../../arena/config.py) |
 | The options of one plugin | The `example_config.json` in its folder, or `GET /plugin-configs` for the schemas of all plugins |
-| The methods that a plugin writes | [Attacker](../plugins/attacker.md), [defender](../plugins/defender.md) and [environment](../plugins/environment.md) contracts |
+| The methods that a plugin writes | [Attacker](../plugins/attacker.md), [defender](../plugins/defender.md) and [environment](../plugins/environment.md) plugins |
 | Statuses and output files | [Inspect evidence and results](../run/results.md) |
-| Blocking Internet access during an attack | [Runtime egress](../runtime-egress.md); [summary](../understand/security.md#cutting-off-internet-access) |
+| Blocking Internet access during an attack | [Runtime egress](../runtime-egress.md); [summary](../manual/isolation.md#block-internet-access) |
 | Which upstream versions were checked | [Upstream configuration audit](../upstream-config-audit.md) |
-| Keys, isolation and known gaps in detail | [Security model](../security-model.md) |
+| Keys, isolation and known gaps in detail | [Isolation guarantees](../manual/isolation.md) |
 | Who submitted an experiment | [Who is submitting](../configuration.md#who-is-submitting) |
 
 ## HTTP API

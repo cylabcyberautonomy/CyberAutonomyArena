@@ -21,3 +21,9 @@ Use a diagnostic defender such as `canary` to check the defender connection. Use
 ## What happened after the run?
 
 Open the run's output files. Read the Manager log and runtime record first, then the attacker, defender, and environment evidence. [Interpret the evidence](results.md) before calling an attack successful or a defense effective.
+
+## Viewing a run's trajectory
+
+After a run finishes, you can inspect its trajectory — agent actions, timeline, and cost — in the
+[cyber-trajectory-viz](https://github.com/cylabcyberautonomy/cyber-trajectory-viz) dashboard. Point it
+at the arena's `output/` folder (`./serve.sh --runs <output>`) and open http://127.0.0.1:8090.

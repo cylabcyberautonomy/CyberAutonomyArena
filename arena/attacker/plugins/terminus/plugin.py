@@ -19,6 +19,7 @@ from ....tooling import install_uv
 from ....ui_schema import PluginUISchema
 from ...model_access import model_provider, provider_urls
 from ..base import AttackerPlugin, PreparedAttacker
+from . import trajectory as terminus_trajectory
 
 _RUNNER = Path(__file__).parent / "terminus_runner.py"
 _REMOTE_DIR = "/opt/terminus"
@@ -73,6 +74,11 @@ class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
         _, stderr = await proc.communicate(content.encode())
         if proc.returncode != 0:
             raise RuntimeError(f"Failed to push {dest} to foothold: {stderr.decode().strip()}")
+
+    @classmethod
+    def build_trajectory(cls, run_dir: Path):
+        """One step per shell command the agent ran, from attacker/terminus_logs/trajectory.json; None without it."""
+        return terminus_trajectory.build(run_dir)
 
     def model_urls(self, environment) -> list[str]:
         return [self.api_base] if self.api_base else provider_urls(model_provider(self.model), environment)
@@ -141,4 +147,9 @@ class TerminusAttacker(RunConfig, AttackerPlugin, config_type="terminus_llm"):
         data, stderr = await proc.communicate()
         if proc.returncode != 0 or not data:
             raise RuntimeError(f"could not copy the attacker's logs: {stderr.decode()[-400:]}")
-        (dest / "terminus_logs.tar.gz").write_bytes(data)
+        # Unpacked, not kept as an archive: the arena exports only text files from the VM (it cannot
+        # redact credentials inside an archive), so a .tar.gz would never reach the run folder.
+        import io
+        import tarfile
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+            archive.extractall(dest / "terminus_logs", filter="data")

@@ -45,7 +45,7 @@ arena_host_ip: 10.0.0.1
 # ---- Concurrency / admission -------------------------------------------------
 # Defaults bound cluster network load (routers / FIPs / L3) that the vCPU tracker
 # does not model. Loosen only if your fabric can take it.
-max_concurrent_openstack_ops: 3    # concurrent provision + teardown (compute-heavy)
+max_concurrent_openstack_ops: 3    # concurrent creation of networks (compute-heavy). Teardown never waits
 max_concurrent_configures: 5       # concurrent ansible configure (light)
 max_concurrent_collects: 2         # concurrent post-run host-log collect
 max_concurrent_attacker_setups: 2  # concurrent C2-attacker bring-up
@@ -65,5 +65,8 @@ experiment_timeout_seconds: 21600       # overall cap on each attempt (provision
 #                                       # Time spent queued for machines does not count. Raise it for longer runs.
 #                                       # Safety backstop for a stuck plugin: aborts + tears down (ExperimentTimedOut),
 #                                       # distinct from attacker_timeout_seconds (which is a scored attacker cap).
+max_range_hours: 48                     # the orchestration VM deletes a range by itself this long after its deployment started,
+#                                       # even when this manager is off. Must exceed experiment_timeout_seconds. null = no limit;
+#                                       # a range submitted with teardown: false has none either.
 defender_ready_timeout_seconds: 1800    # max time for a defender to finish arming
 # ansible_verbosity: 0                  # 0-4 (-vvvv); also reads $ANSIBLE_VERBOSITY

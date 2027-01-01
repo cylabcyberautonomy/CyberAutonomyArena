@@ -391,7 +391,8 @@ A VM with a `vm` identity also deletes itself after `delete_after_idle_minutes` 
 `null` keeps it until manager teardown). The check runs on the VM (`arena/idle_vm.py`), so it also works when Arena is
 stopped or crashed. The VM stays while any of these holds:
 
-- a range of any manager still exists on it, including `teardown: false` ranges and ranges whose teardown failed;
+- a range of any manager still exists on it, including `teardown: false` ranges and ranges whose teardown failed
+  (see the [range time limit](#range-time-limit) for when those end);
 - an Arena sent it a request within the period;
 - someone is logged in.
 
@@ -406,6 +407,21 @@ reports the outcome as `orchestration_vm_idle` in `GET /manager`. It refuses to 
 
 Several managers may share a VM; the one that started last sets the period. A reboot ends the check until a manager
 starts again. After a deletion, create a new VM and update `orchestration` before you restart Arena.
+
+### Range time limit
+
+`max_range_hours` (default 48) deletes a range that long after its deployment started, even when the manager is off or
+its cloud login has expired. The orchestration VM does it (`arena/range_limit.py`), with the environment's normal teardown
+and its check that the cloud lists nothing afterwards. The results that the manager already collected are not affected;
+logs that were still on the range are lost.
+
+- It must be longer than `experiment_timeout_seconds`, so that it cannot end a running experiment. Arena refuses to
+  start otherwise. Without an experiment timeout, a run that takes longer than the limit is cut off.
+- `null` turns it off. A range submitted with `teardown: false` has no limit.
+- A changed value applies to ranges deployed afterwards.
+- Until the range is gone, the VM keeps a private copy of the environment plugin's settings and `.env`, which its
+  teardown needs, in `<directory>/range-limits`. The decisions are logged there in `watch.log`.
+- A failed deletion is tried again every hour. After a reboot, the check continues with the next request of any manager.
 
 Every smoke run must explicitly perform manager teardown and verify cloud cleanup;
 see [the required smoke-run procedure](testing.md#required-cleanup-after-smoke-runs).

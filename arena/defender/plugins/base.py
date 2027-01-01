@@ -91,12 +91,12 @@ class DefenderPlugin(BaseModel):
         env_spec,
         prepared: "PreparedDefender",
     ) -> dict:
-        """REQUIRED. The run config the runner reads. Ignore prepared unless setup() produced state the config needs."""
+        """REQUIRED. Return the settings that your program reads. prepared is the result of setup()."""
         ...
 
     @classmethod
     def ui_schema(cls) -> PluginUISchema:
-        """REQUIRED. The dashboard form for this plugin."""
+        """REQUIRED. Return the form for this plugin on the dashboard."""
         raise NotImplementedError(f"{cls.__name__} must implement ui_schema()")
 
     async def run(
@@ -105,13 +105,13 @@ class DefenderPlugin(BaseModel):
         experiment_name: str,
         cfg: ExperimentManagerConfig,
     ) -> asyncio.subprocess.Process:
-        """REQUIRED (unless you override start()). Launch the reactive-loop process and return it."""
+        """REQUIRED (unless you override start()). Start your program and return its process."""
         raise NotImplementedError(f"{type(self).__name__} must implement run() or override start()")
 
     @abstractmethod
     async def setup(self, experiment, cfg: ExperimentManagerConfig,
                     bastion_ip: Optional[str] = None, access=None) -> "PreparedDefender":
-        """REQUIRED. Arm the defender and block until it is actually armed, then return the baton. There is no default: returning reports the defender ready."""
+        """REQUIRED. Arm the defender. Return a PreparedDefender only when the defender is armed."""
         ...
 
     async def start(
@@ -122,11 +122,11 @@ class DefenderPlugin(BaseModel):
         cfg: ExperimentManagerConfig,
         access=None,
     ) -> asyncio.subprocess.Process:
-        """OPTIONAL (default: call run()). Launch the reactive loop and return the process. setup() established arming."""
+        """OPTIONAL. Return the process of your program. Override it if setup() already started the program. Default: call run()."""
         return await self.run(config_path, experiment_name, cfg)
 
     async def stop(self, experiment, cfg: ExperimentManagerConfig, access=None) -> None:
-        """OPTIONAL. Stop the defender process. Local pid here. Override to use access for a cleaner remote kill."""
+        """OPTIONAL. Stop your program. Default: send SIGTERM to the process that you returned, and to no other process."""
         if getattr(experiment, "defender_pid", None):
             try:
                 os.kill(experiment.defender_pid, signal.SIGTERM)
@@ -134,25 +134,25 @@ class DefenderPlugin(BaseModel):
                 pass
 
     async def teardown(self, experiment_name: str, cfg: ExperimentManagerConfig) -> None:
-        """REQUIRED. Release what this defender created outside its process. Safe to call twice. Raise if something is left."""
+        """REQUIRED. Release what the defender created outside its process. A second call must also work. Raise an error if something remains."""
         raise NotImplementedError(f"{type(self).__name__} must implement teardown()")
 
     async def collect_logs(self, experiment, cfg: ExperimentManagerConfig, dest: Path, access=None) -> None:
-        """REQUIRED. Copy the defender's logs into dest. Raise if they cannot be copied: the run is then not certified."""
+        """REQUIRED. Copy the logs of the defender into dest. Raise an error if this fails. The experiment is then not valid."""
         raise NotImplementedError(f"{type(self).__name__} must implement collect_logs()")
 
     @classmethod
     def example_prepared(cls) -> "PreparedDefender":
-        """OPTIONAL. A representative PreparedDefender to exercise build_config() offline, without setup() or a cloud or box ES."""
+        """OPTIONAL. Return an example of the result of setup(). The tests use it to call build_config() without a VM."""
         return PreparedDefender()
 
     def box_request(self, cfg: Optional[ExperimentManagerConfig] = None) -> DefenderBoxRequest:
-        """REQUIRED. The vCPUs, RAM and disk of the box this defender's stack needs. The environment builds it."""
+        """REQUIRED. Return the vCPUs, RAM and disk that the box needs. The environment creates the box."""
         raise NotImplementedError(f"{type(self).__name__} must implement box_request()")
 
     # Defender-only surface hook (no attacker twin): the environment opens box ports for telemetry or forwarding.
     def box_ingress(self) -> dict[str, list[int]]:
-        """REQUIRED. The box-ingress ports this defender needs the environment to open, by kind. Return {} for none."""
+        """REQUIRED. Return the ports of the box that the environment must open, for each kind. Return {} for no ports."""
         raise NotImplementedError(f"{type(self).__name__} must implement box_ingress()")
 
     # FRAMEWORK — the arena calls these. Do NOT override.

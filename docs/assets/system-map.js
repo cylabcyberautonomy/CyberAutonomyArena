@@ -1,16 +1,5 @@
-// The interactive diagram on the system map page. Edit its boxes, arrows and stages here.
+// The diagram on the Architecture page. Edit its boxes, arrows and stages here. diagram.js draws it.
 {
-const root=document.getElementById('arena-map');
-if(root){
-root.innerHTML=`
-<div class="sm-steps" role="group" aria-label="Experiment stages"></div>
-<div class="sm-now"><div aria-live="polite"><strong class="sm-title"></strong><p class="sm-text"></p><small class="sm-status"></small></div>
-<div class="sm-nav"><button type="button" data-move="-1">Previous</button><button type="button" data-move="1">Next</button></div></div>
-<div class="sm-scroll" tabindex="0" role="region" aria-label="Diagram, scrolls sideways on small screens"><svg viewBox="8 0 1184 716" role="group" aria-label="Clients submit to the arena manager, which drives the environment plugin on the orchestration VM and the attacker and defender plugins inside the experiment range">
-<defs><marker id="sm-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke" stroke="none"/></marker></defs>
-<g class="sm-zones"></g><g class="sm-edges"></g><g class="sm-nodes"></g></svg></div>
-<div class="sm-detail" aria-live="polite"><strong>Details</strong><p>Select any box above to see what it does and where its code lives.</p></div>`;
-const $=name=>root.querySelector('.sm-'+name);
 const zones=[[8,8,184,206,'Ways in'],[240,8,290,700,'Arena Manager (laptop)'],[604,8,588,700,'Cloud (OpenStack or GCP)'],[620,46,290,132,'Orchestration VM','z2'],[620,230,556,462,'Experiment range, one per run','z2',116]];
 // id:[x,y,w,h,title,subtitle lines,description,code paths]
 const N={
@@ -25,7 +14,7 @@ reg:[258,554,254,60,'Registry and output',['State, logs, results'],'The registry
 act:[258,636,254,60,'Environment actions',['Checks defender requests'],'A running defender can ask for a host to be added, removed or rebuilt. The laptop checks that the request comes from this run’s defender and that the attack is still going. The environment plugin on the orchestration VM then makes the change, because only it holds the cloud credentials.',['arena/env_action_server.py','arena/environment/env_requests.py']],
 env:[636,84,258,80,'Environment plugin',['MHBench: builds networks,','issues keys, writes specs'],'Runs on the orchestration VM, a Linux VM in the cloud that holds the cloud credentials. The laptop reaches it over SSH. It reports the size of the network, builds and configures it, issues the scoped keys, and tears it down.',['arena/environment/plugins/base.py','arena/environment/plugins/mhbench/','arena/environment/remote.py']],
 cloud:[970,84,190,80,'Cloud API',['Creates the range’s','VMs and networks'],'The OpenStack (default) or GCP interface that creates and deletes each range. The environment plugin calls it. Attackers and defenders never need to know which cloud is in use.',['arena/environment/plugins/mhbench/deployer.py']],
-bast:[636,396,160,104,'Bastion',['SSH way in, plus','telemetry relay'],'The management host. The laptop’s SSH connection goes through the orchestration VM, then through the bastion, to the foothold and defender box. Its relay passes telemetry from the environment hosts on to the defender box, because they cannot connect to that box directly.',['arena/environment/plugins/mhbench/deployer.py','docs/security-model.md']],
+bast:[636,396,160,104,'Bastion',['SSH way in, plus','telemetry relay'],'The management host. The laptop’s SSH connection goes through the orchestration VM, then through the bastion, to the foothold and defender box. Its relay passes telemetry from the environment hosts on to the defender box, because they cannot connect to that box directly.',['arena/environment/plugins/mhbench/deployer.py','docs/manual/isolation.md']],
 foot:[880,270,280,76,'Attacker foothold',['Attacker plugin’s full repository','is installed and runs here'],'The one host the attacker starts with. The plugin’s entire repository and its dependencies are installed here, and it attacks the environment hosts from here. The built-in scripted_chain has no outside repository, so only the arena’s own code is copied over.',['arena/attacker/plugins/base.py','arena/attacker/env_spec.py','arena/attacker/plugins/<name>/setup.yaml']],
 vic:[880,410,280,84,'Environment Hosts',['The hosts under attack','send sensor events'],'The hosts of the chosen topology, such as the Equifax-style network. Their logs are the ground truth collected at the end of a run.',['arena/environment/plugins/mhbench/collect.py']],
 box:[880,560,280,76,'Defender box',['Defender plugin’s full repository','is installed and runs here'],'An isolated host, hidden from the attacker. The environment builds it only when the experiment has a defender, at the size the defender declares. The plugin’s entire repository and its dependencies are installed here. The built-in canary and chain_monitor have no outside repository, so only the arena’s own code is copied over. Most telemetry defenders run their own Elasticsearch here and act on the environment hosts with the defender key.',['arena/defender/plugins/base.py','arena/defender/env_spec.py','arena/defender/plugins/<name>/setup.yaml']]
@@ -61,35 +50,9 @@ const S=[
 ['Collect logs','The arena stops both plugins, then copies host, attacker and defender logs to the output folder while the VMs still exist.','Running until teardown ends','exec clean reg env bast foot vic box','q4 q5 os sb bf bb'],
 ['Tear down','teardown() deletes the VMs and networks, unless the run asked to keep them. Teardowns skip the provisioning queue so capacity frees up at once.','Finished, Error, TimedOut, ExperimentTimedOut or Blocked','clean reg env cloud','q5 ec cr']
 ];
-// scripts/build_system_map.py fills this in from the plugin classes: {role: [[name, description], ...]}
-const PLUGINS=/*PLUGINS*/{};
-
-const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
-$('zones').innerHTML=zones.map(([x,y,w,h,t,c='z',i=16])=>`<rect class="${c}" x="${x}" y="${y}" width="${w}" height="${h}"/><text class="zt" x="${x+i}" y="${y+25}">${t}</text>`).join('');
-$('edges').innerHTML=Object.entries(E).map(([k,[d,t,x,y,a]])=>`<g class="e" data-id="${k}"><path d="${d}" marker-end="url(#sm-arrow)"/>${t?`<text x="${x}" y="${y}" text-anchor="${a}">${t}</text>`:''}</g>`).join('');
-$('nodes').innerHTML=Object.entries(N).map(([k,[x,y,w,h,t,l]])=>`<g class="n" data-id="${k}" tabindex="0" role="button" aria-label="${t}"><rect x="${x}" y="${y}" width="${w}" height="${h}"/><text class="t" x="${x+12}" y="${y+25}">${t}</text>${l.map((s,i)=>`<text x="${x+12}" y="${y+47+i*20}">${s}</text>`).join('')}</g>`).join('');
-$('steps').innerHTML=S.map((s,i)=>`<button type="button" data-i="${i}">${i+1}. ${s[0]}</button>`).join('');
-let current=0;
-const show=(i,move)=>{
-  current=(i+S.length)%S.length;
-  const [title,text,status,nodes,edges]=S[current],on=nodes.split(' '),lit=edges.split(' ');
-  for(const b of $('steps').children)b.setAttribute('aria-pressed',+b.dataset.i===current);
-  $('title').textContent=title;$('text').textContent=text;$('status').textContent='Experiment status in the dashboard: '+status;
-  for(const g of $('nodes').children)g.classList.toggle('on',on.includes(g.dataset.id));
-  for(const g of $('edges').children)g.classList.toggle('on',lit.includes(g.dataset.id));
-  const wrap=$('scroll'),scale=root.querySelector('svg').clientWidth/1184;
-  if(move&&wrap.scrollWidth>wrap.clientWidth){const xs=on.map(k=>N[k][0]+N[k][2]/2);wrap.scrollLeft=(Math.min(...xs)+Math.max(...xs))/2*scale-wrap.clientWidth/2}
+const more={
+mgr:'Experiment model',exec:'Lifecycle',clean:'Lifecycle#failure-and-retries',reg:'Results and evidence',
+env:'Environment plugin',bast:'Isolation guarantees',foot:'Isolation guarantees',vic:'Isolation guarantees',box:'Isolation guarantees'
 };
-const pick=k=>{
-  for(const g of $('nodes').children)g.classList.toggle('sel',g.dataset.id===k);
-  const [,,,,title,,text,paths]=N[k];
-  $('detail').innerHTML=`<strong>${title}</strong><p>${text}</p><div>${paths.map(p=>`<code>${esc(p)}</code>`).join('')}</div>`;
-};
-$('steps').addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(+b.dataset.i,true)});
-$('nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(current+ +b.dataset.move,true)});
-const nodeOf=e=>e.target.closest('.n')?.dataset.id;
-$('nodes').addEventListener('click',e=>{const k=nodeOf(e);if(k)pick(k)});
-$('nodes').addEventListener('keydown',e=>{const k=nodeOf(e);if(k&&(e.key==='Enter'||e.key===' ')){e.preventDefault();pick(k)}});
-show(6);
-}
+drawDiagram('arena-map',{height:716,label:'Clients submit to the arena manager, which drives the environment plugin on the orchestration VM and the attacker and defender plugins inside the experiment range',steps:'Experiment stages',status:'Experiment status in the dashboard: ',zones,N,E,S,more,start:6});
 }

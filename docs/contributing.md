@@ -1,14 +1,6 @@
 # Contribute
 
-Most contributions are plugins, and a plugin needs no change to the arena itself.
-
-| You want to | Read | Your code goes in |
-| --- | --- | --- |
-| Add an attacker | [Your first plugin](first-plugin.md), then [attacker contract](plugins/attacker.md) | `arena/attacker/plugins/<name>/` |
-| Add a defender | [Your first plugin](first-plugin.md), then [defender contract](plugins/defender.md) | `arena/defender/plugins/<name>/` |
-| Support another cloud or network | [Environment contract](plugins/environment.md) | `arena/environment/plugins/<name>/` |
-| Change how experiments run | [Architecture](understand/architecture.md) and [lifecycle](understand/lifecycle.md) | `arena/experiment/` |
-| Improve this documentation | [Below](#change-the-documentation) | `docs/` |
+To change the Arena or add a plugin, start with [Work on the Arena](manual/start.md). It says what to read and which files to change. This page covers the pull request and this documentation.
 
 ## From idea to merged
 
@@ -44,13 +36,6 @@ ask for a review.
 - **Errors help.** Say what went wrong and how to fix it. Never hide an error with `except: pass` or `|| true`.
 - **No secrets.** Keys belong in `.env`. They never appear in code, logs or the output of `build_config()`.
 
-## Rules that keep the arena fair
-
-- A plugin only uses the key and the addresses that it is given. It never looks for the management key.
-  [Why this matters](security-model.md).
-- The arena never reaches into a plugin, and a plugin never reaches into the arena.
-- An attacker or a defender does not depend on a particular cloud.
-
 ## Change the documentation
 
 Each page is a Markdown file in `docs/`. Every page on the site has an edit button that opens its file on GitHub. To
@@ -63,7 +48,11 @@ uv run --group docs mkdocs serve
 Some parts come from the code and update by themselves after each merge:
 
 - The plugin lists, in the [catalog](plugins/catalog.md) and on the system map, use the first line of each plugin class's docstring.
-- The tables of methods use the docstrings in `arena/<role>/plugins/base.py`.
+- The tables of methods use the docstrings in `arena/<role>/plugins/base.py`. After you change one, run `python scripts/docs_hooks.py`.
+
+The manual uses Simplified Technical English (ASD-STE100), so that an agent cannot easily misread it. Write short sentences in the active voice. Give one instruction in each sentence. Use each word in [the word list](manual/start.md#words-in-this-manual) with its one meaning.
+
+The example plugins on the [attacker](plugins/attacker.md), [defender](plugins/defender.md) and [environment](plugins/environment.md) pages are run by `scripts/tests/test_manual.py`, which also compares the limits and messages in the manual with the code.
 
 A new page must be added to `nav` in [`mkdocs.yml`](../mkdocs.yml). The check on your pull request fails if a page is
 missing from the menu or a link is broken. If you move or delete a page, add its old address to `REDIRECTS` in

@@ -151,6 +151,12 @@ class CanaryDefenderPlugin(RunConfig, DefenderPlugin, config_type="canary"):
             raise RuntimeError("there is no armed defender to start; setup() must arm it first")
         return proc
 
+    def _select_box(self, access, built: dict):
+        """The defender box's SetupAccess, selected by box ip. Falls back to primary_access."""
+        ip = ((built.get("defender_env_spec") or {}).get("box") or {}).get("ip")
+        box = next((entry for entry in access if str(entry.host) == str(ip)), None) if ip else None
+        return box if box is not None else self.primary_access(access)
+
     def _box_runner_src(self) -> Path:
         """This plugin's own runner.py, shipped to the box."""
         return Path(inspect.getfile(type(self))).parent / "runner.py"
@@ -215,10 +221,7 @@ class CanaryDefenderPlugin(RunConfig, DefenderPlugin, config_type="canary"):
                              cfg: ExperimentManagerConfig, access) -> "asyncio.subprocess.Process":
         """Ship the runner + config to the box and launch it over `ssh -tt`, returning the ssh process."""
         built = json.loads(Path(config_path).read_text())
-        _box_ip = ((built.get("defender_env_spec") or {}).get("box") or {}).get("ip")
-        box = next((a for a in access if str(getattr(a, "host", None)) == str(_box_ip)), None) if _box_ip else None
-        if box is None:
-            box = self.primary_access(access)
+        box = self._select_box(access, built)
         base = box.ssh_base()
         p = self._box_paths()
         built["log_dir"] = p["log_dir"]

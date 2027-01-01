@@ -19,4 +19,4 @@ Select an environment and an attacker for each experiment run; a defender is opt
 - **To check that everything is connected,** pair `scripted_chain` with `chain_monitor`. Neither uses an LLM. Use `canary` to check a defender's access and telemetry.
 - **For research,** record the exact attacker, defender, environment and settings of every run.
 
-The [run guide](../run/index.md) explains how to configure a pairing; the [plugin contracts](index.md) explain how to add another implementation.
+The [run guide](../run/index.md) explains how to configure a pairing; [Work on the Arena](../manual/start.md) explains how to add another.

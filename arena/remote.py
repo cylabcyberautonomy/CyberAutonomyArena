@@ -60,6 +60,10 @@ def encode(value):
     raise TypeError(f"Cannot serialize {type(value).__name__}")
 
 
+class ConnectionLost(RuntimeError):
+    """ssh itself failed, so it is unknown whether the command ran."""
+
+
 def run(host, command: str, content: bytes | None = None, timeout: float = 3600) -> bytes:
     result = subprocess.run(
         [*host.ssh_base(), command], input=content, capture_output=True, timeout=timeout,
@@ -71,7 +75,9 @@ def run(host, command: str, content: bytes | None = None, timeout: float = 3600)
             hint = (f"\nThe orchestration VM may be gone: it deletes itself after {vm.delete_after_idle_minutes:g} minutes "
                     "without use. Create or start one, update orchestration in config.yaml, and restart Arena. "
                     "Set orchestration.vm.delete_after_idle_minutes to change the time, or to null to keep the VM.")
-        raise RuntimeError(f"Remote command failed on {host.host}: {result.stderr.decode(errors='replace')[-2000:]}{hint}")
+        # ssh reports its own failures as 255.
+        problem = ConnectionLost if result.returncode == 255 else RuntimeError
+        raise problem(f"Remote command failed on {host.host}: {result.stderr.decode(errors='replace')[-2000:]}{hint}")
     return result.stdout
 
 
@@ -218,7 +224,8 @@ def _collect(host, remote_directory, local_directory, worker_root, context, reda
         finally:
             run(host, f"rm -f {shlex.quote(specification)}")
         if result.returncode:
-            raise RuntimeError(f"Remote artifact collection failed: {result.stderr.decode(errors='replace')[-1000:]}")
+            problem = ConnectionLost if result.returncode == 255 else RuntimeError
+            raise problem(f"Remote artifact collection failed: {result.stderr.decode(errors='replace')[-1000:]}")
         data.seek(0)
         with tarfile.open(fileobj=data, mode="r|gz") as archive:
             for member in archive:

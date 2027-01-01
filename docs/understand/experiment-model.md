@@ -1,8 +1,19 @@
+---
+hide:
+  - toc
+---
+
 # The experiment model
 
-An Arena experiment brings together three independently selected systems: an environment, an attacker, and optionally a defender. The environment builds the network and supplies each participant with its own view and access. The Arena drives their lifecycle and records what happened.
+**What makes up one matchup and one run?** An Arena experiment brings together three independently selected systems: an environment, an attacker, and optionally a defender. The environment builds the network and supplies each participant with its own view and access. The Arena drives their lifecycle and records what happened.
 
-This distinction matters when you compare systems. You can hold the environment and attacker constant while changing the defender; the Arena does not need to know how either defender is implemented.
+Pick a step to see how a specification becomes a run and then a result, or select any box for details.
+
+<div id="experiment-model"><noscript>The diagram needs JavaScript. The text below covers the same ideas.</noscript></div>
+
+## Specification, run and attempt
+
+The three choices are independent, which matters when you compare systems. You can hold the environment and attacker constant while changing the defender; the Arena does not need to know how either defender is implemented.
 
 | Input | What it selects | Required |
 | --- | --- | --- |
@@ -24,7 +35,7 @@ This does **not** imply that arbitrary plugins expose identical capabilities, us
 
 ## Two views of the same environment
 
-The environment plugin supplies each side with an agent-facing *run specification* and setup-time *access information*. The former conveys what the agent is to do and the network facts it is allowed to know. The latter tells trusted plugin setup code how to reach its assigned machines, including its scoped credential and routing details. The separation expresses purpose and phase; it is not a claim that a run specification is a security boundary. [Isolation and access](security.md) explains what the credential scope does and does not establish.
+The environment plugin supplies each side with an agent-facing *run specification* and setup-time *access information*. The former conveys what the agent is to do and the network facts it is allowed to know. The latter tells trusted plugin setup code how to reach its assigned machines, including its scoped credential and routing details. The separation expresses purpose and phase; it is not a claim that a run specification is a security boundary. [Isolation guarantees](../manual/isolation.md) explains what the credential scope does and does not establish.
 
 The attacker is told its objective and its foothold. The defender is told its objective, its box, and the hosts and subnets that it protects.
 
@@ -49,4 +60,4 @@ The usual form is an experiment YAML file, which names a config file for each pl
 
 `attacker_spec` can also be the path of a JSON or YAML file. Here `environment_spec` is the topology, a file in the MHBench checkout on the orchestration VM. The topology describes the network. The experiment selects that network and the two agents. These are different documents with different responsibilities.
 
-Next: follow the [experiment lifecycle](lifecycle.md) to see when each selected system acts.
+Next: [Experiment lifecycle](lifecycle.md) shows when each selected system acts.

@@ -186,7 +186,7 @@ Path(sys.argv[sys.argv.index('--output-file') + 1]).write_text('{"mgmt_ip": "bas
                         staged[name] = str(source)
                     experiment = Experiment(label, ExperimentStatus.QUEUED,
                         {"environment_plugin": "mhbench", "environment_spec": "topology.json"})
-                    payload = {"config": {"arena_host_ip": "localhost", "plugins": {"mhbench": {
+                    payload = {"config": {"arena_host_ip": "localhost", "max_range_hours": None, "plugins": {"mhbench": {
                         "checkout": str(checkout), "python": sys.executable, "env_file": str(env),
                         "install": [install], "staged_files": staged, "backend": {"cloud_backend": "gcp"}}}},
                         "output_dir": str(root / "output"), "plugin": {"type": "mhbench", "environment_spec": "topology.json"},
