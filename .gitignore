@@ -16,6 +16,8 @@ config.*.yaml
 
 # Runtime registry state (default experiment_registry.yaml + per-backend variants)
 experiment_registry*.yaml
+# The orchestration VM Arena created, with its private key, reused after a restart
+experiment_registry*.orchestration_vm/
 
 # Local ops artifacts: logs and editor/backup droppings
 *.log

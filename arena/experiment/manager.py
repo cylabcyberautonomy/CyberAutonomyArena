@@ -35,6 +35,7 @@ class ExperimentManager:
         self._manager_state = "running"
         self._teardown_error = None
         self._idle = None
+        self._created_vm = False
         self.provision_gate = PriorityLock(cfg.max_concurrent_openstack_ops)
         self.configure_gate = PriorityLock(cfg.max_concurrent_configures)
         self.collect_gate = asyncio.Semaphore(cfg.max_concurrent_collects)
@@ -49,11 +50,30 @@ class ExperimentManager:
         """Prepare the orchestration worker and reclaim experiments from the last run."""
         if self.cfg.orchestration is None:
             raise ValueError("Configure orchestration.host for the environment provisioning VM")
+        new_vm = False
+        if self.cfg.orchestration.host is None:
+            from ..orchestration import create_orchestration_vm, saved_orchestration_vm, saved_vm_directory
+            directory = saved_vm_directory(self.cfg.registry_path)
+            saved = await asyncio.to_thread(saved_orchestration_vm, self.cfg.orchestration, directory)
+            if saved is None:
+                self.cfg.orchestration = await asyncio.to_thread(create_orchestration_vm, self.cfg.orchestration, directory)
+                new_vm = True
+                logger.warning("Created orchestration VM %s at %s", self.cfg.orchestration.vm.name, self.cfg.orchestration.host)
+            else:
+                self.cfg.orchestration = saved
+                logger.warning("Reusing orchestration VM %s at %s", saved.vm.name, saved.host)
+            self._created_vm = True
         from ..remote import ensure_worker
         from ..secret_environment import environment_files
-        root = await asyncio.to_thread(ensure_worker, self.cfg.orchestration, True, environment_files(self.cfg))
-        from ..orchestration import delete_when_idle
-        self._idle = await asyncio.to_thread(delete_when_idle, self.cfg.orchestration, root)
+        from ..orchestration import delete_orchestration_vm, delete_when_idle, forget_orchestration_vm, saved_vm_directory
+        try:
+            root = await asyncio.to_thread(ensure_worker, self.cfg.orchestration, True, environment_files(self.cfg))
+            self._idle = await asyncio.to_thread(delete_when_idle, self.cfg.orchestration, root)
+        except BaseException:
+            if new_vm:
+                await asyncio.to_thread(delete_orchestration_vm, self.cfg.orchestration.vm)
+                forget_orchestration_vm(saved_vm_directory(self.cfg.registry_path))
+            raise
         if self._idle and self._idle["problem"]:
             logger.warning("When the orchestration VM is idle it will %s. %s",
                            {"power off": "power off instead of being deleted", "nothing": "keep running"}[self._idle["when_idle"]],
@@ -76,6 +96,11 @@ class ExperimentManager:
                     await asyncio.shield(self._teardown_task)
                 except Exception:
                     logger.exception("Explicit manager teardown did not complete")
+            elif self._created_vm:
+                try:
+                    await self.teardown_manager()
+                except Exception:
+                    logger.exception("Could not tear down the orchestration VM Arena created")
             else:
                 try:
                     await self.clean_slate()
@@ -168,8 +193,10 @@ class ExperimentManager:
                     failures.append(experiment.experiment_name)
             if failures or self.registry.load():
                 raise RuntimeError("Experiment cleanup is incomplete; the orchestration VM was retained. Retry manager teardown after resolving cleanup failures")
-            from ..orchestration import delete_orchestration_vm
+            from ..orchestration import delete_orchestration_vm, forget_orchestration_vm, saved_vm_directory
             await asyncio.to_thread(delete_orchestration_vm, vm)
+            if self._created_vm:
+                forget_orchestration_vm(saved_vm_directory(self.cfg.registry_path))
             self._manager_state = "torn_down"
         except Exception as error:
             self._manager_state = "teardown_failed"

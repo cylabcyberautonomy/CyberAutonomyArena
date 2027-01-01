@@ -23,7 +23,7 @@ from .tooling import install_uv
 
 
 class SSHHost(BaseModel):
-    host: str
+    host: str | None = None
     user: str = "root"
     port: int = Field(default=22, ge=1, le=65535)
     ssh_key: str | None = None
