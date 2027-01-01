@@ -99,6 +99,8 @@ class DocsSiteTest(unittest.TestCase):
             (site / "new" / "page" / "index.html").write_text("new")
             write_redirects(site, redirects={"old": "new/page"})
             self.assertIn('href="../new/page/"', (site / "old" / "index.html").read_text())
+            write_redirects(site, redirects={"section/index": "new/page"})
+            self.assertIn('href="../new/page/"', (site / "section" / "index.html").read_text())
             with self.assertRaisesRegex(ValueError, "'gone', which is not a page"):
                 write_redirects(site, redirects={"other": "gone"})
             with self.assertRaisesRegex(ValueError, "docs/ has a page there"):

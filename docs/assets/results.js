@@ -1,4 +1,4 @@
-// The diagram on the results and evidence page. Edit its boxes, arrows and steps here. diagram.js draws it.
+// The diagram on the Inspect results page. Edit its boxes, arrows and steps here. diagram.js draws it.
 {
 const zones=[[8,8,210,574,'Who recorded it'],[262,8,266,574,'What it left behind'],[572,8,266,574,'What to ask'],[882,8,310,574,'What you can report']];
 // id:[x,y,w,h,title,subtitle lines,description,code paths]
@@ -17,7 +17,7 @@ q2:[588,140,234,72,'A valid run?',['Was it certified?'],'Read status, certified 
 q3:[588,262,234,190,'What happened?',['Read the accounts side','by side. Where they','disagree, trust the','machines over an agent’s','own report.'],'A process exit, an alert, an attempted theft and a goal that was really reached are different observations. Keep them apart.',['output/<experiment_name>/']],
 q4:[588,482,234,80,'Goal reached?',['The environment’s call,','or yours'],'Only the environment can set the outcome to met or not_met, and it must name the files that show it. MHBench does not judge objectives yet, so its runs say unknown and you judge the evidence yourself.',['arena/experiment/guarantees.py']],
 other:[898,140,278,92,'Not certified',['Report it separately,','with the reason'],'Blocked means that the model provider refused. ExperimentTimedOut usually means that a stage got stuck. Error means that a stage failed, or that the attack ended but the run was not valid. None of them is a win for the defender.',['arena/experiment/models.py']],
-score:[898,372,278,80,'Your score',['By rules you set beforehand'],'The Arena has no universal success metric. State your goals and how you judge them, and use the same rules for every run.',['docs/understand/results.md']],
+score:[898,372,278,80,'Your score',['By rules you set beforehand'],'The Arena has no universal success metric. State your goals and how you judge them, and use the same rules for every run.',['docs/run/results.md']],
 cmp:[898,482,278,80,'A comparison',['Change one thing, repeat runs'],'Hold the attacker, topology, objective, time limits and scoring constant while you change the defender. Repeat runs when outcomes vary.',['config/experiments/']]
 };
 const E={
@@ -36,9 +36,9 @@ const S=[
 ['Compare runs','Change one choice, hold the others constant, and repeat. Then a difference can be traced to that choice.','Report uncertified runs beside the scores.','score cmp other','cm']
 ];
 const more={
-mgr:'Architecture',hosts:'Isolation guarantees#trust-boundaries',cfg:'Experiment model',rec:'Inspect results',
-q2:'Lifecycle#what-a-finished-run-guarantees',q4:'Inspect results#did-the-attacker-meet-its-objective',
-other:'Inspect results#what-each-status-means',cmp:'Experiment model'
+mgr:'System map',hosts:'Isolation guarantees#trust-boundaries',cfg:'Configure an experiment',
+q2:'Valid experiments',q4:'Inspect results#did-the-attacker-meet-its-objective',
+other:'Inspect results#what-each-status-means',cmp:'Inspect results#compare-runs'
 };
 drawDiagram('results-diagram',{height:590,label:'Evidence from the Arena, the hosts and the two agents leads to four questions, and from there to a score, a comparison or a separate report',steps:'How to read a result',zones,N,E,S,more});
 }

@@ -15,4 +15,4 @@ The Arena runs security experiments. Each one builds a network, attacks it, and 
 | Where does each plugin run, and when? | [2. How a run works](guide/run.md) |
 | How do I schedule experiments, what limits them, and how do I watch them? | [3. Schedule and monitor](guide/experiments.md) |
 
-Everything else is under **Details** in the menu.
+To see everything in one picture, open the [system map](guide/system-map.md). The instruction manual is under **Details** in the menu.

@@ -1,5 +1,7 @@
 """The manual for changing the arena must agree with the code: its three example plugins run a whole experiment
-together, and its limits, messages, functions and paths exist."""
+together, its limits, messages, functions and paths exist, and the
+Manager deletes what the Operate page says."""
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -7,14 +9,19 @@ import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import AsyncMock, Mock, patch
 
 from arena.config import ExperimentManagerConfig
+from arena.experiment import Experiment, ExperimentStatus, Registry
+from arena.experiment.manager import ExperimentManager
 from arena.experiment.models import ExperimentSpecs
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 PLUGIN_PAGES = {role: DOCS / "plugins" / f"{role}.md" for role in ("attacker", "defender", "environment")}
+OPERATE = DOCS / "manual" / "operate.md"
 PAGES = [*PLUGIN_PAGES.values(), *(DOCS / "manual").glob("*.md")]
 
 # Stands in for the module that talks to a cloud. It keeps its machines in a file, as a cloud outlives a process.
@@ -161,6 +168,37 @@ class ManualTest(unittest.TestCase):
                     with self.subTest(role=role, message=message):
                         self.assertIn(words.strip(), source)
 
+    def test_every_other_setting_is_on_the_operate_page_with_its_default(self):
+        listed = {re.match(r"`([\w.]+)`", row[0])[1]: row[1] for row in table_after(OPERATE.read_text(), "Settings")}
+        scheduling = (DOCS / "manual" / "scheduling.md").read_text()
+        elsewhere = {name for name in ExperimentManagerConfig.model_fields if f"`{name}`" in scheduling}
+        self.assertEqual(set(listed) - {"orchestration.vm"}, set(ExperimentManagerConfig.model_fields) - elsewhere,
+                         "Add the setting to a table in docs/manual/operate.md or docs/manual/scheduling.md")
+        for name, shown in listed.items():
+            if name == "orchestration.vm":
+                continue
+            field = ExperimentManagerConfig.model_fields[name]
+            with self.subTest(setting=name):
+                if field.is_required():
+                    self.assertIn("You must set it", shown)
+                elif field.default is None:
+                    self.assertTrue(shown.startswith("None"))
+                elif isinstance(field.default, Path):
+                    self.assertEqual(shown, f"`{field.default.relative_to(ROOT)}`")
+                elif name == "plugins":
+                    self.assertEqual((shown, field.get_default(call_default_factory=True)), ("Empty", {}))
+                elif name != "ansible_verbosity":   # its default comes from this process's environment
+                    self.assertEqual(shown, f"`{field.default}`")
+
+    def test_the_start_errors_are_ones_the_arena_gives(self):
+        source = " ".join(path.read_text() for path in (ROOT / "arena").rglob("*.py"))
+        source = re.sub(r"\W+", " ", re.sub(r'"\s*f?"', "", source))
+        rows = table_after(OPERATE.read_text().replace("### When it does not start", "## When it does not start"),
+                           "When it does not start")
+        for message, *_ in rows:
+            if message != "`address already in use`":   # from the operating system
+                self.assertIn(re.sub(r"\W+", " ", message.strip("`")).strip(), source)
+
     def test_functions_and_paths_in_the_manual_exist(self):
         defined = set(re.findall(r"def (\w+)\(", " ".join(path.read_text() for path in (ROOT / "arena").rglob("*.py"))))
         tests = {path.name for path in (ROOT / "scripts" / "tests").glob("test_*.py")}
@@ -172,6 +210,73 @@ class ManualTest(unittest.TestCase):
                 for path in re.findall(r"`((?:arena|scripts|config|docs)/[\w./]+)`", text):
                     if path != "config/config.yaml":   # each installation has its own
                         self.assertTrue((ROOT / path).exists(), path)
+
+
+class OperateTableTest(unittest.IsolatedAsyncioTestCase):
+    """Do what the page's table of events describes with the real Manager, and compare what is left."""
+
+    async def asyncSetUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.cfg = ExperimentManagerConfig(
+            arena_host_ip="localhost", output_dir=temporary.name, registry_path=Path(temporary.name) / "registry.json",
+            orchestration={"host": "vm", "vm": {"provider": "gcp", "project": "p-1", "zone": "z-1", "name": "vm"}})
+        self.networks = {"active", "kept", "other"}   # what the cloud holds; "ended" has no network any more
+        self.vm = True
+
+        async def teardown(experiment, cfg, lc=None):
+            self.networks.discard(experiment.experiment_name)
+
+        def delete_vm(vm):
+            self.vm = False
+        environment = SimpleNamespace(collect=AsyncMock(), teardown=teardown, judge_objective=Mock(return_value=None))
+        for item in (patch("arena.experiment.models.build_environment", return_value=environment),
+                     patch("arena.remote.ensure_worker", return_value="/arena"),
+                     patch("arena.orchestration.delete_when_idle", return_value=None),
+                     patch("arena.orchestration.delete_orchestration_vm", side_effect=delete_vm),
+                     patch("logging.shutdown")):
+            item.start()
+            self.addCleanup(item.stop)
+        registry = Registry(self.cfg.registry_path)
+        for name in ("active", "kept", "other", "ended"):
+            experiment = Experiment(name, ExperimentStatus.RUNNING, {"environment_plugin": "mhbench", "environment_spec": "x"},
+                                    teardown=name != "kept")
+            if name == "ended":
+                experiment.status, experiment.teardown_finished_at = ExperimentStatus.ERROR, datetime.now(timezone.utc)
+            await registry.add(experiment)
+        self.manager = ExperimentManager(self.cfg, Registry(self.cfg.registry_path))
+
+    def left(self):
+        return self.networks, self.vm, {item.experiment_name for item in Registry(self.cfg.registry_path).load()}
+
+    def row(self, event):
+        rows = table_after(OPERATE.read_text(), "What each action deletes")
+        return next(row[1:] for row in rows if row[0] == event)
+
+    async def test_a_start_and_a_stop_keep_only_networks_kept_on_purpose(self):
+        for event, act in (("Start the Manager", self.manager.start), ("Stop the Manager", self.manager.close)):
+            with self.subTest(event=event):
+                row = self.row(event)
+                self.assertEqual((row[0], row[1].split(",")[0], row[2]), ("Deleted", "Stays", "Stays"))
+                await act()
+                self.assertEqual(self.left(), ({"kept"}, True, {"kept"}))
+
+    async def test_a_stop_alone_does_the_same(self):
+        await self.manager.close()
+        self.assertEqual(self.left(), ({"kept"}, True, {"kept"}))
+
+    async def test_a_deletion_removes_one_experiment_also_when_its_network_is_kept(self):
+        row = self.row("`DELETE /experiments/{experiment_name}`")
+        self.assertEqual(row[:3], ["Deleted, for this experiment only"] * 2 + ["Stays"])
+        await self.manager.cancel("kept")
+        self.assertEqual(self.left(), ({"active", "other"}, True, {"active", "other", "ended"}))
+        await self.manager.cancel("active")
+        self.assertEqual(self.left(), ({"other"}, True, {"other", "ended"}))
+
+    async def test_a_manager_teardown_deletes_everything(self):
+        self.assertEqual(self.row("`POST /manager/teardown`"), ["Deleted", "Deleted", "**Deleted**", "Empty"])
+        await self.manager.teardown_manager()
+        self.assertEqual(self.left(), (set(), False, set()))
 
 
 if __name__ == "__main__":
