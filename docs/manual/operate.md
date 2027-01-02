@@ -55,7 +55,7 @@ Do not put the cloud credentials for experiments on your computer. Only `POST /m
 
 ## Start the Manager
 
-1. Make sure that no other Manager uses the same `config/config.yaml`. See [the warning below](#more-than-one-manager).
+1. If another Manager runs on your computer, give this one [its own file](#more-than-one-manager).
 2. Start the Manager:
 
     ```bash
@@ -74,7 +74,7 @@ Do not put the cloud credentials for experiments on your computer. Only `POST /m
 Before it answers, the Manager does these steps in this order:
 
 1. It reads `config/config.yaml`, or the file in the environment variable `EXPERIMENT_MANAGER_CONFIG`.
-2. It reads its list of experiments from `registry_path`.
+2. It locks `registry_path` and `output_dir`, and then reads its list of experiments. If another Manager uses one of them, it stops here.
 3. It copies the code of the Arena to the orchestration VM and installs the dependencies there. The first time, this takes longer.
 4. It starts or stops the check for an [idle VM](#when-the-orchestration-vm-is-idle).
 5. It deletes the networks that an earlier Manager left. This can take many minutes.
@@ -90,7 +90,9 @@ Do not use the `--reload` option of `uvicorn`, and do not start the Manager with
 | `Install prerequisites or connect as root` | The VM does not have a necessary tool | Install the tools from the table above, or connect as `root` |
 | `but orchestration.host connects to` | `orchestration.vm` and `orchestration.host` are two different machines | Correct one of them. If not, the Arena could delete the wrong VM |
 | `must be longer than experiment_timeout_seconds` | `max_range_hours` is too small | Do what the message tells |
-| `address already in use` | Another program uses the port. It can be another Manager | Read [More than one Manager](#more-than-one-manager) immediately |
+| `so this one did not start` | A Manager with the same file or folder runs, or its cleanup continues. The new one deleted nothing | Use that Manager, or stop it and wait until its program ends. To run two, read [More than one Manager](#more-than-one-manager) |
+| `Could not lock` | The disk does not support file locks | Put `registry_path` and `output_dir` on a local disk |
+| `address already in use` | Another program uses the port. It can be a Manager with a different configuration | Select a different `--port` |
 
 If the Manager cannot delete an old network, it starts. The experiment stays in the list with the status `Error`. [Delete it again](#recover-from-a-failure).
 
@@ -248,8 +250,11 @@ The VM needs permission to delete itself. `when_idle` in `GET /manager` tells wh
 
 ## More than one Manager
 
-!!! danger "Never start two Managers with the same configuration"
-    The second Manager reads the list of the first one and deletes its running experiments. It does this **before** it finds that the port is in use. Nothing prevents this.
+!!! note "Two Managers cannot use the same registry or output folder"
+    If they did, each would delete the experiments or the results of the other. Thus, a second Manager refuses to start, and it deletes nothing. The locks are the files `<registry_path>.lock` and `<output_dir>/.manager.lock`. They end with the program of the Manager, also after a crash. Do not delete these files.
+
+!!! warning "The locks work only on one computer"
+    The Arena does not find a Manager on a different computer that uses the same names of experiments in the same cloud project.
 
 To run a second Manager, give it its own file with these values:
 
@@ -308,6 +313,7 @@ To update the Arena:
 | --- | --- |
 | [`arena/main.py`](../../arena/main.py) | Starts and stops the Manager with the API |
 | [`manager.py`](../../arena/experiment/manager.py) | `start()`, `close()`, `clean_slate()` and `teardown_manager()` |
+| [`state_lock.py`](../../arena/experiment/state_lock.py) | The locks on `registry_path` and `output_dir` |
 | [`cleanup.py`](../../arena/experiment/cleanup.py) | `cancel_and_remove()` deletes one experiment |
 | [`registry.py`](../../arena/experiment/registry.py) | Saves the list of experiments |
 | [`config.py`](../../arena/config.py) | Every setting, with its default |
@@ -331,6 +337,7 @@ Keep these statements true:
 | --- | --- |
 | A start, a stop or a deletion | `test_manual.py`, `test_experiment_orchestration.py` |
 | The teardown of the Manager | `test_manager_teardown.py` |
+| The refusal of a second Manager | `test_state_lock.py` |
 | The check for an idle VM | `test_idle_vm.py` |
 | The check for old networks | `test_range_limit.py` |
 | A setting | `test_manual.py`. Add the setting to a table on this page or in [Arena scheduling](scheduling.md) |

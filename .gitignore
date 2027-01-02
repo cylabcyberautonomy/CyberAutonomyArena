@@ -16,6 +16,7 @@ config.*.yaml
 
 # Runtime registry state (default experiment_registry.yaml + per-backend variants)
 experiment_registry*.yaml
+experiment_registry*.yaml.lock
 
 # Local ops artifacts: logs and editor/backup droppings
 *.log
