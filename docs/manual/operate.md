@@ -277,10 +277,10 @@ If two Managers share a VM:
 | --- | --- |
 | To submit an experiment | A [`gcloud` login](../configuration.md#who-is-submitting) of any person with a Google account. It tells who submits. It does not limit who can submit |
 | All other requests, which include deletion and teardown | **None** |
-| The dashboard, port 8080 | **None.** It accepts connections from other computers, and submits experiments with the login of the person who started it |
+| The dashboard, port 8080 | It has no login, and submits experiments with the login of the person who started it. By default, it accepts connections only from its own computer. It refuses changes that come from other websites |
 
 - Keep the Manager on `127.0.0.1`. To use it from another computer, open an SSH tunnel.
-- Start the dashboard only on a network that you trust, or block its port with a firewall.
+- Keep the dashboard on `127.0.0.1`, its default. To use it from another computer, [open an SSH tunnel](../run/dashboard.md#open-it-from-another-computer). If you start it with a `--host` that is not local, each person who can connect can submit experiments as you and delete experiments.
 - The `output` folder and the orchestration VM can contain keys. Limit who can read them.
 
 ## Regular tasks
