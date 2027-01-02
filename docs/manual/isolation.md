@@ -24,7 +24,7 @@ Select a key or a path to see what it reaches. Select a box to see its details. 
 | The environment opens only the ports of the defender box that the defender declared | `program_ingress()` of the environment | The attack does not start |
 | If the experiment asks for it, the environment blocks Internet access before the attack | `seal()` of the environment | The attack does not start |
 | The files on the VM of an attacker do not contain the name of the experiment or the name of the defender | `attacker_vm_metadata()` | A test fails |
-| On Google Cloud, the names of cloud resources do not contain the name of the experiment | `hide_experiment()` in MHBench | A test fails |
+| On Google Cloud and OpenStack, the names of cloud resources do not contain the name of the experiment | `range_id()` in MHBench | A test fails |
 | The VM of each side receives only its own configuration and credentials | `prepare()` in `remote_agents.py` | Nothing detects it. Review changes to this method carefully |
 | The collected logs contain no credentials. The Arena does not copy a binary file | `secret_environment.py` | The experiment is not valid, or the attempt fails |
 
@@ -101,7 +101,6 @@ Do not claim more than this list permits.
 
     The firewall rules of OpenStack can only allow traffic. They cannot deny it. To fix this, replace the "allow everything" rule for hosts in MHBench with a list that includes the management network. Until then, do not assume that an OpenStack network is isolated from yours.
 
-- **On OpenStack, names show the experiment.** The names of servers and networks start with the name of the experiment. A machine can read its own name. Use an experiment name that does not tell what you test.
 - **Internet access is open** unless the experiment blocks it. On OpenStack, an experiment cannot block it.
 - **On Google Cloud, DNS continues to work** when Internet access is blocked. Data could leave through DNS. Connections that were already open may continue.
 - **The defender box always has full Internet access.** A program there could use an AI key on that box for any purpose.

@@ -30,6 +30,8 @@ def remaining(backend, topology, project_name):
         "router": ["router"],
         "security group": ["management_sg", *(subnet.sg_name for subnet in subnets)],
     }
+    hosts = backend._host_deployer()
+    named = {"machine": hosts._vm}
     conn = backend.conn
     project = conn.current_project_id
     listed = {
@@ -40,19 +42,17 @@ def remaining(backend, topology, project_name):
     }
     # A decoy added during the run has no expected name, but its network cannot be deleted while it is attached.
     return [f"{kind} {item.name}" for kind, items in listed.items() for item in items
-            if item.name in {f"{project_name}-{name}" for name in expected[kind]}]
+            if item.name in {named.get(kind, hosts._n)(name) for name in expected[kind]}]
 
 
 def main():
     checkout, config_path, topology_path, project_name, output = sys.argv[1:]
-    from cli_runner import adapt_gcp   # beside this file, which the next lines take off the import path
     here = Path(__file__).resolve().parent
     sys.path[:] = [checkout, *(entry for entry in sys.path if Path(entry).resolve() != here)]
     from config.config import Config
     from src.deployment.backends import build_backend
     from src.deployment.online_registry_service import OnlineRegistryService
     from src.deployment.spec_parsers import JsonSpecParser
-    adapt_gcp(checkout)
     config = Config.load(Path(config_path))
     backend = build_backend(config, OnlineRegistryService(config), project_name=project_name)
     found = remaining(backend, JsonSpecParser().parse(Path(topology_path)), project_name)

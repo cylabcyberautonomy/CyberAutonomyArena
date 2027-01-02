@@ -88,7 +88,7 @@
     },
     "mhbench": {
       "repository": "cylabcyberautonomy/MHBench",
-      "commit": "a7e4cd0361cc1fc357277be4683d6846ec827931",
+      "commit": "5565365949d76ae06566366fa68fff6f677705bd",
       "plugins": [
         "environment/mhbench"
       ],
@@ -97,12 +97,12 @@
       "schema_source": "config/config.py",
       "files": {
         "README.md": "cbd6c1aa75035ee4c6a5afdb36586400cb22a413c95fc4b7cfca21ec1cbf8f04",
-        "cli.py": "b9f9dbccc3990e6cd96af2d4b8c44cd9bccb385eb2f8fdb9d42adff0f9c05dfd",
+        "cli.py": "882100c6e06ad1ed0c736d3340db04ab18066c063572565408a766aa2a68f99f",
         "config/config.py": "b61656e25baca165b04fb99f954ff5e77b7b3f48c0b83a556f480cdd6ac4ba2a",
         "config/example_config.yaml": "cd52878a15882d6088fb79e4de2b54f5ba38613cdab0a6a086a41eec2a22b4a2",
         "environments/instrumented/equifax_small_instrumented.json": "25a56eac78942050a7a7fdc8854fcc9922c0f3d3a57b4a14350d30d28ba08ad9",
         "pyproject.toml": "be433add080980c28991ecbbad593f52db47049dbf1e4169d01de47b1e2a8df9",
-        "src/deployment/backends/gcp_backend.py": "d735e75a07b493e6860eefa5f19e2663562148658c5bb2295ab03d1a06611a19"
+        "src/deployment/backends/gcp_backend.py": "4a2c783f195a98011843e718d730abc8e4f160148d6fb2c9f6f4900fec63e926"
       },
       "configuration": "static",
       "environment_keys": [
