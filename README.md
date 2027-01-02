@@ -66,7 +66,8 @@ The manager connects to the configured orchestration VM. Environment provisionin
 uv run python dashboard/server.py --port 8080 --url http://localhost:8000
 ```
 
-Open `http://localhost:8080` in a browser.
+Open `http://localhost:8080` in a browser on the same computer. The dashboard has no login, so it accepts
+connections from this computer only. From another computer, [use an SSH tunnel](docs/run/dashboard.md#open-it-from-another-computer).
 
 ---
 
