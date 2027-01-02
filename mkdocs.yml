@@ -23,8 +23,8 @@ theme:
 plugins: [search]
 hooks: [scripts/docs_hooks.py]
 extra_css: [assets/diagram.css]
-extra_javascript: [assets/diagram.js, assets/system-map.js, assets/experiment-model.js, assets/lifecycle.js,
-                   assets/access.js, assets/scheduling.js, assets/results.js, assets/guide-home.js, assets/guide-plugins.js,
+extra_javascript: [assets/diagram.js, assets/system-map.js, assets/lifecycle.js,
+                   assets/access.js, assets/scheduling.js, assets/operate.js, assets/results.js, assets/guide-home.js, assets/guide-plugins.js,
                    assets/guide-run.js, assets/guide-experiments.js]
 
 markdown_extensions:
@@ -53,6 +53,8 @@ nav:
       - 1. Plugins: guide/plugins.md
       - 2. How a run works: guide/run.md
       - 3. Schedule and monitor: guide/experiments.md
+      - Every step of a run: guide/lifecycle.md
+      - System map: guide/system-map.md
   - Details:
       - Work on the Arena: manual/start.md
       - Attacker plugin: plugins/attacker.md
@@ -60,14 +62,9 @@ nav:
       - Environment plugin: plugins/environment.md
       - Arena scheduling: manual/scheduling.md
       - Isolation guarantees: manual/isolation.md
+      - Valid experiments: manual/valid.md
+      - Operate the Arena: manual/operate.md
       - "Tutorial: your first plugin": first-plugin.md
-      - Understand:
-          - Overview: understand/index.md
-          - Architecture: understand/architecture.md
-          - Experiment model: understand/experiment-model.md
-          - Lifecycle: understand/lifecycle.md
-          - Results and evidence: understand/results.md
-          - Glossary: understand/glossary.md
       - Run experiments:
           - Start here: run/index.md
           - Local checks: run/local-checks.md
@@ -85,8 +82,6 @@ nav:
           - Plugin catalog: plugins/catalog.md
           - GCP runtime egress: runtime-egress.md
           - Upstream configuration audit: upstream-config-audit.md
-      - Operate:
-          - Operate the Arena: operate/index.md
       - Contribute:
           - Pull requests and documentation: contributing.md
           - Testing Arena changes: testing.md

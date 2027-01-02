@@ -37,13 +37,13 @@ class SystemMapTest(unittest.TestCase):
                          [["new_one", "Does a thing"]])
 
     def test_the_page_lists_the_plugins_of_every_role(self):
-        page = expand((ROOT / "docs" / "understand" / "architecture.md").read_text(), "understand/architecture.md")
+        page = expand((ROOT / "docs" / "guide" / "system-map.md").read_text(), "guide/system-map.md")
         for role, plugins in collect_plugins().items():
             for name, _ in plugins:
                 self.assertIn(f"| `{name}` |", page, role)
 
     def test_the_diagrams_only_refer_to_things_that_exist(self):
-        for name, steps in (("system-map", 9), ("experiment-model", 6), ("lifecycle", 9), ("access", 7), ("scheduling", 7),
+        for name, steps in (("system-map", 9), ("lifecycle", 9), ("access", 7), ("scheduling", 7), ("operate", 7),
                             ("results", 7), ("guide-home", 0), ("guide-plugins", 3), ("guide-run", 7),
                             ("guide-experiments", 6)):
             with self.subTest(diagram=name):
@@ -69,7 +69,7 @@ class SystemMapTest(unittest.TestCase):
 
     def test_the_diagrams_link_to_pages_and_sections_that_exist(self):
         menu = dict(re.findall(r"^ +- (?:\"?)([^:\"]+)(?:\"?): (\S+\.md)$", (ROOT / "mkdocs.yml").read_text(), re.M))
-        for name in ("system-map", "experiment-model", "lifecycle", "access", "scheduling", "results", "guide-plugins",
+        for name in ("system-map", "lifecycle", "access", "scheduling", "operate", "results", "guide-plugins",
                      "guide-run", "guide-experiments"):
             script = (ROOT / "docs" / "assets" / f"{name}.js").read_text()
             boxes = set(re.findall(r"^(\w+):\[", script[script.index("const N="):].split("\n};")[0], re.M))

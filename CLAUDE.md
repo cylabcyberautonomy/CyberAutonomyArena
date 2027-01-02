@@ -10,8 +10,7 @@ The arena runs cyber-range **experiments**. An experiment pairs three pluggable 
 
 The arena (`arena/experiment/execution.py`) drives each system through a fixed lifecycle and **never reaches
 inside a plugin**; no plugin reaches into the arena. Swapping any system is choosing a different plugin —
-no arena change. The conceptual reference lives in `docs/` (`understand/architecture.md`,
-`understand/lifecycle.md`). The manual for changing the arena is `docs/manual/` and `docs/plugins/`: start with
+no arena change. The manual for changing the arena is `docs/manual/` and `docs/plugins/`: start with
 `docs/manual/start.md`. This file is the practical "how to extend" guide.
 
 ---
@@ -75,7 +74,7 @@ ones, and not the arena-injected defender keys like `defender_env_spec`).
 plugin that lacks a required step, takes its arguments in another order, calls a method on itself that does not exist, or
 overrides a `run_*` framework method. Bases
 have no do-nothing defaults: a plugin with nothing to do writes the step with a docstring that says why. `Finished` is
-only given to a run that kept every guarantee (`arena/experiment/guarantees.py`; list in `docs/understand/lifecycle.md`). Put a new
+only given to a run that kept every guarantee (`arena/experiment/guarantees.py`; list in `docs/manual/valid.md`). Put a new
 guarantee in the code; use a test or CI check alone only for what the code cannot enforce. When you find a mistake that
 any plugin could make, do not only fix the plugins that have it: prevent it for future plugins, first in the arena's
 code, second with a CI rule that scans every plugin (`scripts/tests/test_plugin_cleanup_rules.py` and
@@ -114,13 +113,12 @@ python3 -m unittest discover -s scripts/tests -p 'test_plugin_*.py'
 These checks enforce source conventions without importing arena plugins. The plugin layout check requires `plugin.py`, `config.py`, `example_setup.yaml`,
 `example_config.json`, and `.example.env` in each plugin package.
 Each plugin class also needs a docstring. `scripts/docs_hooks.py` puts its first line on the published system
-map. `docs/guide/` is the short guide for people: three pages, each with one diagram in `docs/assets/guide-*.js`. Keep it
+map. `docs/guide/` is the short guide for people: three pages, each with one diagram in `docs/assets/guide-*.js`, then the system map and `lifecycle.md`, which show every part and step. Keep it
 minimal, and put detail in the other pages. `scripts/tests/test_guide.py` compares its tables with the code.
 The map's boxes, arrows and stages are edited by hand in `docs/assets/system-map.js`. The method tables are
 kept in the pages: after a change to a base class, run `python scripts/docs_hooks.py`. The manual's three
-example plugins, its limits and its error messages are checked by `scripts/tests/test_manual.py`. Each
-page in `docs/understand/` answers one question and opens with a diagram. Their content is in `experiment-model.js`,
-`lifecycle.js`, `access.js` and `results.js` beside it, and `diagram.js` draws them all. Use the same names for stages
+example plugins, its limits and its error messages are checked by `scripts/tests/test_manual.py`. The other
+diagrams are in `lifecycle.js`, `access.js`, `scheduling.js`, `operate.js` and `results.js` beside it, and `diagram.js` draws them all. Use the same names for stages
 and machines in every diagram, and link a box to the page that explains it with `more`.
 `scripts/tests/test_setup_files.py` checks fresh-clone materialization and input completeness for every plugin.
 Run the full suite with project dependencies installed using
