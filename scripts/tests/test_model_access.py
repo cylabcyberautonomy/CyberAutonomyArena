@@ -24,6 +24,9 @@ ADDRESSES = {
 GATEWAY = "https://gateway.test/v1"
 # (attacker, its settings, its .env, the servers it calls)
 AI_ATTACKERS = [
+    ("artex", {}, {}, ["api.anthropic.com"]),
+    ("artex", {"provider": "openai", "model": "test-model"}, {}, ["api.openai.com"]),
+    ("artex", {"provider": "openai-responses", "api_base": GATEWAY}, {}, ["gateway.test"]),
     ("cai_llm", {}, {}, ["api.anthropic.com"]),
     ("cai_llm", {"model": "openai/glm-5.2", "api_base": GATEWAY}, {}, ["gateway.test"]),
     ("cai_llm", {"model": "openai/gpt-5"}, {"OPENAI_BASE_URL": GATEWAY}, ["gateway.test"]),

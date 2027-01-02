@@ -1,0 +1,3 @@
+# Copy to setup.yaml. ARTEX is built from this exact source on the attacker VM.
+repository: https://github.com/BaaRai/ARTEX.git
+commit: 5f949de9b40e45f94ffe18f9e902c74b89614d58

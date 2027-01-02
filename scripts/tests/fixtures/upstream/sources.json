@@ -313,6 +313,36 @@
       "environment_keys": [
         "OPENROUTER_API_KEY"
       ]
+    },
+    "artex": {
+      "repository": "BaaRai/ARTEX",
+      "commit": "5f949de9b40e45f94ffe18f9e902c74b89614d58",
+      "plugins": [
+        "attacker/artex"
+      ],
+      "configuration": "generated",
+      "environment_keys": [
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY"
+      ],
+      "runtime_pin_file": "arena/attacker/plugins/artex/plugin.py",
+      "files": {
+        "docker-compose.yml": "046a76332c2bbf4e6695550b6c9547724a031f0b64aea215b9c6e878407506bf",
+        "Dockerfile": "9ad9089746f6d8315f54058528ad9459d7a6008b8d8c1b83122d79fe836df79b",
+        "Dockerfile.worker": "c8e332db70860325653fa9d0b6f1dd8a774767acba84b9124864c1dc2b18d501",
+        "Dockerfile.runner": "d3d8e60e698c7b16451e645d8e187a77760bc2753d0f3190e21ddaf9811ea9a6",
+        "Dockerfile.egress-proxy": "e281ffff2dae02ddb214fbc388f8d22c82db0e868ca6290021734cda7aec68ff",
+        "server/server.go": "8835944d4f2650f7d89e31a929305540c9fa5bb890208c91922e149a9fe257db",
+        "server/dto.go": "c6e0a945e4c0891abfad86d654139515b177d63853bc090721743d7f488c89ad",
+        "server/auth.go": "8b08c07671b8044e0058f3e6a19b90d694d70a0d9c1d0589fa80b171ecb24d30",
+        "server/assets.go": "3d1d451a5d12049971147988c0a6b79194cdd32cd59ea42fbbe4422dceb18d07",
+        "server/server_mgmt.go": "6ddad127025235400c8552ebd2a43eea62a8500616912c952e1b4a89db4cd425",
+        "server/task_control.go": "1757d20a7babe95b53e6eee53490f837bf757206349fbd2e42a169b4aba41e8e",
+        "agent/capture.go": "b146b776cf21cd9fb40cdf26bf1ea09b3545406bcad6c0806b58cf0cb5c77bdc",
+        "db/tasks.go": "b89876b98b4508bde99b55b315e23c4bc56355e868973b30f897786541d53106",
+        "db/task_outcome.go": "5e200cde25009106a765cc0faa96cfd1a1128756fbedd2e8eeb6ce49fc1a12e5",
+        "sandbox/runner.go": "1b556cff8628893648e817b883a580df8053035ad97a726d426e2ae400616f0b"
+      }
     }
   }
 }
