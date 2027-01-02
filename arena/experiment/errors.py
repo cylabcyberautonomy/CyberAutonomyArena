@@ -23,3 +23,7 @@ class OutputArchiveError(ExperimentError):
 
 class ManagerTeardownError(ExperimentError):
     pass
+
+
+class ManagerStateInUse(ExperimentError):
+    """Another running Manager holds this one's registry_path or output_dir."""

@@ -15,6 +15,8 @@ Starting and stopping keep the machines of experiments submitted with `teardown:
 
 Cleanup covers only the experiments in this Manager's registry. It never resets the whole cloud project.
 
+Only one Manager can use a `registry_path` or an `output_dir`. A second one stops with `Another Manager is using ...` before it deletes anything. The locks are `<registry_path>.lock` and `<output_dir>/.manager.lock`. They end with the Manager's process, also after a crash, so never delete these files. To run a second Manager, see [Configure an experiment](../run/configuration.md#1-the-manager).
+
 ## When the orchestration VM is idle
 
 If `orchestration.vm` is set, the VM also deletes itself after two hours without use, even if your computer is off. Change the time with `delete_after_idle_minutes`, or set it to `null` to keep the VM. It stays while any experiment's machines exist, while a Manager is using it, or while someone is logged in. After a deletion, create a new VM and update `orchestration` before you start the Manager again.

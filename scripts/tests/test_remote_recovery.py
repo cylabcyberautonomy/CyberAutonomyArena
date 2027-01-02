@@ -97,6 +97,7 @@ class RemoteRecoveryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(restored.deployed_environment.project_name, self.experiment.experiment_name)
         self.assertEqual(restored.status, ExperimentStatus.ERROR)
         cleanup.assert_awaited_once_with(manager, restored)
+        manager._state_lock.release()  # as when its process ends
         # A second restart must still know which range needs cleanup.
         restarted = Registry(path)
         cleanup = AsyncMock(return_value=True)

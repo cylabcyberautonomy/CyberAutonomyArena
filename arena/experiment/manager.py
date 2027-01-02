@@ -16,6 +16,7 @@ from .leases import Leases
 from .models import Experiment, ExperimentSpecs, ExperimentStatus
 from .registry import Registry
 from .scheduling import run_experiment_gated
+from .state_lock import StateLock
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,11 @@ class ExperimentManager:
 
     def __init__(self, cfg: ExperimentManagerConfig, registry: Registry | None = None):
         self.cfg = cfg
-        self.registry = registry if registry is not None else Registry(cfg.registry_path)
+        self._state_lock = StateLock(cfg)
+        if registry is None:
+            self._state_lock.acquire()  # before the registry is read, so that it cannot change afterwards
+            registry = Registry(cfg.registry_path)
+        self.registry = registry
         self.tasks: dict[str, asyncio.Task] = {}
         self.leases = Leases(self)
         self._deletions = WeakValueDictionary()
@@ -49,6 +54,7 @@ class ExperimentManager:
         """Prepare the orchestration worker and reclaim experiments from the last run."""
         if self.cfg.orchestration is None:
             raise ValueError("Configure orchestration.host for the environment provisioning VM")
+        self._state_lock.acquire()
         from ..remote import ensure_worker
         from ..secret_environment import environment_files
         root = await asyncio.to_thread(ensure_worker, self.cfg.orchestration, True, environment_files(self.cfg))
@@ -65,6 +71,7 @@ class ExperimentManager:
 
     async def clean_slate(self) -> None:
         """Reclaim tracked experiments while honoring explicitly preserved ranges."""
+        self._state_lock.acquire()  # never delete the ranges of another running Manager
         for experiment in self.registry.load():
             await self.cancel(experiment.experiment_name, force=experiment.teardown)
 
@@ -82,6 +89,7 @@ class ExperimentManager:
                 except Exception:
                     logger.exception("Clean-slate on shutdown failed")
         finally:
+            self._state_lock.release()
             logging.shutdown()
 
     def schedule(self, experiment: Experiment) -> None:

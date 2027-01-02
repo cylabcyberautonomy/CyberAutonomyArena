@@ -4,7 +4,8 @@
 #
 # The arena loads ./config/config.yaml by default. A second manager can point at a different
 # file via the EXPERIMENT_MANAGER_CONFIG env var, so it can run a non-default backend
-# without its startup clean-slate wiping the shared cloud.
+# without its startup clean-slate wiping the shared cloud. Give that file its own registry_path
+# and output_dir: a manager refuses to start while another one uses either of them.
 #
 # The laptop runs Arena. Linux VMs run all upstream plugin software.
 # SSH uses the laptop's existing known_hosts and the configured identity.
