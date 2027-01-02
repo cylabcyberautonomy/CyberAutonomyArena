@@ -30,13 +30,13 @@ Time goes from left to right, and each row is a VM. A longer box takes longer, b
 | Machine | Who provides it | Lifetime |
 | --- | --- | --- |
 | Your computer | You. It runs the Arena Manager | Keep the Manager running until your experiments end |
-| Orchestration VM | You. One Linux VM with access to your cloud | Shared by all your runs. It can be set to [delete itself when idle](../operate/index.md#when-the-orchestration-vm-is-idle) |
+| Orchestration VM | You. One Linux VM with access to your cloud | Shared by all your runs. It can be set to [delete itself when idle](../manual/operate.md#when-the-orchestration-vm-is-idle) |
 | Attacker VM, defender VM, hosts, gateway VM | The environment plugin | One run |
 
 The attacker and defender plugins each choose the size of their own VM. Most attackers ask for 8 vCPUs and 32 GB of memory.
 
 In the code and the detailed pages, the attacker VM is called the *foothold* and the defender VM is called the *defender box*.
 
-For every step in detail, see the [lifecycle](../understand/lifecycle.md) and the [system map](../understand/architecture.md).
+For more detail, see [every step of a run](lifecycle.md) and the [system map](system-map.md).
 
 Next: [3. Schedule and monitor](experiments.md)

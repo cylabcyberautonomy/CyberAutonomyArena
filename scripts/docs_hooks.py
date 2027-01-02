@@ -21,13 +21,15 @@ NOT_FOR_PLUGINS = {"get_plugin", "registered_plugins", "refused_plugins", "handl
 
 # Old address: the page that replaced it. Existing links and bookmarks depend on these, so keep them.
 REDIRECTS = {
-    "architecture": "understand/architecture", "attackers": "plugins/attacker", "dashboard": "run/dashboard",
+    "architecture": "guide/system-map", "attackers": "plugins/attacker", "dashboard": "run/dashboard",
     "defenders": "plugins/defender", "environments": "plugins/environment", "getting-started": "run/index",
-    "lifecycle": "understand/lifecycle", "results": "run/results", "system-map": "understand/architecture",
-    "understand/system-map": "understand/architecture",
+    "lifecycle": "guide/lifecycle", "results": "run/results", "system-map": "guide/system-map",
+    "understand/index": "manual/start", "understand/architecture": "guide/system-map",
+    "understand/system-map": "guide/system-map", "understand/experiment-model": "manual/start",
+    "understand/lifecycle": "guide/lifecycle", "understand/results": "run/results", "understand/glossary": "manual/start",
     "plugins/index": "manual/start", "plugins/conventions": "manual/start", "plugins/testing": "manual/start",
     "plugins/first-plugin": "plugins/defender", "understand/security": "manual/isolation",
-    "security-model": "manual/isolation",
+    "security-model": "manual/isolation", "operate/index": "manual/operate",
 }
 
 
@@ -147,6 +149,7 @@ def write_redirects(site, directory_urls=True, redirects=None):
     """Write a page at each old address that opens the new one, at the same section if it still exists."""
     for old, new in (REDIRECTS if redirects is None else redirects).items():
         if directory_urls:
+            old = old.removesuffix("/index")   # docs/plugins/index.md had the address /plugins/
             source, target = f"{old}/index.html", f"{new.removesuffix('/index')}/index.html"
             link = "../" * (old.count("/") + 1) + target.removesuffix("index.html")
         else:

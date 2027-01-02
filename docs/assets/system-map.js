@@ -1,4 +1,4 @@
-// The diagram on the Architecture page. Edit its boxes, arrows and stages here. diagram.js draws it.
+// The diagram on the System map page. Edit its boxes, arrows and stages here. diagram.js draws it.
 {
 const zones=[[8,8,184,206,'Ways in'],[240,8,290,700,'Arena Manager (laptop)'],[604,8,588,700,'Cloud (OpenStack or GCP)'],[620,46,290,132,'Orchestration VM','z2'],[620,230,556,462,'Experiment range, one per run','z2',116]];
 // id:[x,y,w,h,title,subtitle lines,description,code paths]
@@ -51,7 +51,7 @@ const S=[
 ['Tear down','teardown() deletes the VMs and networks, unless the run asked to keep them. Teardowns skip the provisioning queue so capacity frees up at once.','Finished, Error, TimedOut, ExperimentTimedOut or Blocked','clean reg env cloud','q5 ec cr']
 ];
 const more={
-mgr:'Experiment model',exec:'Lifecycle',clean:'Lifecycle#failure-and-retries',reg:'Results and evidence',
+mgr:'Arena scheduling',exec:'Every step of a run',clean:'Arena scheduling#after-a-failure',reg:'Inspect results',
 env:'Environment plugin',bast:'Isolation guarantees',foot:'Isolation guarantees',vic:'Isolation guarantees',box:'Isolation guarantees'
 };
 drawDiagram('arena-map',{height:716,label:'Clients submit to the arena manager, which drives the environment plugin on the orchestration VM and the attacker and defender plugins inside the experiment range',steps:'Experiment stages',status:'Experiment status in the dashboard: ',zones,N,E,S,more,start:6});

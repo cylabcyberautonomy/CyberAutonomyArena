@@ -31,8 +31,8 @@ const S=[
 ['Known gap','On OpenStack, hosts can open connections to the provider network. The machines of the Arena may be in that network. Do not assume that the experiment is isolated from it.','This is a known gap, not intended access.','vic prov','hp']
 ];
 const more={
-km:'Environment plugin',ka:'Attacker plugin',kd:'Defender plugin',bast:'Architecture',foot:'Architecture',vic:'Results and evidence',
-box:'Architecture',llm:'GCP runtime egress',net:'GCP runtime egress',prov:'Isolation guarantees'
+km:'Environment plugin',ka:'Attacker plugin',kd:'Defender plugin',bast:'System map',foot:'System map',vic:'Inspect results',
+box:'System map',llm:'GCP runtime egress',net:'GCP runtime egress',prov:'Isolation guarantees'
 };
 drawDiagram('access-diagram',{height:580,label:'Three SSH keys on the left, the machines of one experiment range in the middle, and networks outside the range on the right. Each step shows what a key or machine can reach, and crosses out what refuses it',steps:'Keys and network paths',zones,N,E,S,more});
 }

@@ -1,4 +1,15 @@
+---
+hide:
+  - toc
+---
+
 # Inspect evidence and results
+
+A result is a record of what happened. It is not a verdict on whether an attacker or defender was good. Pick a step to follow the evidence in the order in which to read it, or select any box for details.
+
+<div id="results-diagram"><noscript>The diagram needs JavaScript. The text below covers the same ideas.</noscript></div>
+
+## Start here
 
 Start with `GET /experiments/{experiment_name}`. Read three fields together:
 
@@ -31,7 +42,13 @@ An experiment that you deleted is no longer in the API. Its output folder stays 
 | `ExperimentTimedOut` | The whole run reached its time limit, `experiment_timeout_seconds` |
 | `Error` | Something failed and no retry followed, or the attack ended but the run could not be certified |
 
-The last case matters when you count results. A run whose attack completed can still end as `Error`, for example because a host's logs were not copied. Its results are kept, and `violations` says what is missing. [Experiment lifecycle](../understand/lifecycle.md#what-a-finished-run-guarantees) lists the guarantees.
+The last case matters when you count results. A run whose attack completed can still end as `Error`, for example because a host's logs were not copied. Its results are kept, and `violations` says what is missing. [Valid experiments](../manual/valid.md) lists the guarantees.
+
+Never count every ending except `Finished` as a failed attack:
+
+- `Blocked` means that the model provider refused, which is very different from an attack stopped by the defender.
+- `ExperimentTimedOut` usually means that a stage got stuck.
+- `Error` can mean that a stage failed, or that the attack ended but the run is not valid. `violations` tells them apart.
 
 ## Where the files are
 
@@ -56,6 +73,13 @@ When an attempt fails and its machines were deleted, its folder moves to `failed
 
 A process exit, a detected alert, an attempted exfiltration and a verified attacker goal are different observations. Compare the submitted settings with the runtime record and the host evidence before you draw conclusions.
 
-For a useful comparison across runs, record the topology and its version, the plugin and model versions, the settings, the trial number, the timeouts and the scoring procedure. Report uncertified runs alongside the scores instead of dropping them silently.
+## Compare runs
+
+- **Change one thing.** To compare defenders, keep the attacker, topology, objective, time limits and scoring the same.
+- **Repeat.** Agents behave differently each time. Use the `trial` number to label repeats.
+- **Write your scoring rules down first.** The Arena has no universal success metric.
+- **Report runs that are not valid,** with their reason, beside the scores. Do not drop them silently.
+- **Keep what the result folder lacks:** each plugin's `setup.yaml`, which pins its upstream commit, and the versions of any outside model or service.
+- **Keep a record of the defender's changes.** If it added decoys or rebuilt hosts, the topology no longer describes what the attacker met.
 
 Continue with [troubleshooting](troubleshooting.md) if the run stopped early or a file that you expected is absent.
