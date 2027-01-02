@@ -3,8 +3,10 @@
 
 import argparse
 import html
+import ipaddress
 import json
 import os
+import socket
 import sys
 import time
 import urllib.request
@@ -536,6 +538,50 @@ def _proxy_call(req) -> tuple[int, dict]:
         return 500, {"detail": str(e)}
 
 
+def _is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+def is_local(host: str) -> bool:
+    """Whether only this computer can reach a server that listens on host."""
+    return host == "localhost" or (_is_ip(host) and ipaddress.ip_address(host).is_loopback)
+
+
+def _tunnel_help(port: int) -> str:
+    return (f"To use the dashboard from another computer, run `ssh -L {port}:127.0.0.1:{port} <user>@<dashboard computer>` "
+            f"there, then open http://localhost:{port}.")
+
+
+def change_refusal(host: str | None, origin: str | None, listen_host: str, port: int) -> str | None:
+    """Why a request that changes something is refused, with the fix. None if it comes from the dashboard's own page.
+
+    The dashboard has no login, and it submits with its owner's. A browser sends the Origin of the page that makes a
+    request, so another website cannot use the dashboard. The Host check stops a website whose name was changed to
+    point at this address (DNS rebinding): its Origin and Host agree, but the name is not one of the dashboard's.
+    """
+    host = host or ""
+    try:
+        name = urllib.parse.urlsplit("//" + host).hostname or ""
+    except ValueError:
+        name = ""
+    # An IP address cannot be rebound, so it is safe when the dashboard is open to other computers.
+    if not (is_local(name) or (not is_local(listen_host) and (_is_ip(name) or name == listen_host.lower()))):
+        accepted = ("localhost" if is_local(listen_host) else
+                    "localhost, an IP address of its computer, or the name given to --host")
+        return (f"The dashboard refused this change, because the request was sent to the address {host!r}. It accepts "
+                f"changes only at {accepted}. On the computer that runs the dashboard, open "
+                f"http://localhost:{port}. {_tunnel_help(port)}")
+    if origin != f"http://{host}":
+        source = f"from another website ({origin})" if origin else "without an Origin header, which browsers send"
+        return (f"The dashboard refused this change, because the request came {source}. Open http://{host} in a browser "
+                "and make the change there. In a script, use the Manager's API or the MCP server, not the dashboard.")
+    return None
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -609,11 +655,23 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length) if length else b""
         return json.loads(raw) if raw else {}
 
+    def _refused(self) -> bool:
+        """Answer 403 if this request to change something does not come from the dashboard's own page."""
+        reason = change_refusal(self.headers.get("Host"), self.headers.get("Origin"),
+                                self.server.listen_host, self.server.server_port)
+        if reason:
+            self._json(403, {"detail": reason})
+        return bool(reason)
+
     def do_POST(self):
         route = urllib.parse.urlparse(self.path).path
         try:
             payload = self._read_json_body()
         except Exception:
+            payload = None
+        if self._refused():   # after the body is read, or the browser can lose the answer
+            return
+        if not isinstance(payload, dict):
             self._json(400, {"detail": "Invalid JSON"})
             return
 
@@ -633,6 +691,8 @@ class Handler(BaseHTTPRequestHandler):
             self._respond(404, "text/plain", "Not found")
 
     def do_DELETE(self):
+        if self._refused():
+            return
         route = urllib.parse.urlparse(self.path).path
         if route.startswith("/api/experiments/"):
             name = urllib.parse.unquote(route[len("/api/experiments/"):])
@@ -642,18 +702,53 @@ class Handler(BaseHTTPRequestHandler):
             self._respond(404, "text/plain", "Not found")
 
 
-if __name__ == "__main__":
+class DashboardServer(ThreadingHTTPServer):
+    def __init__(self, host: str, port: int):
+        self.listen_host = host
+        if ":" in host:
+            self.address_family = socket.AF_INET6
+        super().__init__((host, port), Handler)
+
+
+def exposure_warning(host: str, port: int) -> str | None:
+    """What to print at the start if other computers can reach the dashboard. None if they cannot."""
+    if is_local(host):
+        return None
+    return (f"WARNING: --host {host or repr(host)} lets other computers open this dashboard, and it has no login. Anyone who can "
+            f"reach port {port} can submit experiments with your gcloud login, which costs cloud money, delete running "
+            "experiments and read their files.\n"
+            f"To prevent this, stop the dashboard and start it without --host. {_tunnel_help(port)}")
+
+
+def main(argv: list[str] | None = None) -> None:
+    global EXPERIMENT_SERVER
     parser = argparse.ArgumentParser(description="Experiment dashboard server")
+    parser.add_argument("--host", default="127.0.0.1",
+                        help="address to listen on. The dashboard has no login and submits with your gcloud login, "
+                             "so keep the default and use an SSH tunnel from other computers (default: %(default)s)")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--url", default="http://localhost:8000",
                         help="arena backend base URL (default: %(default)s)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     EXPERIMENT_SERVER = args.url.rstrip("/") + "/experiments"
 
-    ThreadingHTTPServer.allow_reuse_address = True
-    server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
-    print(f"Dashboard running at http://localhost:{args.port}")
+    try:
+        server = DashboardServer(args.host, args.port)
+    except OSError as error:
+        parser.error(f"cannot listen on {args.host} port {args.port}: {error}. If another program uses the port, choose "
+                     "another with --port. If the address is not one of this computer's, leave out --host.")
+    warning = exposure_warning(args.host, server.server_port)
+    if warning:
+        print(warning, file=sys.stderr, flush=True)
+    shown = "localhost" if args.host in ("", "0.0.0.0", "::", "127.0.0.1") else args.host
+    print(f"Dashboard running at http://{f'[{shown}]' if ':' in shown else shown}:{server.server_port}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nStopped.")
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

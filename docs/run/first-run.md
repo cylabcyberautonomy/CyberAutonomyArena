@@ -19,7 +19,7 @@ Start the optional browser dashboard in another terminal:
 uv run python dashboard/server.py --port 8080 --url http://localhost:8000
 ```
 
-The dashboard is at `http://localhost:8080`. The Manager's API is at `http://localhost:8000`.
+The dashboard is at `http://localhost:8080`, on this computer only. From another computer, [use an SSH tunnel](dashboard.md#open-it-from-another-computer). The Manager's API is at `http://localhost:8000`.
 
 ## 2. Check the experiment
 
