@@ -23,6 +23,6 @@ const S=[
 ['Attack','The attack does not need a new slot. Only the time limits apply.','Running','atk clock',''],
 ['Clean up','The Manager copies the logs, and then deletes the machines. The deletion does not wait for a slot. After it, the next experiment can use the machines and the slot.','Running, until the machines are gone','coll vms act','']
 ];
-const more={vms:'Environment plugin',clock:'Lifecycle',atk:'Lifecycle',arm:'Defender plugin',docker:'Attacker plugin',make:'Defender plugin'};
+const more={vms:'Environment plugin',clock:'Every step of a run',atk:'Every step of a run',arm:'Defender plugin',docker:'Attacker plugin',make:'Defender plugin'};
 drawDiagram('scheduling-diagram',{height:486,label:'Nine stages from left to right, with a bar for each limit that spans the stages in which an experiment holds it',steps:'Limits in the order an experiment meets them',status:'Status: ',zones,N,E,S,more});
 }

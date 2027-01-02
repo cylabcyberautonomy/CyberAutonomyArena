@@ -12,7 +12,7 @@ An **experiment** pairs three plugins on a real network:
 | **Attacker** | Attacks from one machine in the network | The foothold |
 | **Defender** (optional) | Detects the attack and can respond to it | The defender box |
 
-The **Manager** is the program that controls the Arena. It puts experiments in a queue. It copies the code of each plugin to the machine in the last column. Then it calls the methods of the plugin there, in a fixed order.
+The **Manager** puts experiments in a queue. It copies the code of each plugin to the machine in the last column. Then it calls the methods of the plugin there, in a fixed order.
 
 The Manager contains no code for a specific plugin. A plugin does not change the Manager. Thus, most contributions change only one folder.
 
@@ -22,6 +22,9 @@ Each word has one meaning:
 
 | Word | Meaning |
 | --- | --- |
+| Manager | The program on your computer that controls the Arena |
+| Orchestration VM | The VM that you supply, on which the environment plugin runs. All experiments use it |
+| Topology | The file that describes the machines and subnets of one network |
 | Side | The attacker or the defender |
 | Foothold | The machine from which the attacker starts |
 | Defender box | The machine on which the defender runs |
@@ -30,6 +33,8 @@ Each word has one meaning:
 | Attempt | One try to do an experiment. If an attempt fails, the Manager can start another one |
 | Valid | The experiment kept every guarantee. Its result contains `certified: true` |
 | Arm | Make the defender ready to defend |
+| Scoped credential | The SSH key of one side. It opens only the machines of that side |
+| Outcome | If the attacker met its objective. This is not the same as valid |
 | Slot | The permission to do one stage. The Manager gives only a limited number at the same time |
 
 ## Find your section
@@ -41,6 +46,10 @@ Each word has one meaning:
 | Support another cloud or type of network | [Environment plugin](../plugins/environment.md) | `arena/environment/plugins/<name>/` |
 | Change the queue, the limits, the retries or the cleanup | [Arena scheduling](scheduling.md) | `arena/experiment/` |
 | Change what each side can reach, or review a plugin for it | [Isolation guarantees](isolation.md) | `arena/experiment/guarantees.py`, or the environment plugin |
+| Change what makes an experiment count | [Valid experiments](valid.md) | `arena/experiment/guarantees.py` |
+| Start, stop, configure or clean up the Arena | [Operate the Arena](operate.md) | `config/config.yaml` |
+| Change the API or the MCP server | [Reference](../reference/index.md#http-api), [MCP server](../mcp.md) | `arena/api/`, `arena/mcp_server/`. The MCP tools must use the API |
+| Change how the Arena reads config files | [Configuration reference](../configuration.md) | `arena/composition.py`, `arena/plugin_config.py`. Old submissions must continue to work |
 
 A new network layout does not need a plugin. Add a topology to [MHBench](https://github.com/cylabcyberautonomy/MHBench).
 
@@ -58,8 +67,27 @@ A new network layout does not need a plugin. Add a topology to [MHBench](https:/
 | `arena/experiment/execution.py` | One attempt, from the first check to the last. Read it from top to bottom |
 | `arena/experiment/cleanup.py` | Logs, teardown and retries |
 | `arena/experiment/guarantees.py` | The conditions for a valid experiment |
+| `arena/experiment/results.py` | Writes `experiment_result.json` |
+| `arena/main.py`, `arena/api/` | Starts the Manager. The HTTP API |
+| `arena/composition.py` | Makes one full configuration from the files of an experiment |
 | `arena/config.py` | Every setting of the Manager, with its default |
 | `scripts/tests/` | The offline tests |
+
+## Find out what occurred in an experiment
+
+These files are in `output/<experiment_name>/`. If the attempt failed, they are in `output/failed/<experiment_name>_<attempt>/`.
+
+| Question | Read |
+| --- | --- |
+| Which plugins and options did the experiment use? | `experiment/experiment_config.json` |
+| How did it end, and is it valid? | `status`, `certified`, `violations` and `error` in `experiment/experiment_result.json` |
+| Which stage failed? | `experiment/experiment.log` |
+| Why did the network fail? | `environment/experiment/mhbench.log`, for MHBench |
+| Was the defender armed before the attack? | `ready_at` and `started_at` in `experiment/experiment_result.json` |
+| What did each side do? | `attacker/` and `defender/` |
+| What did the hosts record? | `environment/environment/<host>/` |
+
+An agent can be wrong about its own work. Compare its log with the logs of the hosts. [Inspect results](../run/results.md) tells what each file can prove.
 
 ## Rules for every plugin
 
@@ -158,4 +186,4 @@ Make sure that these statements are true:
 - `example_config.json` contains every new option.
 - The pull request tells what you tested and what you did not test.
 
-An experiment on real machines counts only if it ends with `certified: true`. After it, [delete the orchestration VM](../operate/index.md#remove-everything), also if the experiment failed. For the pull request, read [Contribute](../contributing.md).
+An experiment on real machines counts only if it ends with `certified: true`. After it, [delete the orchestration VM](operate.md#remove-everything), also if the experiment failed. For the pull request, read [Contribute](../contributing.md).

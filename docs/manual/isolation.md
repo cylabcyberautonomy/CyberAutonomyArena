@@ -133,4 +133,4 @@ Do not claim more than this list permits.
 - [ ] Does a log on the foothold contain the address of a host that the attacker did not find? In the log of a defender, such an address is permitted.
 - [ ] For an environment: did you try the keys on real machines, including the machines that must refuse them?
 
-The guarantees about order, logs and cleanup are in [What a valid run proves](../understand/lifecycle.md#what-a-finished-run-guarantees).
+The guarantees about order, logs and cleanup are in [Valid experiments](valid.md).
